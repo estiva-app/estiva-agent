@@ -37,6 +37,11 @@ export interface AgentContext {
    * service that predates PEEK-172, which means unknown rather than none.
    */
   allowedKinds?: number[]
+  /**
+   * The person this identity works for, from Estiva ID's owner attestation;
+   * undefined when there is none (a role identity, an older identity service).
+   */
+  owner?: () => string | undefined
 }
 
 export interface ParsedArgs {
@@ -194,7 +199,7 @@ function usage(apps: AgentApp[]): string {
  */
 export async function connect(): Promise<AgentContext> {
   const credentials = loadCredentials()
-  const { signer, allowedKinds, relayHeaders } = await serviceIdentitySigner(credentials)
+  const { signer, allowedKinds, owner, relayHeaders } = await serviceIdentitySigner(credentials)
   /*
     A second token exchange purely to read the ceiling would be wasteful, so the
     signer's own first token carries it — see `serviceIdentitySigner`.
@@ -208,6 +213,7 @@ export async function connect(): Promise<AgentContext> {
     signer,
     relayUrl: relayUrl(),
     allowedKinds,
+    owner,
   }
 }
 

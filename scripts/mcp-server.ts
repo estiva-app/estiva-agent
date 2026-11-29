@@ -600,7 +600,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
     {
       name: 'ship_journal',
       description:
-        "Record a Decision or an Update on the Journal of the project an issue is in, where Ship lists it. Record a decision a person gave you in this conversation with `by` (it lands accepted, their answer being the approval); a call you made yourself without `by` (it stays Proposed until a person accepts it); an Update when work is merged and checked (it lands accepted). " +
+        "Record a Decision or an Update on the Journal of the project an issue is in. Record a decision the person you work for gave you in this conversation with `by` them (it lands accepted, their answer being the approval; `by` takes no one else); a call you made yourself, or one you read someone else made, without `by` (it stays Proposed until a person accepts it); an Update when work is merged and checked (it lands accepted). " +
         'Pass `from` with each team or file the words came from whenever you read them outside the issue\'s own team: if the Journal is read by more people, nothing is written and the answer says who; ask the person, and only on their yes pass `wider_ok`. ' +
         WRITE_NOTE,
       inputSchema: {
@@ -611,7 +611,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
           title: { type: 'string', description: 'One line: what was decided, or what happened.' },
           why: { type: 'string', description: 'Where it was said: a comment link, or "said in a Claude session, <date>". Written as the note on every change.' },
           text: { type: 'string', description: "Optional details. For a decision said in a session, the person's own words." },
-          by: { type: 'string', description: 'The person who decided: a hex key, npub or handle, never a display name. Omit for your own call.' },
+          by: { type: 'string', description: 'The person you work for, when they decided it in this conversation: a hex key, npub or handle, never a display name. Omit otherwise.' },
           from: { type: 'string', description: 'Comma-separated teams (id or name) or file addresses the words came from.' },
           wider_ok: { type: 'boolean', description: 'Only after the person said yes to the wider-readers warning.' },
         },

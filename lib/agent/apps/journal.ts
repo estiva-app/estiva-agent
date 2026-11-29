@@ -20,7 +20,7 @@
  */
 import { randomUUID } from 'node:crypto'
 import { KIND_CHANGE } from '@estiva-app/conversation'
-import { listFolderRecords, writeChange, writeChanges, type FolderRecord, type QueryFn } from '@estiva-app/interop'
+import { folderOf, listFolderRecords, writeChange, writeChanges, type FolderRecord, type QueryFn } from '@estiva-app/interop'
 import { loadQuery, relayQuery } from '../act-on-file'
 import { describePlacing } from '../attachments'
 import { BadRequest, flagValue, type AgentCommand } from '../cli'
@@ -45,15 +45,23 @@ export function widerReaders(target: Readers, source: Readers): { everyone: true
   return extra.length ? { everyone: false, extra } : undefined
 }
 
-/** A team's readers, from its record and the relay's member list (`kind:39002`, NIP-29) when it is private. */
+/**
+ * A team's readers, from its record and the relay's member list (`kind:39002`, NIP-29) when it is private.
+ * Only a list signed by the key that signed the team's own record counts (the relay); a private team whose
+ * list cannot be read is refused as unknown, never read as having no readers.
+ */
 async function readersOf(query: QueryFn, folder: FolderRecord): Promise<Readers> {
   if (!folder.private) return { everyone: true }
-  const lists = await query([{ kinds: [39002], '#d': [folder.id] }] as never)
-  const newest = [...lists].sort((a, b) => b.created_at - a.created_at)[0]
-  return { everyone: false, members: new Set((newest?.tags ?? []).filter((t) => t[0] === 'p' && t[1]).map((t) => t[1])) }
+  const events = await query([{ kinds: [39000, 39002], '#d': [folder.id] }] as never)
+  const newest = (kind: number, author?: string) =>
+    events.filter((e) => e.kind === kind && (author === undefined || e.pubkey === author)).sort((a, b) => b.created_at - a.created_at)[0]
+  const record = newest(39000)
+  const list = record ? newest(39002, record.pubkey) : undefined
+  if (!list) throw new BadRequest(`Who reads ${folder.name ?? folder.id} cannot be read here, so whether the entry would reach more people is unknown. Nothing was recorded.`)
+  return { everyone: false, members: new Set(list.tags.filter((t) => t[0] === 'p' && t[1]).map((t) => t[1])) }
 }
 
-/** The team a `--from` place names: a team by id or name, or a file by address, whose team is its `h` (§3.1). */
+/** The team a `--from` place names: a team by id or name, or a file by address, whose team is its `h` (a project's `buzz-channel`, §3.1). */
 async function teamOfPlace(query: QueryFn, folders: FolderRecord[], place: string): Promise<FolderRecord> {
   const byTeam = folders.find((f) => f.id === place) ?? folders.filter((f) => f.name?.toLowerCase() === place.toLowerCase())
   if (!Array.isArray(byTeam)) return byTeam
@@ -62,7 +70,7 @@ async function teamOfPlace(query: QueryFn, folders: FolderRecord[], place: strin
   const [kind, author, d] = place.split(':')
   if (!d) throw new BadRequest(`--from "${place}" is neither a team nor a file address. Nothing was recorded.`)
   const [root] = await query([{ kinds: [Number(kind)], authors: [author], '#d': [d] }] as never)
-  const h = root?.tags.find((t) => t[0] === 'h')?.[1]
+  const h = root ? folderOf(root as never) : undefined
   const team = h ? folders.find((f) => f.id === h) : undefined
   if (!team) throw new BadRequest(`--from ${place}: its team cannot be read here, so whether the entry would reach more people is unknown. Nothing was recorded.`)
   return team
@@ -97,6 +105,18 @@ export const journalCommand: AgentCommand = {
     const [by, ...more] = byFlag === undefined ? [] : await askedToMention(context, byFlag)
     if (byFlag !== undefined && (!by || more.length)) throw new BadRequest(`--by names one person; "${byFlag}" named ${more.length + (by ? 1 : 0)}. Nothing was recorded.`)
     if (by === me) throw new BadRequest('--by names the person who decided; a call you made yourself is recorded without --by and stays Proposed. Nothing was recorded.')
+    // Accepted on a person's word only when that person is the one this agent works for, the one in the
+    // session: a name read in a comment or a page is not their approval (THE-29, docs/untrusted-content.md).
+    if (by !== undefined) {
+      const owner = context.owner?.()
+      if (!owner) throw new BadRequest('--by needs to know whom this agent works for, and Estiva ID sent no owner with its token. Record it without --by, as your own call (Proposed). Nothing was recorded.')
+      if (by !== owner) {
+        throw new BadRequest(
+          `--by takes only the person you work for (${owner.slice(0, 8)}…), whose answer in this session is the approval. ` +
+            'A decision someone else made is accepted by them: record it without --by, quoting them in --text, and it stays Proposed. Nothing was recorded.',
+        )
+      }
+    }
 
     // Warn before writing wider than where the words came from (record a-loop-reads-only-shared-memory…): never refuse.
     const reader = relayQuery(context)
@@ -104,19 +124,27 @@ export const journalCommand: AgentCommand = {
     const team = folders.find((f) => f.id === about.team)
     if (!team) throw new BadRequest(`${about.label}'s team cannot be read here. Nothing was recorded.`)
     const places = (flagValue(args, 'from') ?? '').split(',').map((p) => p.trim()).filter(Boolean)
-    if (places.length && args.flags['wider-ok'] !== true) {
+    const widerOk = args.flags['wider-ok']
+    if (widerOk !== undefined && widerOk !== true) throw new BadRequest('--wider-ok takes no value: pass it alone, and only after the person said yes. Nothing was recorded.')
+    if (places.length && widerOk !== true) {
       const target = await readersOf(reader, team)
+      const here = team.name ?? team.id
+      const reasons: string[] = []
       for (const place of places) {
         const source = await teamOfPlace(reader, folders, place)
         const wider = widerReaders(target, await readersOf(reader, source))
         if (!wider) continue
-        const who = wider.everyone
-          ? 'everyone in the company'
-          : [...(await profilesOf(reader, wider.extra)).entries()].map(([key, p]) => p?.name ?? `${key.slice(0, 8)}…`).join(', ') || `${wider.extra.length} more people`
-        throw new BadRequest(
-          `Not recorded yet: ${team.name ?? team.id} is read by ${who}, who cannot read ${source.name ?? source.id}, where these words came from. ` +
-            'Ask the person whether it may go there; if they say yes, run it again with --wider-ok.',
-        )
+        const there = source.name ?? source.id
+        if (wider.everyone) {
+          reasons.push(`${here} is open to everyone in the company; ${there}, where these words came from, is read only by its members.`)
+        } else {
+          // Keys, not display names: a name is text its owner chose, and this is the message that asks for a yes.
+          const who = `${wider.extra.length} more ${wider.extra.length === 1 ? 'person' : 'people'} (${wider.extra.map((key) => `${key.slice(0, 8)}…`).join(', ')})`
+          reasons.push(`${here} is also read by ${who}, who cannot read ${there}, where these words came from.`)
+        }
+      }
+      if (reasons.length) {
+        throw new BadRequest(`Not recorded yet: ${reasons.join(' ')} Ask the person whether it may go there; if they say yes, run it again with --wider-ok.`)
       }
     }
 
@@ -135,13 +163,26 @@ export const journalCommand: AgentCommand = {
     } as never)
     const first = await context.relay.publish(root as never)
     if (!first.ok) throw new BadRequest(`The relay refused the entry: ${first.reason ?? 'no reason given'}. Nothing was recorded.`)
-    const written: string[] = [(root as { id: string }).id]
-    const partly = (what: string, reason: string) =>
-      new BadRequest(`The entry ${address} was started, but its ${what} was refused: ${reason}. It stands as written so far: ${written.length} event(s).`)
-
+    const rootId = (root as { id: string }).id
     const sign = (event: Parameters<Parameters<typeof writeChange>[0]['sign']>[0]) => context.signer.sign(event)
     const publish = (event: Parameters<Parameters<typeof writeChange>[0]['publish']>[0]) => context.relay.publish(event)
-    const rootId = written[0]
+    const change = (input: { createdAtMs: number; field: string; value: string; prev: string }, more: string[][] = []) => ({
+      kind: KIND_CHANGE, pubkey: me, created_at: Math.floor(input.createdAtMs / 1000), content: why,
+      tags: [...head(input.createdAtMs), ['field', input.field], ['value', input.value], ['prev', input.prev], ...more],
+    })
+    // A half-written entry would stand in the team with a title and nothing it is about: delete it (SPEC §6.5).
+    const partly = async (what: string, reason: string) => {
+      const undone = await writeChange({
+        field: 'deleted', value: 'true', prev: rootId,
+        build: (input) => change({ ...input, field: 'deleted' }),
+        sign, publish, query: reader, current: async () => undefined,
+      }).catch(() => ({ ok: false as const }))
+      return new BadRequest(
+        undone.ok
+          ? `The relay refused the entry's ${what}: ${reason}. Its start was deleted, so nothing was recorded; run it again.`
+          : `The relay refused the entry's ${what}: ${reason}, and deleting its start failed too. ${address} stands with a title only, about nothing; say so to the person before running this again.`,
+      )
+    }
     if (text?.trim()) {
       const body = await describePlacing(context, '', undefined, text)
       const result = await writeChange({
@@ -149,14 +190,10 @@ export const journalCommand: AgentCommand = {
         value: body.value,
         prev: rootId,
         ...(body.contentFormat ? { format: body.contentFormat } : {}),
-        build: (input) => ({
-          kind: KIND_CHANGE, pubkey: me, created_at: Math.floor(input.createdAtMs / 1000), content: why,
-          tags: [...head(input.createdAtMs), ['field', 'description'], ['value', input.value], ['prev', input.prev], ...(input.format ? [['content-format', input.format]] : [])],
-        }),
+        build: (input) => change({ ...input, field: 'description' }, input.format ? [['content-format', input.format]] : []),
         sign, publish, query: reader, current: async () => undefined,
       })
-      if (!result.ok) throw partly('text', 'refused' in result ? result.refused : 'a change crossed it')
-      written.push(result.id)
+      if (!result.ok) throw await partly('text', 'refused' in result ? result.refused : 'a change crossed it')
     }
 
     const extra: Record<string, string[][]> = {
@@ -171,23 +208,19 @@ export const journalCommand: AgentCommand = {
     ]
     const result = await writeChanges({
       fields,
-      build: (input) => ({
-        kind: KIND_CHANGE, pubkey: me, created_at: Math.floor(input.createdAtMs / 1000), content: why,
-        tags: [...head(input.createdAtMs), ['field', input.field], ['value', input.value], ['prev', input.prev], ...extra[input.field]],
-      }),
+      build: (input) => change(input, extra[input.field]),
       sign, publish, query: reader, current: async () => undefined,
     })
-    if (!result.ok) throw partly(fields.map((f) => f.field).join(', '), 'refused' in result ? result.refused : 'a change crossed it')
-    written.push(result.id)
+    if (!result.ok) throw await partly(fields.map((f) => f.field).join(', '), 'refused' in result ? result.refused : 'a change crossed it')
 
     const names = await profilesOf(reader, [me, decider])
     const name = (key: string | undefined) => (key ? (names.get(key)?.name ?? `${key.slice(0, 8)}…`) : undefined)
     const reads = [
       word === 'decision' ? 'Decision' : 'Update',
-      decider ? `Decided by ${name(decider)} · written by ${name(me)}` : `written by ${name(me)}`,
+      decider && decider !== me ? `Decided by ${name(decider)} · written by ${name(me)}` : decider ? `Decided and written by ${name(me)}` : `written by ${name(me)}`,
       status === 'accepted' ? 'Accepted' : 'Proposed',
     ].join(' · ')
-    return { recorded: address, reads, title, about: about.label, team: team.name ?? team.id, why, events: written }
+    return { recorded: address, reads, title, about: about.label, team: team.name ?? team.id, why }
   },
 }
 

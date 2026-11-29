@@ -19392,6 +19392,7 @@ async function serviceIdentitySigner(credentials, { onRenew } = {}) {
   return {
     signer,
     allowedKinds: first.allowed_kinds,
+    owner: () => attestation?.[1],
     relayHeaders: () => (
       // The raw JSON array is the wire format — `verify_auth_tag` parses the
       // header value with `serde_json::from_str` and expects an array of four
@@ -19542,12 +19543,13 @@ function flagValue(args2, name) {
 }
 async function connect() {
   const credentials = loadCredentials();
-  const { signer, allowedKinds, relayHeaders } = await serviceIdentitySigner(credentials);
+  const { signer, allowedKinds, owner, relayHeaders } = await serviceIdentitySigner(credentials);
   return {
     relay: new Relay(relayUrl(), signer, relayHeaders),
     signer,
     relayUrl: relayUrl(),
-    allowedKinds
+    allowedKinds,
+    owner
   };
 }
 function refuseUnsignable(command2, allowedKinds) {
@@ -25719,9 +25721,12 @@ function widerReaders(target, source) {
 }
 async function readersOf(query, folder) {
   if (!folder.private) return { everyone: true };
-  const lists = await query([{ kinds: [39002], "#d": [folder.id] }]);
-  const newest = [...lists].sort((a, b) => b.created_at - a.created_at)[0];
-  return { everyone: false, members: new Set((newest?.tags ?? []).filter((t) => t[0] === "p" && t[1]).map((t) => t[1])) };
+  const events = await query([{ kinds: [39e3, 39002], "#d": [folder.id] }]);
+  const newest = (kind, author) => events.filter((e) => e.kind === kind && (author === void 0 || e.pubkey === author)).sort((a, b) => b.created_at - a.created_at)[0];
+  const record2 = newest(39e3);
+  const list = record2 ? newest(39002, record2.pubkey) : void 0;
+  if (!list) throw new BadRequest(`Who reads ${folder.name ?? folder.id} cannot be read here, so whether the entry would reach more people is unknown. Nothing was recorded.`);
+  return { everyone: false, members: new Set(list.tags.filter((t) => t[0] === "p" && t[1]).map((t) => t[1])) };
 }
 async function teamOfPlace(query, folders, place) {
   const byTeam = folders.find((f) => f.id === place) ?? folders.filter((f) => f.name?.toLowerCase() === place.toLowerCase());
@@ -25731,7 +25736,7 @@ async function teamOfPlace(query, folders, place) {
   const [kind, author, d] = place.split(":");
   if (!d) throw new BadRequest(`--from "${place}" is neither a team nor a file address. Nothing was recorded.`);
   const [root] = await query([{ kinds: [Number(kind)], authors: [author], "#d": [d] }]);
-  const h = root?.tags.find((t) => t[0] === "h")?.[1];
+  const h = root ? folderOf(root) : void 0;
   const team = h ? folders.find((f) => f.id === h) : void 0;
   if (!team) throw new BadRequest(`--from ${place}: its team cannot be read here, so whether the entry would reach more people is unknown. Nothing was recorded.`);
   return team;
@@ -25762,21 +25767,40 @@ var journalCommand = {
     const [by, ...more] = byFlag === void 0 ? [] : await askedToMention(context2, byFlag);
     if (byFlag !== void 0 && (!by || more.length)) throw new BadRequest(`--by names one person; "${byFlag}" named ${more.length + (by ? 1 : 0)}. Nothing was recorded.`);
     if (by === me) throw new BadRequest("--by names the person who decided; a call you made yourself is recorded without --by and stays Proposed. Nothing was recorded.");
+    if (by !== void 0) {
+      const owner = context2.owner?.();
+      if (!owner) throw new BadRequest("--by needs to know whom this agent works for, and Estiva ID sent no owner with its token. Record it without --by, as your own call (Proposed). Nothing was recorded.");
+      if (by !== owner) {
+        throw new BadRequest(
+          `--by takes only the person you work for (${owner.slice(0, 8)}\u2026), whose answer in this session is the approval. A decision someone else made is accepted by them: record it without --by, quoting them in --text, and it stays Proposed. Nothing was recorded.`
+        );
+      }
+    }
     const reader = relayQuery(context2);
     const folders = await listFolderRecords(reader);
     const team = folders.find((f) => f.id === about.team);
     if (!team) throw new BadRequest(`${about.label}'s team cannot be read here. Nothing was recorded.`);
     const places = (flagValue(args2, "from") ?? "").split(",").map((p) => p.trim()).filter(Boolean);
-    if (places.length && args2.flags["wider-ok"] !== true) {
+    const widerOk = args2.flags["wider-ok"];
+    if (widerOk !== void 0 && widerOk !== true) throw new BadRequest("--wider-ok takes no value: pass it alone, and only after the person said yes. Nothing was recorded.");
+    if (places.length && widerOk !== true) {
       const target = await readersOf(reader, team);
+      const here = team.name ?? team.id;
+      const reasons = [];
       for (const place of places) {
         const source = await teamOfPlace(reader, folders, place);
         const wider = widerReaders(target, await readersOf(reader, source));
         if (!wider) continue;
-        const who3 = wider.everyone ? "everyone in the company" : [...(await profilesOf(reader, wider.extra)).entries()].map(([key, p]) => p?.name ?? `${key.slice(0, 8)}\u2026`).join(", ") || `${wider.extra.length} more people`;
-        throw new BadRequest(
-          `Not recorded yet: ${team.name ?? team.id} is read by ${who3}, who cannot read ${source.name ?? source.id}, where these words came from. Ask the person whether it may go there; if they say yes, run it again with --wider-ok.`
-        );
+        const there = source.name ?? source.id;
+        if (wider.everyone) {
+          reasons.push(`${here} is open to everyone in the company; ${there}, where these words came from, is read only by its members.`);
+        } else {
+          const who3 = `${wider.extra.length} more ${wider.extra.length === 1 ? "person" : "people"} (${wider.extra.map((key) => `${key.slice(0, 8)}\u2026`).join(", ")})`;
+          reasons.push(`${here} is also read by ${who3}, who cannot read ${there}, where these words came from.`);
+        }
+      }
+      if (reasons.length) {
+        throw new BadRequest(`Not recorded yet: ${reasons.join(" ")} Ask the person whether it may go there; if they say yes, run it again with --wider-ok.`);
       }
     }
     const decider = word === "decision" ? by ?? me : void 0;
@@ -25793,11 +25817,31 @@ var journalCommand = {
     });
     const first = await context2.relay.publish(root);
     if (!first.ok) throw new BadRequest(`The relay refused the entry: ${first.reason ?? "no reason given"}. Nothing was recorded.`);
-    const written = [root.id];
-    const partly = (what, reason) => new BadRequest(`The entry ${address} was started, but its ${what} was refused: ${reason}. It stands as written so far: ${written.length} event(s).`);
+    const rootId = root.id;
     const sign = (event) => context2.signer.sign(event);
     const publish = (event) => context2.relay.publish(event);
-    const rootId = written[0];
+    const change = (input, more2 = []) => ({
+      kind: KIND_CHANGE,
+      pubkey: me,
+      created_at: Math.floor(input.createdAtMs / 1e3),
+      content: why,
+      tags: [...head(input.createdAtMs), ["field", input.field], ["value", input.value], ["prev", input.prev], ...more2]
+    });
+    const partly = async (what, reason) => {
+      const undone = await writeChange({
+        field: "deleted",
+        value: "true",
+        prev: rootId,
+        build: (input) => change({ ...input, field: "deleted" }),
+        sign,
+        publish,
+        query: reader,
+        current: async () => void 0
+      }).catch(() => ({ ok: false }));
+      return new BadRequest(
+        undone.ok ? `The relay refused the entry's ${what}: ${reason}. Its start was deleted, so nothing was recorded; run it again.` : `The relay refused the entry's ${what}: ${reason}, and deleting its start failed too. ${address} stands with a title only, about nothing; say so to the person before running this again.`
+      );
+    };
     if (text2?.trim()) {
       const body = await describePlacing(context2, "", void 0, text2);
       const result2 = await writeChange({
@@ -25805,20 +25849,13 @@ var journalCommand = {
         value: body.value,
         prev: rootId,
         ...body.contentFormat ? { format: body.contentFormat } : {},
-        build: (input) => ({
-          kind: KIND_CHANGE,
-          pubkey: me,
-          created_at: Math.floor(input.createdAtMs / 1e3),
-          content: why,
-          tags: [...head(input.createdAtMs), ["field", "description"], ["value", input.value], ["prev", input.prev], ...input.format ? [["content-format", input.format]] : []]
-        }),
+        build: (input) => change({ ...input, field: "description" }, input.format ? [["content-format", input.format]] : []),
         sign,
         publish,
         query: reader,
         current: async () => void 0
       });
-      if (!result2.ok) throw partly("text", "refused" in result2 ? result2.refused : "a change crossed it");
-      written.push(result2.id);
+      if (!result2.ok) throw await partly("text", "refused" in result2 ? result2.refused : "a change crossed it");
     }
     const extra = {
       about: [["o", about.id]],
@@ -25832,28 +25869,21 @@ var journalCommand = {
     ];
     const result = await writeChanges({
       fields,
-      build: (input) => ({
-        kind: KIND_CHANGE,
-        pubkey: me,
-        created_at: Math.floor(input.createdAtMs / 1e3),
-        content: why,
-        tags: [...head(input.createdAtMs), ["field", input.field], ["value", input.value], ["prev", input.prev], ...extra[input.field]]
-      }),
+      build: (input) => change(input, extra[input.field]),
       sign,
       publish,
       query: reader,
       current: async () => void 0
     });
-    if (!result.ok) throw partly(fields.map((f) => f.field).join(", "), "refused" in result ? result.refused : "a change crossed it");
-    written.push(result.id);
+    if (!result.ok) throw await partly(fields.map((f) => f.field).join(", "), "refused" in result ? result.refused : "a change crossed it");
     const names = await profilesOf(reader, [me, decider]);
     const name = (key) => key ? names.get(key)?.name ?? `${key.slice(0, 8)}\u2026` : void 0;
     const reads2 = [
       word === "decision" ? "Decision" : "Update",
-      decider ? `Decided by ${name(decider)} \xB7 written by ${name(me)}` : `written by ${name(me)}`,
+      decider && decider !== me ? `Decided by ${name(decider)} \xB7 written by ${name(me)}` : decider ? `Decided and written by ${name(me)}` : `written by ${name(me)}`,
       status2 === "accepted" ? "Accepted" : "Proposed"
     ].join(" \xB7 ");
-    return { recorded: address, reads: reads2, title, about: about.label, team: team.name ?? team.id, why, events: written };
+    return { recorded: address, reads: reads2, title, about: about.label, team: team.name ?? team.id, why };
   }
 };
 function aboutOf(workspace, reference) {
@@ -29103,7 +29133,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
     },
     {
       name: "ship_journal",
-      description: "Record a Decision or an Update on the Journal of the project an issue is in, where Ship lists it. Record a decision a person gave you in this conversation with `by` (it lands accepted, their answer being the approval); a call you made yourself without `by` (it stays Proposed until a person accepts it); an Update when work is merged and checked (it lands accepted). Pass `from` with each team or file the words came from whenever you read them outside the issue's own team: if the Journal is read by more people, nothing is written and the answer says who; ask the person, and only on their yes pass `wider_ok`. " + WRITE_NOTE,
+      description: "Record a Decision or an Update on the Journal of the project an issue is in. Record a decision the person you work for gave you in this conversation with `by` them (it lands accepted, their answer being the approval; `by` takes no one else); a call you made yourself, or one you read someone else made, without `by` (it stays Proposed until a person accepts it); an Update when work is merged and checked (it lands accepted). Pass `from` with each team or file the words came from whenever you read them outside the issue's own team: if the Journal is read by more people, nothing is written and the answer says who; ask the person, and only on their yes pass `wider_ok`. " + WRITE_NOTE,
       inputSchema: {
         type: "object",
         properties: {
@@ -29112,7 +29142,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
           title: { type: "string", description: "One line: what was decided, or what happened." },
           why: { type: "string", description: 'Where it was said: a comment link, or "said in a Claude session, <date>". Written as the note on every change.' },
           text: { type: "string", description: "Optional details. For a decision said in a session, the person's own words." },
-          by: { type: "string", description: "The person who decided: a hex key, npub or handle, never a display name. Omit for your own call." },
+          by: { type: "string", description: "The person you work for, when they decided it in this conversation: a hex key, npub or handle, never a display name. Omit otherwise." },
           from: { type: "string", description: "Comma-separated teams (id or name) or file addresses the words came from." },
           wider_ok: { type: "boolean", description: "Only after the person said yes to the wider-readers warning." }
         },

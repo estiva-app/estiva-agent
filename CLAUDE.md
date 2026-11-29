@@ -151,12 +151,13 @@ there is frozen too. Unarchive it first, if the person asked for that.
 An entry is a highlight (`osnova.highlight`, a `kind:30852`) filed in the
 issue's team, written as its first record (title, word), its text, and one
 change setting `about`, `decider` and `status` together, each change's note
-the `--why` (SPEC §6.2). A decision a person gave you in the session takes
-`--by` them and lands accepted, their answer being the approval; your own call
+the `--why` (SPEC §6.2). A decision the person you work for gave you in the
+session takes `--by` them and lands accepted, their answer being the approval;
+`--by` refuses anyone else (the owner comes from Estiva ID's attestation, not
+from what a comment says). Your own call, or one you read someone else made,
 has no `--by`, names you as decider and stays Proposed; an Update lands
-accepted (Miky, 28 Nov). For a decision said in a session, `--text` is the
-person's own words and `--why` says "said in a Claude session, <date>"; for
-one said in a comment, `--why` links the comment. Pass `--from` with every team
+accepted (Miky, 28 Nov). `--text` is the person's own words and `--why` says
+where: "said in a Claude session, <date>", or the comment's link. Pass `--from` with every team
 or file the words came from outside the issue's team: if the Journal is read
 by more people (a private team's members, or everyone for an open team),
 nothing is written and the answer says who. Ask the person, and only on their
