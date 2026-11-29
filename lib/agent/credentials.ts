@@ -188,6 +188,12 @@ export interface ServiceSigner {
    */
   allowedKinds?: number[]
   /**
+   * The person this identity works for: the owner key of the NIP-OA attestation
+   * Estiva ID minted with the live token, or undefined when it sent none.
+   * `ship journal` accepts a decision only from them (THE-29).
+   */
+  owner: () => string | undefined
+  /**
    * Headers proving who owns this identity, for `new Relay(url, signer, headers)`.
    *
    * **A function, and it must be called per request rather than once.** The
@@ -258,6 +264,7 @@ export async function serviceIdentitySigner(
   return {
     signer,
     allowedKinds: first.allowed_kinds,
+    owner: () => attestation?.[1],
     relayHeaders: (): Record<string, string> =>
       // The raw JSON array is the wire format — `verify_auth_tag` parses the
       // header value with `serde_json::from_str` and expects an array of four
