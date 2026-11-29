@@ -19474,7 +19474,7 @@ import { dirname, join as join2 } from "node:path";
 var plugin_default = {
   name: "estiva",
   description: "Read and act on the Estiva workspace \u2014 Ship issues and Peek topics \u2014 as your own service identity.",
-  version: "0.40.0",
+  version: "0.41.0",
   author: {
     name: "Estiva",
     url: "https://github.com/estiva-app"
@@ -22509,7 +22509,7 @@ var normalizeStatus = (value) => value.trim().toLowerCase().replace(/[-_\s]+/g, 
 var inSet = (set) => (raw, label) => [raw, label].some((v) => v !== void 0 && set.has(normalizeStatus(v)));
 var isOpenStatusByLabel = inSet(OPEN_STATUSES);
 var isDoneStatusByLabel = inSet(DONE_STATUSES);
-var STAGES = /* @__PURE__ */ new Set(["open", "started", "done", "dropped"]);
+var STAGES = /* @__PURE__ */ new Set(["open", "started", "done", "dropped", "proposed", "accepted", "superseded", "outdated"]);
 var asStage = (value) => value !== void 0 && STAGES.has(value) ? value : void 0;
 var DIRECTORY_STAGES = {
   30850: { status: { planned: "open", in_progress: "started", completed: "done", cancelled: "dropped" } },
@@ -22533,7 +22533,8 @@ function stageByWords(raw, label) {
 function stageOf(kind, field, spec, manifest, raw, label, written) {
   const directory = field !== void 0 ? DIRECTORY_STAGES[kind]?.[field] : void 0;
   const staged = directory !== void 0 || spec.map !== void 0 && (manifest.vocabularies?.[spec.map] ?? []).some((v) => asStage(v.stage));
-  if (staged && written)
+  const usable = written !== void 0 && (directory === void 0 || Object.values(directory).includes(written));
+  if (staged && usable)
     return written;
   if (directory?.[raw])
     return directory[raw];
@@ -23835,11 +23836,148 @@ async function writeChange(args2) {
   }
   return { ok: false, refused: `still refused after ${tries} tries: ${last}` };
 }
+var FIELD_OWN = /* @__PURE__ */ new Set(["a", "O", "K", "field", "value", "h", "ts", "prev", "stage", CONTENT_FORMAT_TAG]);
+var AFTER_SETS = ["A", "o", "imeta", "p"];
+var afterSetsRank = (name) => (AFTER_SETS.indexOf(name) + AFTER_SETS.length + 1) % (AFTER_SETS.length + 1);
+function combineChanges(changes) {
+  const [first] = changes;
+  if (!first)
+    return "A change sets at least one field.";
+  const file = tagValue3(first, "a");
+  const id = tagValue3(first, "O");
+  const folder = tagValue3(first, "h");
+  if (!file || !folder)
+    return "A change names its file and its team.";
+  if (!id)
+    return `${file} has no id, and a change setting several fields names its file by it.`;
+  const types = [...new Set(changes.map((change) => tagValue3(change, "K")).filter((t) => !!t))];
+  if (types.length > 1)
+    return "A change setting several fields says one type for its file.";
+  const [type] = types;
+  const sets = [];
+  const rest = [];
+  const stages = [];
+  let format;
+  let ms = 0;
+  for (const change of changes) {
+    if (change.kind !== KIND_CHANGE2 || tagValue3(change, "a") !== file || tagValue3(change, "O") !== id || tagValue3(change, "h") !== folder) {
+      return "A change setting several fields sets them on one file, in its team.";
+    }
+    const field = tagValue3(change, "field");
+    const prev = tagValue3(change, "prev");
+    if (!field || !prev)
+      return "Each field of a several-field change names the change it follows.";
+    if (field.startsWith("member:") || field.startsWith("follow:"))
+      return `${field} is never in a change setting several fields.`;
+    if (sets.some((s) => s[1] === field))
+      return `A change names ${field} once.`;
+    sets.push(["set", field, tagValue3(change, "value") ?? "", prev]);
+    for (const tag of change.tags) {
+      if (tag[0] === "stage")
+        stages.push([...tag]);
+      else if (tag[0] === CONTENT_FORMAT_TAG && field === TEXT_FIELD)
+        format = [...tag];
+      else if (!FIELD_OWN.has(tag[0]) && !rest.some((t) => t.length === tag.length && t.every((v, i) => v === tag[i])))
+        rest.push([...tag]);
+    }
+    ms = Math.max(ms, Number(tagValue3(change, "ts")) || change.created_at * 1e3);
+  }
+  return {
+    pubkey: first.pubkey,
+    created_at: Math.floor(ms / 1e3),
+    kind: KIND_CHANGE2,
+    tags: [
+      ["a", file],
+      ["O", id],
+      ...type ? [["K", type]] : [],
+      ["h", folder],
+      ["ts", String(ms)],
+      ...sets,
+      ...format ? [format] : [],
+      ...rest.sort((x, y) => afterSetsRank(x[0]) - afterSetsRank(y[0])),
+      ...stages
+    ],
+    content: first.content
+  };
+}
+async function writeChanges(args2) {
+  const now = args2.now ?? Date.now;
+  const tries = args2.tries ?? 4;
+  let fields = args2.fields.map((f) => ({ ...f, base: void 0 }));
+  let after = 0;
+  let mergedOnto;
+  let last = "";
+  for (let attempt = 0; attempt < tries; attempt++) {
+    const createdAtMs = Math.max(now(), after);
+    const built = [];
+    for (const f of fields) {
+      const one = args2.build({ field: f.field, value: f.value, ...f.format ? { format: f.format } : {}, prev: f.prev, createdAtMs });
+      if (typeof one === "string")
+        return { ok: false, refused: one };
+      built.push(one);
+    }
+    const change = combineChanges(built);
+    if (typeof change === "string")
+      return { ok: false, refused: change };
+    const type = BASE_TYPE_OF_KIND[change.tags[0][1].split(":").map(Number)[0]] ?? tagValue3(change, "K");
+    if (!type) {
+      return { ok: false, refused: "A change setting several fields on a file of a named type says that type (its K)." };
+    }
+    const signed = await args2.sign(change);
+    const answer = await args2.publish(signed);
+    if (answer.ok)
+      return { ok: true, id: answer.eventId ?? signed.id, event: signed, ...mergedOnto ? { mergedOnto } : {} };
+    last = answer.reason ?? "refused with no reason";
+    const conflict = conflictOf(last);
+    if (!conflict || conflict.kind === "other" || !fields.some((f) => f.field === conflict.field))
+      return { ok: false, refused: last };
+    if (conflict.kind === "sorts-before") {
+      const followed = await Promise.all(fields.map((f) => byId(args2.query, f.prev)));
+      if (followed.some((e) => !e))
+        return { ok: false, refused: last };
+      after = Math.max(...followed.map((e) => changedAt(e) + 1));
+      continue;
+    }
+    const heads = await Promise.all(fields.map((f) => f.field === conflict.field && conflict.current ? byId(args2.query, conflict.current) : args2.current(f.field)));
+    const next = [];
+    for (const [i, f] of fields.entries()) {
+      const head = heads[i];
+      if (!head)
+        return { ok: false, refused: last };
+      after = Math.max(after, changedAt(head) + 1);
+      if (head.id === f.prev) {
+        next.push(f);
+        continue;
+      }
+      if (f.field !== TEXT_FIELD) {
+        next.push({ ...f, prev: head.id });
+        continue;
+      }
+      const base = f.base ?? await byId(args2.query, f.prev).then((e) => e && textOf3(e));
+      if (!base)
+        return { ok: false, refused: `${last} (the text it followed, ${f.prev}, could not be read to merge onto)` };
+      const theirs = textOf3(head);
+      if (!theirs)
+        return { ok: false, refused: last };
+      const merge2 = mergeTexts(base, theirs, { value: f.value, ...f.format ? { format: f.format } : {} });
+      if (merge2.asks)
+        return { ok: false, asks: merge2.asks, theirs: head };
+      mergedOnto = head;
+      if (merge2.merged.value === theirs.value && (merge2.merged.format ?? "") === (theirs.format ?? ""))
+        continue;
+      next.push({ field: f.field, value: merge2.merged.value, ...merge2.merged.format ? { format: merge2.merged.format } : {}, prev: head.id, base: theirs });
+    }
+    if (!next.length)
+      return { ok: true, unchanged: true, id: mergedOnto.id, mergedOnto };
+    fields = next;
+  }
+  return { ok: false, refused: `still refused after ${tries} tries: ${last}` };
+}
 var DELETED_FIELD2 = "deleted";
 var BASE_KINDS = new Set(Object.keys(BASE_TYPE_OF_KIND).map(Number));
 
 // node_modules/@estiva-app/interop/dist/objectUrl.js
-var TRAILING_UUID_RE = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+var TRAILING_UUID_RE = /(?:^|-)([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
 var TRAILING_EVENT_ID_RE = /(?:^|[^0-9a-f])([0-9a-f]{64})$/i;
 var SLUG_MAX_LENGTH = 60;
 function slugify2(title) {
@@ -23851,7 +23989,7 @@ function objectRef(identifier, title) {
 }
 function identifierFromRef(ref) {
   const match = TRAILING_UUID_RE.exec(ref);
-  return match ? match[0].toLowerCase() : null;
+  return match ? match[1].toLowerCase() : null;
 }
 function eventIdFromRef(ref) {
   const match = TRAILING_EVENT_ID_RE.exec(ref);
@@ -25568,8 +25706,172 @@ async function editsFor(context2, byObject) {
   return edits;
 }
 
-// lib/agent/apps/ship.ts
+// lib/agent/apps/journal.ts
 import { randomUUID } from "node:crypto";
+var KIND_HIGHLIGHT = 30852;
+var TYPE = "osnova.highlight";
+var WORDS = ["decision", "update"];
+function widerReaders(target, source) {
+  if (target.everyone) return source.everyone ? void 0 : { everyone: true };
+  if (source.everyone) return void 0;
+  const extra = [...target.members].filter((key) => !source.members.has(key));
+  return extra.length ? { everyone: false, extra } : void 0;
+}
+async function readersOf(query, folder) {
+  if (!folder.private) return { everyone: true };
+  const lists = await query([{ kinds: [39002], "#d": [folder.id] }]);
+  const newest = [...lists].sort((a, b) => b.created_at - a.created_at)[0];
+  return { everyone: false, members: new Set((newest?.tags ?? []).filter((t) => t[0] === "p" && t[1]).map((t) => t[1])) };
+}
+async function teamOfPlace(query, folders, place) {
+  const byTeam = folders.find((f) => f.id === place) ?? folders.filter((f) => f.name?.toLowerCase() === place.toLowerCase());
+  if (!Array.isArray(byTeam)) return byTeam;
+  if (byTeam.length === 1) return byTeam[0];
+  if (byTeam.length > 1) throw new BadRequest(`More than one team is called "${place}": name it by its id. Nothing was recorded.`);
+  const [kind, author, d] = place.split(":");
+  if (!d) throw new BadRequest(`--from "${place}" is neither a team nor a file address. Nothing was recorded.`);
+  const [root] = await query([{ kinds: [Number(kind)], authors: [author], "#d": [d] }]);
+  const h = root?.tags.find((t) => t[0] === "h")?.[1];
+  const team = h ? folders.find((f) => f.id === h) : void 0;
+  if (!team) throw new BadRequest(`--from ${place}: its team cannot be read here, so whether the entry would reach more people is unknown. Nothing was recorded.`);
+  return team;
+}
+var journalCommand = {
+  name: "journal",
+  signs: [KIND_HIGHLIGHT, KIND_CHANGE],
+  summary: "record a Decision or an Update on the Journal of the project an issue is in",
+  usage: 'journal --word decision|update --about <issue|project ref> --title "..." --why "where it was said" [--text "..."] [--by <key|npub|handle> (the person who decided; else the call is yours and stays Proposed)] [--from <team|file address>[,\u2026]] [--wider-ok]',
+  async run(context2, args2) {
+    const word = flagValue(args2, "word");
+    if (!word || !WORDS.includes(word)) throw new BadRequest("journal needs --word decision or --word update. Nothing was recorded.");
+    const title = flagValue(args2, "title")?.trim();
+    if (!title) throw new BadRequest("journal needs --title, one line. Nothing was recorded.");
+    const why = flagValue(args2, "why")?.trim();
+    if (!why) {
+      throw new BadRequest('journal needs --why: where it was decided or what happened, a comment link or "said in a Claude session, <date>". Nothing was recorded.');
+    }
+    const aboutRef = flagValue(args2, "about");
+    if (!aboutRef) throw new BadRequest("journal needs --about: the issue or project it is about. Nothing was recorded.");
+    const byFlag = flagValue(args2, "by");
+    if (byFlag !== void 0 && word !== "decision") throw new BadRequest("--by names who decided, so it goes with --word decision. Nothing was recorded.");
+    const text2 = flagValue(args2, "text");
+    const query = loadQuery(context2);
+    const workspace = await loadWorkspace(context2, query);
+    const about = aboutOf(workspace, aboutRef);
+    const me = context2.signer.pubkey;
+    const [by, ...more] = byFlag === void 0 ? [] : await askedToMention(context2, byFlag);
+    if (byFlag !== void 0 && (!by || more.length)) throw new BadRequest(`--by names one person; "${byFlag}" named ${more.length + (by ? 1 : 0)}. Nothing was recorded.`);
+    if (by === me) throw new BadRequest("--by names the person who decided; a call you made yourself is recorded without --by and stays Proposed. Nothing was recorded.");
+    const reader = relayQuery(context2);
+    const folders = await listFolderRecords(reader);
+    const team = folders.find((f) => f.id === about.team);
+    if (!team) throw new BadRequest(`${about.label}'s team cannot be read here. Nothing was recorded.`);
+    const places = (flagValue(args2, "from") ?? "").split(",").map((p) => p.trim()).filter(Boolean);
+    if (places.length && args2.flags["wider-ok"] !== true) {
+      const target = await readersOf(reader, team);
+      for (const place of places) {
+        const source = await teamOfPlace(reader, folders, place);
+        const wider = widerReaders(target, await readersOf(reader, source));
+        if (!wider) continue;
+        const who3 = wider.everyone ? "everyone in the company" : [...(await profilesOf(reader, wider.extra)).entries()].map(([key, p]) => p?.name ?? `${key.slice(0, 8)}\u2026`).join(", ") || `${wider.extra.length} more people`;
+        throw new BadRequest(
+          `Not recorded yet: ${team.name ?? team.id} is read by ${who3}, who cannot read ${source.name ?? source.id}, where these words came from. Ask the person whether it may go there; if they say yes, run it again with --wider-ok.`
+        );
+      }
+    }
+    const decider = word === "decision" ? by ?? me : void 0;
+    const status2 = word === "update" || by ? "accepted" : void 0;
+    const id = randomUUID();
+    const address = `${KIND_HIGHLIGHT}:${me}:${id}`;
+    const head = (ms) => [["a", address], ["O", id], ["K", TYPE], ["h", team.id], ["ts", String(ms)]];
+    const root = await context2.signer.sign({
+      kind: KIND_HIGHLIGHT,
+      pubkey: me,
+      created_at: Math.floor(Date.now() / 1e3),
+      content: "",
+      tags: [["d", id], ["k", TYPE], ["h", team.id], ["set", "title", title], ["set", "word", word]]
+    });
+    const first = await context2.relay.publish(root);
+    if (!first.ok) throw new BadRequest(`The relay refused the entry: ${first.reason ?? "no reason given"}. Nothing was recorded.`);
+    const written = [root.id];
+    const partly = (what, reason) => new BadRequest(`The entry ${address} was started, but its ${what} was refused: ${reason}. It stands as written so far: ${written.length} event(s).`);
+    const sign = (event) => context2.signer.sign(event);
+    const publish = (event) => context2.relay.publish(event);
+    const rootId = written[0];
+    if (text2?.trim()) {
+      const body = await describePlacing(context2, "", void 0, text2);
+      const result2 = await writeChange({
+        field: "description",
+        value: body.value,
+        prev: rootId,
+        ...body.contentFormat ? { format: body.contentFormat } : {},
+        build: (input) => ({
+          kind: KIND_CHANGE,
+          pubkey: me,
+          created_at: Math.floor(input.createdAtMs / 1e3),
+          content: why,
+          tags: [...head(input.createdAtMs), ["field", "description"], ["value", input.value], ["prev", input.prev], ...input.format ? [["content-format", input.format]] : []]
+        }),
+        sign,
+        publish,
+        query: reader,
+        current: async () => void 0
+      });
+      if (!result2.ok) throw partly("text", "refused" in result2 ? result2.refused : "a change crossed it");
+      written.push(result2.id);
+    }
+    const extra = {
+      about: [["o", about.id]],
+      decider: decider ? [["p", decider]] : [],
+      status: status2 ? [["stage", "status", status2]] : []
+    };
+    const fields = [
+      { field: "about", value: about.id, prev: rootId },
+      ...decider ? [{ field: "decider", value: decider, prev: rootId }] : [],
+      ...status2 ? [{ field: "status", value: status2, prev: rootId }] : []
+    ];
+    const result = await writeChanges({
+      fields,
+      build: (input) => ({
+        kind: KIND_CHANGE,
+        pubkey: me,
+        created_at: Math.floor(input.createdAtMs / 1e3),
+        content: why,
+        tags: [...head(input.createdAtMs), ["field", input.field], ["value", input.value], ["prev", input.prev], ...extra[input.field]]
+      }),
+      sign,
+      publish,
+      query: reader,
+      current: async () => void 0
+    });
+    if (!result.ok) throw partly(fields.map((f) => f.field).join(", "), "refused" in result ? result.refused : "a change crossed it");
+    written.push(result.id);
+    const names = await profilesOf(reader, [me, decider]);
+    const name = (key) => key ? names.get(key)?.name ?? `${key.slice(0, 8)}\u2026` : void 0;
+    const reads2 = [
+      word === "decision" ? "Decision" : "Update",
+      decider ? `Decided by ${name(decider)} \xB7 written by ${name(me)}` : `written by ${name(me)}`,
+      status2 === "accepted" ? "Accepted" : "Proposed"
+    ].join(" \xB7 ");
+    return { recorded: address, reads: reads2, title, about: about.label, team: team.name ?? team.id, why, events: written };
+  }
+};
+function aboutOf(workspace, reference) {
+  try {
+    const issue2 = findIssue(workspace.issues, reference);
+    return { id: issue2.id, team: issue2.folder, label: issue2.ref ?? issue2.addr };
+  } catch (issueMiss) {
+    try {
+      const project = findProject(workspace.projects, reference);
+      return { id: project.id, team: project.contentFolder, label: project.title };
+    } catch {
+      throw issueMiss;
+    }
+  }
+}
+
+// lib/agent/apps/ship.ts
+import { randomUUID as randomUUID2 } from "node:crypto";
 var NOT_HOME = "it is in no team yet, so it can go only to the team it was started in, or to the Company team";
 var MOVE_REFUSED = {
   "team-archived": "one of the teams is archived",
@@ -26676,6 +26978,7 @@ var shipApp = {
     */
   probe: [{ kinds: [KIND2.PROJECT], limit: 1 }],
   commands: [
+    journalCommand,
     {
       name: "projects",
       summary: "every project, with status and lead",
@@ -27371,7 +27674,7 @@ Pass an address to say which.`
           if (holder) throw new BadRequest(`--key ${key} is used by "${holder.title}". Pick another.`);
           if (state.issues.some((issue2) => issue2.ref?.startsWith(`${key}-`))) throw new BadRequest(`--key ${key} is already used by older issues' refs. Pick another.`);
         }
-        const id = randomUUID();
+        const id = randomUUID2();
         const description = flagValue(args2, "description");
         const body = description ? await describePlacing(context2, "", void 0, description) : void 0;
         const adds = body ? mentionAdds(context2.signer.pubkey, { file: `${KIND2.PROJECT}:${context2.signer.pubkey}:${id}`, folder: team.id, saved: fileText(body.value, body.contentFormat), editedFrom: null, asked }) : NO_MENTIONS;
@@ -27429,7 +27732,7 @@ Pass an address to say which.`
         const project = await findProjectIn(context2, state.projects, projectRef, { writes: true });
         const folder = project.contentFolder;
         if (!folder) throw new BadRequest(`\u201C${project.title}\u201D names no team of its own, so a new issue has nowhere to be filed. Nothing was published.`);
-        const id = randomUUID();
+        const id = randomUUID2();
         const description = flagValue(args2, "description");
         const body = description ? await describePlacing(context2, "", void 0, description) : void 0;
         const addr2 = `${KIND2.ISSUE}:${context2.signer.pubkey}:${id}`;
@@ -27890,7 +28193,7 @@ var peekApp = {
 };
 
 // lib/agent/apps/file.ts
-import { createHash, randomUUID as randomUUID2 } from "node:crypto";
+import { createHash, randomUUID as randomUUID3 } from "node:crypto";
 var ADDRESS4 = /^\d+:[0-9a-f]{64}:[^\s]+$/;
 var KIND_FOLDER = 39e3;
 var appliesTo2 = (action, kind) => (Array.isArray(action.appliesTo) ? action.appliesTo : [action.appliesTo]).includes(String(kind));
@@ -28077,7 +28380,7 @@ var fileApp = {
         if (!folder.hasState) throw new BadRequest(`${folder.name ?? folder.id} is not a team that lists files, so nothing can be started in it. Nothing was published.`);
         const channel = folder.channel ?? `${KIND_CHANNEL_METADATA}::${folder.id}`;
         const { kind, actionId, manifest: creator } = await creatorOf(context2, channel, type, createProjectionCache());
-        const id = randomUUID2();
+        const id = randomUUID3();
         const address = `${kind}:${context2.signer.pubkey}:${id}`;
         const resolved = await resolveManifest(pointerOf(address), query);
         if (!resolved?.manifest.actions?.some((action) => action.id === actionId)) {
@@ -28405,6 +28708,7 @@ var TOOL_COMMANDS = {
   ship_delete_issue: { app: shipApp, command: "delete-issue" },
   ship_delete_project: { app: shipApp, command: "delete-project" },
   ship_create_issue: { app: shipApp, command: "create-issue" },
+  ship_journal: { app: shipApp, command: "journal" },
   ship_create_project: { app: shipApp, command: "create-project" },
   peek_reply: { app: peekApp, command: "reply" },
   peek_edit_message: { app: peekApp, command: "edit" },
@@ -28798,6 +29102,25 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
       }
     },
     {
+      name: "ship_journal",
+      description: "Record a Decision or an Update on the Journal of the project an issue is in, where Ship lists it. Record a decision a person gave you in this conversation with `by` (it lands accepted, their answer being the approval); a call you made yourself without `by` (it stays Proposed until a person accepts it); an Update when work is merged and checked (it lands accepted). Pass `from` with each team or file the words came from whenever you read them outside the issue's own team: if the Journal is read by more people, nothing is written and the answer says who; ask the person, and only on their yes pass `wider_ok`. " + WRITE_NOTE,
+      inputSchema: {
+        type: "object",
+        properties: {
+          word: { type: "string", enum: ["decision", "update"] },
+          about: { type: "string", description: "The issue (ref, short id or address) or project it is about." },
+          title: { type: "string", description: "One line: what was decided, or what happened." },
+          why: { type: "string", description: 'Where it was said: a comment link, or "said in a Claude session, <date>". Written as the note on every change.' },
+          text: { type: "string", description: "Optional details. For a decision said in a session, the person's own words." },
+          by: { type: "string", description: "The person who decided: a hex key, npub or handle, never a display name. Omit for your own call." },
+          from: { type: "string", description: "Comma-separated teams (id or name) or file addresses the words came from." },
+          wider_ok: { type: "boolean", description: "Only after the person said yes to the wider-readers warning." }
+        },
+        required: ["word", "about", "title", "why"],
+        additionalProperties: false
+      }
+    },
+    {
       name: "peek_list_topics",
       description: "List the topics people see in Peek, the one with the newest conversation first: each is a file in a team of Peek's tree, with its one-line summary when it has one, how many conversations it holds and a link to open it. Replies are not counted, so a busy thread under an old conversation does not move its topic up. Returns { topics, coverage }. Topic channels from the earlier layout still exist on the relay and appear nowhere in Peek, so they are not listed.",
       inputSchema: {
@@ -29106,6 +29429,11 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
         return await dispatch(command("create-project"), args(flagsFrom(input, ["team", "title", "summary", "description", "mention"])));
       case "ship_create_issue":
         return await dispatch(command("create-issue"), args(flagsFrom(input, ["project", "title", "summary", "description", "mention"])));
+      case "ship_journal": {
+        const flags = flagsFrom(input, ["word", "about", "title", "why", "text", "by", "from"]);
+        if (input.wider_ok === true) flags["wider-ok"] = true;
+        return await dispatch(command("journal"), args(flags));
+      }
       case "peek_list_topics":
         return await dispatch(command("topics", peekApp), args(flagsFrom(input, ["folder"])));
       case "peek_read_topic":

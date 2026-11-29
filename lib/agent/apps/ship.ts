@@ -46,6 +46,7 @@ import {
   type Vocabulary,
   type Workspace,
 } from './ship-workspace'
+import { journalCommand } from './journal'
 import { randomUUID } from 'node:crypto'
 import { BLOCK_DOCUMENT_FORMAT, KIND as PROTOCOL_KIND, RELAY_BUSY_MESSAGE, imetaTag, type Imeta, type SignedEvent } from '@estiva-app/protocol'
 import { KIND_CHANGE, KIND_COMMENT, KIND_EDIT } from '@estiva-app/conversation'
@@ -2127,6 +2128,7 @@ export const shipApp: AgentApp = {
   */
   probe: [{ kinds: [KIND.PROJECT], limit: 1 }],
   commands: [
+    journalCommand,
     {
       name: 'projects',
       summary: 'every project, with status and lead',

@@ -117,6 +117,7 @@ const TOOL_COMMANDS: Record<string, { app: AgentApp; command: string }> = {
   ship_delete_issue: { app: shipApp, command: 'delete-issue' },
   ship_delete_project: { app: shipApp, command: 'delete-project' },
   ship_create_issue: { app: shipApp, command: 'create-issue' },
+  ship_journal: { app: shipApp, command: 'journal' },
   ship_create_project: { app: shipApp, command: 'create-project' },
   peek_reply: { app: peekApp, command: 'reply' },
   peek_edit_message: { app: peekApp, command: 'edit' },
@@ -597,6 +598,28 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
       },
     },
     {
+      name: 'ship_journal',
+      description:
+        "Record a Decision or an Update on the Journal of the project an issue is in, where Ship lists it. Record a decision a person gave you in this conversation with `by` (it lands accepted, their answer being the approval); a call you made yourself without `by` (it stays Proposed until a person accepts it); an Update when work is merged and checked (it lands accepted). " +
+        'Pass `from` with each team or file the words came from whenever you read them outside the issue\'s own team: if the Journal is read by more people, nothing is written and the answer says who; ask the person, and only on their yes pass `wider_ok`. ' +
+        WRITE_NOTE,
+      inputSchema: {
+        type: 'object',
+        properties: {
+          word: { type: 'string', enum: ['decision', 'update'] },
+          about: { type: 'string', description: 'The issue (ref, short id or address) or project it is about.' },
+          title: { type: 'string', description: 'One line: what was decided, or what happened.' },
+          why: { type: 'string', description: 'Where it was said: a comment link, or "said in a Claude session, <date>". Written as the note on every change.' },
+          text: { type: 'string', description: "Optional details. For a decision said in a session, the person's own words." },
+          by: { type: 'string', description: 'The person who decided: a hex key, npub or handle, never a display name. Omit for your own call.' },
+          from: { type: 'string', description: 'Comma-separated teams (id or name) or file addresses the words came from.' },
+          wider_ok: { type: 'boolean', description: 'Only after the person said yes to the wider-readers warning.' },
+        },
+        required: ['word', 'about', 'title', 'why'],
+        additionalProperties: false,
+      },
+    },
+    {
       name: 'peek_list_topics',
       description:
         'List the topics people see in Peek, the one with the newest conversation first: each is a file in a team of Peek\'s tree, with its one-line summary when it has one, how many conversations it holds and a link to open it. Replies are not counted, so a busy thread under an old conversation does not move its topic up. ' +
@@ -996,6 +1019,12 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
 
       case 'ship_create_issue':
         return await dispatch(command('create-issue'), args(flagsFrom(input, ['project', 'title', 'summary', 'description', 'mention'])))
+
+      case 'ship_journal': {
+        const flags = flagsFrom(input, ['word', 'about', 'title', 'why', 'text', 'by', 'from'])
+        if (input.wider_ok === true) flags['wider-ok'] = true
+        return await dispatch(command('journal'), args(flags))
+      }
 
       case 'peek_list_topics':
         return await dispatch(command('topics', peekApp), args(flagsFrom(input, ['folder'])))
