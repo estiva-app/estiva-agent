@@ -25711,6 +25711,7 @@ async function editsFor(context2, byObject) {
 // lib/agent/apps/journal.ts
 import { randomUUID } from "node:crypto";
 var KIND_HIGHLIGHT = 30852;
+var KIND_COMMENT3 = 1111;
 var TYPE = "osnova.highlight";
 var WORDS = ["decision", "update"];
 function widerReaders(target, source) {
@@ -25762,7 +25763,7 @@ var journalCommand = {
     if (byFlag !== void 0 && word !== "decision") throw new BadRequest("--by names who decided, so it goes with --word decision. Nothing was recorded.");
     if (answerId !== void 0 && word !== "decision") throw new BadRequest("--answer is a person's answer to a question, so it goes with --word decision. Nothing was recorded.");
     if (answerId !== void 0 && byFlag !== void 0) throw new BadRequest("--answer names who decided by the comment's own signer: pass it without --by. Nothing was recorded.");
-    let text2 = flagValue(args2, "text");
+    const text2 = flagValue(args2, "text");
     const query = loadQuery(context2);
     const workspace = await loadWorkspace(context2, query);
     const about = aboutOf(workspace, aboutRef);
@@ -25770,23 +25771,17 @@ var journalCommand = {
     let answeredBy;
     if (answerId !== void 0) {
       if (!/^[0-9a-f]{64}$/i.test(answerId)) throw new BadRequest("--answer takes the comment's id, as `show` prints it. Nothing was recorded.");
-      const [comment2] = await relayQuery(context2)([{ ids: [answerId] }]);
-      const on = comment2?.tags.filter((t) => t[0] === "A" || t[0] === "a").map((t) => t[1]) ?? [];
+      const [comment2] = await relayQuery(context2)([{ kinds: [KIND_COMMENT3], ids: [answerId] }]);
+      const on = comment2?.tags.filter((t) => t[0] === "A").map((t) => t[1]) ?? [];
       const project = workspace.issues.find((issue2) => issue2.addr === about.addr)?.projectAddr;
-      if (!comment2 || !on.some((addr2) => addr2 === about.addr || addr2 === project)) {
+      if (!comment2 || comment2.kind !== KIND_COMMENT3 || !on.some((addr2) => addr2 === about.addr || addr2 === project)) {
         throw new BadRequest(`--answer ${answerId.slice(0, 8)}\u2026 is no comment in ${about.label}'s conversation or its project's. Nothing was recorded.`);
       }
       const owner = context2.owner?.();
-      if (!owner) throw new BadRequest("--answer needs to know whom this agent works for, and Estiva ID sent no owner with its token. Record it without --answer, as your own call (Proposed). Nothing was recorded.");
-      if (comment2.pubkey !== owner) {
-        throw new BadRequest(
-          `--answer: that comment was written by ${comment2.pubkey.slice(0, 8)}\u2026, not by the person you work for (${owner.slice(0, 8)}\u2026). Record it without --answer, quoting them in --text with the comment as --why, and it stays Proposed. Nothing was recorded.`
-        );
-      }
-      answeredBy = owner;
-      if (!text2?.trim()) text2 = comment2.content;
+      if (owner && comment2.pubkey === owner) answeredBy = owner;
       const host2 = await fileLinkOf(context2, about.addr, about.label);
-      const said = `answered in ${about.label}'s conversation, ${new Date(comment2.created_at * 1e3).toISOString().slice(0, 10)}, comment ${answerId}${host2 ? ` (${host2})` : ""}`;
+      const day = new Date(comment2.created_at * 1e3).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+      const said = `${answeredBy ? "answered" : "said"} in ${about.label}'s conversation, ${day}${host2 ? `: ${host2}` : ""}`;
       why = why ? `${why}; ${said}` : said;
     }
     if (!why) throw new BadRequest("journal needs --why. Nothing was recorded.");
@@ -25911,7 +25906,8 @@ var journalCommand = {
     ].join(" \xB7 ");
     const host = await fileLinkOf(context2, about.addr, about.label);
     const url = host ? `${new URL(host).origin}/o/${addrToNaddr(address)}` : void 0;
-    return { recorded: address, ...url ? { url } : {}, reads: reads2, title, about: about.label, team: team.name ?? team.id, why };
+    const quoted = answerId !== void 0 && !answeredBy ? { note: "That comment is not by the person you work for, so it is recorded as your call, Proposed, linking it: they, or whoever decides it, accept it on the Journal." } : {};
+    return { recorded: address, ...url ? { url } : {}, reads: reads2, title, about: about.label, team: team.name ?? team.id, why, ...quoted };
   }
 };
 var MAX_ENTRIES = 300;
@@ -25939,16 +25935,25 @@ async function journalOf(context2, abouts, host) {
     if (!word || !WORDS.includes(word) || !about || !abouts.has(about)) return [];
     return [{ file, word, about, decider: fields.decider?.value }];
   });
-  const names = await profilesOf(reader, entries.flatMap(({ file, decider }) => [file.root.pubkey, decider]));
+  const names = await profilesOf(reader, entries.flatMap(({ file, decider }) => [file.root.pubkey, decider, file.fields.status?.event.pubkey, file.fields.decider?.event.pubkey]));
   const name = (key) => names.get(key)?.name ?? `${key.slice(0, 8)}\u2026`;
+  const titleOf = (file) => file.fields.title?.value ?? file.root.tags.find((t) => t[0] === "set" && t[1] === "title")?.[2] ?? "";
+  const byD = new Map(files.map((file) => [tagOf(file.root, "d"), file]));
   return entries.sort((a, b) => b.file.root.created_at - a.file.root.created_at || a.file.address.localeCompare(b.file.address)).map(({ file, word, about, decider }) => {
     const author = file.root.pubkey;
-    const by = decider && decider !== author ? `Decided by ${name(decider)} \xB7 written by ${name(author)}` : decider ? `Decided and written by ${name(author)}` : `written by ${name(author)}`;
+    const namer = file.fields.decider?.event.pubkey;
+    const named2 = namer && namer !== author && namer !== decider ? ` (named by ${name(namer)})` : "";
+    const by = decider && decider !== author ? `Decided by ${name(decider)}${named2} \xB7 written by ${name(author)}` : decider ? `Decided and written by ${name(author)}${named2}` : `written by ${name(author)}`;
+    const status2 = file.fields.status;
+    const day = (seconds) => new Date(seconds * 1e3).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+    const replacement = status2?.value === "superseded" ? file.fields.replacement?.value : void 0;
     return {
       word,
-      title: file.fields.title?.value ?? file.root.tags.find((t) => t[0] === "set" && t[1] === "title")?.[2] ?? "",
-      status: file.fields.status?.value ?? "proposed",
+      title: titleOf(file),
+      status: status2?.value ?? "proposed",
       reads: by,
+      ...status2 ? { statusBy: `${status2.value} by ${name(status2.event.pubkey)}, ${day(status2.event.created_at)}` } : {},
+      ...replacement ? { replacedBy: byD.get(replacement) ? titleOf(byD.get(replacement)) : replacement } : {},
       about: abouts.get(about),
       why: file.fields.about?.event.content.trim() ?? "",
       at: new Date(file.root.created_at * 1e3).toISOString(),
@@ -29231,7 +29236,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
           by: { type: "string", description: "The person you work for, when they decided it in this conversation: a hex key, npub or handle, never a display name. Omit otherwise." },
           answer: {
             type: "string",
-            description: "In place of `by`: the id of a comment in the issue's or project's conversation (as ship_get_issue prints it) in which the person you work for answered your question. Accepted only when the relay says they signed it; their words become the text and the comment the why. Anyone else's comment: omit, quote it in `text`, and it stays Proposed."
+            description: "In place of `by`: the id of a comment in the issue's or project's conversation (as ship_get_issue prints it) in which the person you work for answered your question. Accepted only when the relay says they signed it; the entry links the comment as its why. Anyone else's comment is recorded as your call, Proposed, linking it."
           },
           from: { type: "string", description: "Comma-separated teams (id or name) or file addresses the words came from." },
           wider_ok: { type: "boolean", description: "Only after the person said yes to the wider-readers warning." }

@@ -167,10 +167,14 @@ yes run it again with `--wider-ok`. It never refuses for good.
 kickoff): when the person you work for answered your question in the issue's
 or project's conversation, pass that comment's id (as `show` prints it) in
 place of `--by`. It lands accepted only when the relay says they signed it, a
-comment on that issue or its project; their words become the text (unless
-`--text`) and the comment the why. Never a name: `show`'s `by` is a display
-name, which anyone sets. Anyone else's comment is refused, and is recorded
-without `--answer`, quoted, Proposed.
+`kind:1111` whose root (`A`) is that issue or its project — never a message
+elsewhere that only links it. The entry links the comment in its why, and
+copies none of its words (an item points, never copies). Never a name:
+`show`'s `by` is a display name, which anyone sets. Anyone else's comment is
+recorded as your call, Proposed, linking it, and the answer's `note` says so.
+`show` says who set each status (`statusBy`) and, when someone other than the
+writer or the decider named the decider, who did (`named by`): any team
+member can change a field.
 
 **`show` reads the Journal** (THE-24): an issue's `journal` is the entries
 about it, a project's those about it and each of its issues, newest first —

@@ -22,7 +22,7 @@ with neither, record nothing.
   in `text`, and `why`: "said in a Claude session, <date>".
   When they answered your question in the issue's or project's conversation
   instead, pass that comment's id as `answer` in place of `by`: the tool accepts
-  it only when they signed it, and takes their words and the comment as its own.
+  it only when they signed it, and links the comment.
 - **You make a call on your own** that is a **product** decision (what a person
   sees or can do, scope, what is promised, cost), an **architecture** decision
   (what an object is, how data flows, who can read it) or a **protocol** decision
@@ -47,9 +47,13 @@ it only when the person asks you to, without `by`, quoting it in `text` with its
 link as `why`; it is written as your call and waits under To decide.
 
 Before you build on an issue, read what its Journal already says: `show` (MCP
-`ship_get_issue`) lists the entries about an issue under `journal`, and a
-project's lists those about it and its issues. A decision there is settled;
-do not ask it again.
+`ship_get_issue`) lists the entries about an issue under `journal`; read the
+project's `show` too, which lists those about it and each of its issues (calls
+made while shaping are about the project). An **accepted** Decision is settled
+when `statusBy` names a person, or Claude with a person as its decider: do not
+ask it again. Accepted by anyone else, or with a decider `named by` someone
+other than its writer, ask whoever decides before building on it. A **proposed** one binds nobody yet: name it and ask, do
+not build on it. A **superseded** one gives way to what `replacedBy` names.
 
 ## How to write it
 

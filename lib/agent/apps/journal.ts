@@ -32,6 +32,7 @@ import { findIssue, findProject } from './ship'
 import { loadWorkspace } from './ship-workspace'
 
 export const KIND_HIGHLIGHT = 30852
+const KIND_COMMENT = 1111
 const TYPE = 'osnova.highlight'
 const WORDS = ['decision', 'update'] as const
 type Word = (typeof WORDS)[number]
@@ -102,7 +103,7 @@ export const journalCommand: AgentCommand = {
     if (byFlag !== undefined && word !== 'decision') throw new BadRequest('--by names who decided, so it goes with --word decision. Nothing was recorded.')
     if (answerId !== undefined && word !== 'decision') throw new BadRequest('--answer is a person\'s answer to a question, so it goes with --word decision. Nothing was recorded.')
     if (answerId !== undefined && byFlag !== undefined) throw new BadRequest('--answer names who decided by the comment\'s own signer: pass it without --by. Nothing was recorded.')
-    let text = flagValue(args, 'text')
+    const text = flagValue(args, 'text')
 
     const query = loadQuery(context)
     const workspace = await loadWorkspace(context, query)
@@ -116,24 +117,23 @@ export const journalCommand: AgentCommand = {
     let answeredBy: string | undefined
     if (answerId !== undefined) {
       if (!/^[0-9a-f]{64}$/i.test(answerId)) throw new BadRequest('--answer takes the comment\'s id, as `show` prints it. Nothing was recorded.')
-      const [comment] = (await relayQuery(context)([{ ids: [answerId] }] as never)) as { pubkey: string; content: string; created_at: number; tags: string[][] }[]
-      const on = comment?.tags.filter((t) => t[0] === 'A' || t[0] === 'a').map((t) => t[1]) ?? []
+      // A comment (NIP-22 `kind:1111`, how Ship's conversation is written), never another event that tags the file;
+      // and the relay refuses a read that names no kinds.
+      const [comment] = (await relayQuery(context)([{ kinds: [KIND_COMMENT], ids: [answerId] }] as never)) as { kind: number; pubkey: string; content: string; created_at: number; tags: string[][] }[]
+      // In the conversation itself: its root (`A`, NIP-22), never a message elsewhere that only links the file (`a`, PEEKM-7).
+      const on = comment?.tags.filter((t) => t[0] === 'A').map((t) => t[1]) ?? []
       const project = workspace.issues.find((issue) => issue.addr === about.addr)?.projectAddr
-      if (!comment || !on.some((addr) => addr === about.addr || addr === project)) {
+      if (!comment || comment.kind !== KIND_COMMENT || !on.some((addr) => addr === about.addr || addr === project)) {
         throw new BadRequest(`--answer ${answerId.slice(0, 8)}… is no comment in ${about.label}'s conversation or its project's. Nothing was recorded.`)
       }
+      // Only the person this agent works for answers with approval; anyone else's answer is recorded as your call, Proposed.
       const owner = context.owner?.()
-      if (!owner) throw new BadRequest('--answer needs to know whom this agent works for, and Estiva ID sent no owner with its token. Record it without --answer, as your own call (Proposed). Nothing was recorded.')
-      if (comment.pubkey !== owner) {
-        throw new BadRequest(
-          `--answer: that comment was written by ${comment.pubkey.slice(0, 8)}…, not by the person you work for (${owner.slice(0, 8)}…). ` +
-            'Record it without --answer, quoting them in --text with the comment as --why, and it stays Proposed. Nothing was recorded.',
-        )
-      }
-      answeredBy = owner
-      if (!text?.trim()) text = comment.content
+      if (owner && comment.pubkey === owner) answeredBy = owner
+      // The entry links the comment, never copies it: an item points (record an-item-shows-its-source-as-marked…;
+      // the project: "When that was a comment, the entry links it"). Their words stay where they wrote and edit them.
       const host = await fileLinkOf(context, about.addr, about.label)
-      const said = `answered in ${about.label}'s conversation, ${new Date(comment.created_at * 1000).toISOString().slice(0, 10)}, comment ${answerId}${host ? ` (${host})` : ''}`
+      const day = new Date(comment.created_at * 1000).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' })
+      const said = `${answeredBy ? 'answered' : 'said'} in ${about.label}'s conversation, ${day}${host ? `: ${host}` : ''}`
       why = why ? `${why}; ${said}` : said
     }
     if (!why) throw new BadRequest('journal needs --why. Nothing was recorded.')
@@ -262,7 +262,11 @@ export const journalCommand: AgentCommand = {
     const host = await fileLinkOf(context, about.addr, about.label)
     // Never the highlight's own claimed host: no app owns the type, so any member's manifest could set it.
     const url = host ? `${new URL(host).origin}/o/${addrToNaddr(address)}` : undefined
-    return { recorded: address, ...(url ? { url } : {}), reads, title, about: about.label, team: team.name ?? team.id, why }
+    const quoted =
+      answerId !== undefined && !answeredBy
+        ? { note: 'That comment is not by the person you work for, so it is recorded as your call, Proposed, linking it: they, or whoever decides it, accept it on the Journal.' }
+        : {}
+    return { recorded: address, ...(url ? { url } : {}), reads, title, about: about.label, team: team.name ?? team.id, why, ...quoted }
   },
 }
 
@@ -277,6 +281,10 @@ export interface JournalLine {
   status: string
   /** "Decided by X · written by Y", or "written by Y" for an Update. */
   reads: string
+  /** Who set the current status, and when: "accepted by Miky, 30 Nov 2026", as Ship shows it (THE-27). */
+  statusBy?: string
+  /** While superseded: the title of the entry that replaced it (record a-replaced-decision-names-the-one-that-replaced-it). */
+  replacedBy?: string
   /** The issue's ref, or the project's title, it is about. */
   about: string
   /** Why, and where it was said: the note of the change that set what it is about (SPEC §6.2). */
@@ -320,18 +328,29 @@ export async function journalOf(context: AgentContext, abouts: ReadonlyMap<strin
     if (!word || !WORDS.includes(word) || !about || !abouts.has(about)) return []
     return [{ file, word, about, decider: fields.decider?.value }]
   })
-  const names = await profilesOf(reader, entries.flatMap(({ file, decider }) => [file.root.pubkey, decider]))
+  const names = await profilesOf(reader, entries.flatMap(({ file, decider }) => [file.root.pubkey, decider, file.fields.status?.event.pubkey, file.fields.decider?.event.pubkey]))
   const name = (key: string) => names.get(key)?.name ?? `${key.slice(0, 8)}…`
+  const titleOf = (file: (typeof files)[number]) => file.fields.title?.value ?? file.root.tags.find((t) => t[0] === 'set' && t[1] === 'title')?.[2] ?? ''
+  const byD = new Map(files.map((file) => [tagOf(file.root, 'd'), file]))
   return entries
     .sort((a, b) => b.file.root.created_at - a.file.root.created_at || a.file.address.localeCompare(b.file.address))
     .map(({ file, word, about, decider }) => {
       const author = file.root.pubkey
-      const by = decider && decider !== author ? `Decided by ${name(decider)} · written by ${name(author)}` : decider ? `Decided and written by ${name(author)}` : `written by ${name(author)}`
+      // Any team member can change a field: who named the decider is said when it was neither the writer nor the decider.
+      const namer = file.fields.decider?.event.pubkey
+      const named = namer && namer !== author && namer !== decider ? ` (named by ${name(namer)})` : ''
+      const by = decider && decider !== author ? `Decided by ${name(decider)}${named} · written by ${name(author)}` : decider ? `Decided and written by ${name(author)}${named}` : `written by ${name(author)}`
+      const status = file.fields.status
+      const day = (seconds: number) => new Date(seconds * 1000).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' })
+      // The entry that replaced it, by its title where this read holds it (it is about the same files), else its id.
+      const replacement = status?.value === 'superseded' ? file.fields.replacement?.value : undefined
       return {
         word,
-        title: file.fields.title?.value ?? file.root.tags.find((t) => t[0] === 'set' && t[1] === 'title')?.[2] ?? '',
-        status: file.fields.status?.value ?? 'proposed',
+        title: titleOf(file),
+        status: status?.value ?? 'proposed',
         reads: by,
+        ...(status ? { statusBy: `${status.value} by ${name(status.event.pubkey)}, ${day(status.event.created_at)}` } : {}),
+        ...(replacement ? { replacedBy: byD.get(replacement) ? titleOf(byD.get(replacement)!) : replacement } : {}),
         about: abouts.get(about)!,
         why: file.fields.about?.event.content.trim() ?? '',
         at: new Date(file.root.created_at * 1000).toISOString(),

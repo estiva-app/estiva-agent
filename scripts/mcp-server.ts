@@ -634,7 +634,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
           answer: {
             type: 'string',
             description:
-              "In place of `by`: the id of a comment in the issue's or project's conversation (as ship_get_issue prints it) in which the person you work for answered your question. Accepted only when the relay says they signed it; their words become the text and the comment the why. Anyone else's comment: omit, quote it in `text`, and it stays Proposed.",
+              "In place of `by`: the id of a comment in the issue's or project's conversation (as ship_get_issue prints it) in which the person you work for answered your question. Accepted only when the relay says they signed it; the entry links the comment as its why. Anyone else's comment is recorded as your call, Proposed, linking it.",
           },
           from: { type: 'string', description: 'Comma-separated teams (id or name) or file addresses the words came from.' },
           wider_ok: { type: 'boolean', description: 'Only after the person said yes to the wider-readers warning.' },
