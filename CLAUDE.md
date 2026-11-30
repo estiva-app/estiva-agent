@@ -163,6 +163,28 @@ by more people (a private team's members, or everyone for an open team),
 nothing is written and the answer says who. Ask the person, and only on their
 yes run it again with `--wider-ok`. It never refuses for good.
 
+**An answer in the conversation is `--answer <comment id>`** (THE-24; Miky, its
+kickoff): when the person you work for answered your question in the issue's
+or project's conversation, pass that comment's id (as `show` prints it) in
+place of `--by`. It lands accepted only when the relay says they signed it, a
+`kind:1111` whose root (`A`) is that issue or its project — never a message
+elsewhere that only links it. The entry links the comment in its why, and
+copies none of its words (an item points, never copies). Never a name:
+`show`'s `by` is a display name, which anyone sets. Anyone else's comment is
+recorded as your call, Proposed, linking it, and the answer's `note` says so.
+`show` says who set each status (`statusBy`) and, when someone other than the
+writer or the decider named the decider, who did (`named by`): any team
+member can change a field.
+
+**`show` reads the Journal** (THE-24): an issue's `journal` is the entries
+about it, a project's those about it and each of its issues, newest first —
+read as Ship's Journal tab reads them (`journalOf`; estiva-ship
+`useJournal.ts`): the `kind:1851` changes whose `o` is the file and whose `K`
+is the type, then the entries they name by their fields. Each prints its word,
+title, status (`proposed` while none is set), "Decided by X · written by Y",
+what it is about, why, and its link. `status` reads its `pullRequest` from
+the issue's Updates first, then the comments and the text.
+
 `ship archive <ref> --resolution "…"` archives one project, issue or Folder the
 way Ship does (FOL-46): a `kind:1851` `archived` change, the resolution as its
 note, shown first when the file is opened; `--unarchive` brings it back.

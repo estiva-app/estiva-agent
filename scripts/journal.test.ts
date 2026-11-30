@@ -151,4 +151,114 @@ const issueId = 'beef0000-0000-4000-8000-000000000001'
   )
 }
 
+// THE-24: an answer the person the agent works for wrote in the conversation is their approval; the signer decides, never the name.
+{
+  const { context, published, events } = workspace()
+  const lau1 = 'beef0000-0000-4000-8000-000000000001'
+  const issueAddr = `30851:${QA1}:${lau1}`
+  const theirs = signed(QA1, 1111, [['A', issueAddr], ['K', '30851'], ['P', QA1], ['a', issueAddr], ['k', '30851'], ['p', QA1], ['h', FOLDER]], 'Live, not every 5 minutes.')
+  const named = signed(QA2, 1111, [['A', issueAddr], ['K', '30851'], ['P', QA1], ['a', issueAddr], ['k', '30851'], ['p', QA1], ['h', FOLDER]], 'Live, not every 5 minutes.')
+  const elsewhere = signed(QA1, 1111, [['A', `30851:${QA1}:beef0000-0000-4000-8000-000000000002`], ['K', '30851'], ['h', FOLDER]], 'Live.')
+  // A change they signed on the issue tags it too, and is no answer.
+  const statusChange = signed(QA1, 1851, [['a', issueAddr], ['O', lau1], ['h', FOLDER], ['field', 'status'], ['value', 'done']], 'closing it')
+  // A message of theirs in another team's topic that only links the issue (`a`, PEEKM-7) is not in its conversation.
+  const linking = signed(QA1, 1111, [['A', '30840:' + QA1 + ':topic-1'], ['K', '30840'], ['a', issueAddr], ['h', PRIVATE]], 're the issue: we drop vendor X')
+  events.push(theirs, named, elsewhere, statusChange, linking)
+
+  const out = await run(context, 'journal', [], { word: 'decision', about: 'LAU-1', title: 'Updates arrive live', answer: theirs.id })
+  const { text, fields } = entryOf(published)
+  check(
+    'their own comment lands accepted, decided by them, linking the comment and copying none of its words',
+    out.ok && sets(fields).join() === `about=${lau1},decider=${QA1},status=accepted` && text === undefined &&
+      /^answered in LAU-1's conversation, \d+ \w+ \d{4}: https:\/\//.test(String(fields?.content)) && !String(fields?.content).includes(theirs.id) &&
+      String(out.answer.reads).startsWith('Decision · Decided by QA-1'),
+    out.ok ? JSON.stringify(fields?.tags) : out.message,
+  )
+  const forged = await run(context, 'journal', [], { word: 'decision', about: 'LAU-1', title: 'Updates arrive live (QA-2)', answer: named.id })
+  const quoted = entryOf(published.slice(published.findIndex((e) => e.kind === 30852 && sets(e).includes('title=Updates arrive live (QA-2)'))))
+  check(
+    'a comment someone else signed, whatever name it shows, is recorded as the agent\'s call, Proposed, linking it',
+    forged.ok && sets(quoted.fields).join() === `about=${lau1},decider=${SELF}` && /^said in LAU-1's conversation/.test(String(quoted.fields?.content)) && /not by the person you work for/.test(String(forged.answer.note)),
+    forged.ok ? JSON.stringify(quoted.fields?.tags) : forged.message,
+  )
+  const before = mine(published).length
+  const other = await run(context, 'journal', [], { word: 'decision', about: 'LAU-1', title: 'Updates arrive live', answer: elsewhere.id })
+  check('a comment on another issue is refused: nothing recorded', !other.ok && /no comment in LAU-1/.test(other.message) && mine(published).length === before, other.ok ? 'written' : other.message)
+  const change = await run(context, 'journal', [], { word: 'decision', about: 'LAU-1', title: 'Updates arrive live', answer: statusChange.id })
+  const linked = await run(context, 'journal', [], { word: 'decision', about: 'LAU-1', title: 'Drop vendor X', answer: linking.id })
+  check('a message elsewhere that only links the issue is no answer: refused, nothing recorded', !linked.ok && /no comment in LAU-1/.test(linked.message) && mine(published).length === before, linked.ok ? 'written' : linked.message)
+  check('a change they signed on the issue is no answer: refused, nothing recorded', !change.ok && /no comment in LAU-1/.test(change.message) && mine(published).length === before, change.ok ? 'written' : change.message)
+  const both = await run(context, 'journal', [], { word: 'decision', about: 'LAU-1', title: 'x', answer: theirs.id, by: QA1 })
+  check('--answer with --by is refused: the comment\'s signer decides', !both.ok && /without --by/.test(both.message) && mine(published).length === before, both.ok ? 'written' : both.message)
+}
+
+// THE-24: `show` and `status` read the Journal, so kickoff and the reviewers find a decision there, not in a description.
+{
+  const { context, events } = workspace()
+  const PR = 'https://github.com/estiva-app/ship/pull/457'
+  const decided = await run(context, 'journal', [], { word: 'decision', about: 'LAU-1', title: 'Ship it on Friday', why: WHY, by: QA1 })
+  const landed = await run(context, 'journal', [], { word: 'update', about: 'LAU-1', title: 'Login is fast now', why: `merged in ${PR} and checked as QA-1` })
+  const planned = await run(context, 'journal', [], { word: 'update', about: 'Launch plan', title: 'The plan is out', why: WHY })
+  if (!decided.ok || !landed.ok || !planned.ok) throw new Error('setup: the three entries were not recorded')
+
+  // Written by hand, with a clock that moves: an older and a newer entry about LAU-1, one moved off it,
+  // one deleted, and a highlight whose word the Journal does not draw.
+  const lau1 = 'beef0000-0000-4000-8000-000000000001'
+  const crafted = (d: string, word: string, title: string, about: string) => {
+    const root = signed(QA1, 30852, [['d', d], ['k', 'osnova.highlight'], ['h', FOLDER], ['set', 'title', title], ['set', 'word', word]])
+    const change = signed(QA1, 1851, [['a', addressOf(root)], ['O', d], ['K', 'osnova.highlight'], ['h', FOLDER], ['field', 'about'], ['value', about], ['o', about], ['prev', root.id]], 'said in the issue')
+    events.push(root, change)
+    return { root, change }
+  }
+  const older = crafted('dec00000-0000-4000-8000-000000000001', 'decision', 'Older call', lau1)
+  crafted('dec00000-0000-4000-8000-000000000002', 'decision', 'Newer call', lau1)
+  // QA-1 marks the older call replaced by the newer one.
+  events.push(
+    signed(QA1, 1851, [['a', addressOf(older.root)], ['O', 'dec00000-0000-4000-8000-000000000001'], ['K', 'osnova.highlight'], ['h', FOLDER], ['field', 'replacement'], ['value', 'dec00000-0000-4000-8000-000000000002'], ['prev', older.root.id]]),
+    signed(QA1, 1851, [['a', addressOf(older.root)], ['O', 'dec00000-0000-4000-8000-000000000001'], ['K', 'osnova.highlight'], ['h', FOLDER], ['field', 'status'], ['value', 'superseded'], ['stage', 'status', 'superseded'], ['prev', older.root.id]]),
+  )
+  const moved = crafted('dec00000-0000-4000-8000-000000000003', 'decision', 'Moved to another issue', lau1)
+  events.push(signed(QA1, 1851, [['a', addressOf(moved.root)], ['O', 'dec00000-0000-4000-8000-000000000003'], ['K', 'osnova.highlight'], ['h', FOLDER], ['field', 'about'], ['value', 'beef0000-0000-4000-8000-000000000002'], ['o', 'beef0000-0000-4000-8000-000000000002'], ['prev', moved.change.id]]))
+  const gone = crafted('dec00000-0000-4000-8000-000000000004', 'decision', 'Deleted call', lau1)
+  events.push(signed(QA1, 1851, [['a', addressOf(gone.root)], ['O', 'dec00000-0000-4000-8000-000000000004'], ['K', 'osnova.highlight'], ['h', FOLDER], ['field', 'deleted'], ['value', 'true'], ['prev', gone.root.id]]))
+  crafted('dec00000-0000-4000-8000-000000000005', 'insight', 'An insight is not on the Journal', lau1)
+  // Someone else names QA-1 as the decider of QA-1's own entry: still said, so a reader sees who did it.
+  const renamed = crafted('dec00000-0000-4000-8000-000000000006', 'decision', 'Renamed decider', lau1)
+  events.push(signed(QA2, 1851, [['a', addressOf(renamed.root)], ['O', 'dec00000-0000-4000-8000-000000000006'], ['K', 'osnova.highlight'], ['h', FOLDER], ['field', 'decider'], ['value', SELF], ['p', SELF], ['prev', renamed.root.id]]))
+
+  const issue = await run(context, 'show', ['LAU-1'])
+  const journal = ((issue.ok ? issue.answer.journal : undefined) ?? []) as { word: string; title: string; status: string; reads: string; about: string; why: string; url?: string }[]
+  const titles = journal.map((e) => e.title)
+  check('an issue lists the decisions and updates about it', ['Ship it on Friday', 'Login is fast now', 'Older call', 'Newer call'].every((t) => titles.includes(t)), JSON.stringify(titles))
+  check('not one about its project, one moved to another issue, a deleted one, or another word', titles.length > 0 && !['The plan is out', 'Moved to another issue', 'Deleted call', 'An insight is not on the Journal'].some((t) => titles.includes(t)), JSON.stringify(titles))
+  check('newest first', titles.indexOf('Newer call') < titles.indexOf('Older call'), JSON.stringify(titles))
+  const friday = journal.find((e) => e.title === 'Ship it on Friday')
+  check(
+    'a decision says who decided, who wrote it, its status and where it was said',
+    friday?.word === 'decision' && friday.status === 'accepted' && friday.reads.startsWith('Decided by QA-1 · written by ') && friday.why === WHY && friday.about === 'LAU-1',
+    JSON.stringify(friday),
+  )
+  check('a decision nobody accepted reads as proposed, with nobody named as accepting it', journal.find((e) => e.title === 'Newer call')?.status === 'proposed' && !('statusBy' in (journal.find((e) => e.title === 'Newer call') ?? {})), JSON.stringify(journal.find((e) => e.title === 'Newer call')))
+  const replaced = journal.find((e) => e.title === 'Older call') as { status?: string; statusBy?: string; replacedBy?: string } | undefined
+  check(
+    'a replaced decision says who replaced it and with which',
+    replaced?.status === 'superseded' && /^superseded by QA-1, \d+ \w+ \d{4}$/.test(String(replaced.statusBy)) && replaced.replacedBy === 'Newer call',
+    JSON.stringify(replaced),
+  )
+  check('a decider named by someone other than its writer says who named them', /^Decided by aaaaaaaa… \(named by cccccccc…\) · written by QA-1$/.test(String(journal.find((e) => e.title === 'Renamed decider')?.reads)), String(journal.find((e) => e.title === 'Renamed decider')?.reads))
+  check('an accepted decision says who accepted it', /^accepted by /.test(String((friday as { statusBy?: string } | undefined)?.statusBy)), JSON.stringify(friday))
+  check('each entry links to where it opens beside the Journal', Boolean(friday?.url?.startsWith('https://ship.estiva.app/o/naddr1')), String(friday?.url))
+
+  const project = await run(context, 'show', ['Launch plan'])
+  const all = (((project.ok ? project.answer.journal : undefined) ?? []) as { title: string; about: string }[])
+  check(
+    'a project lists the entries about it and about its issues, each saying which',
+    all.some((e) => e.title === 'The plan is out' && e.about === 'Launch plan') && all.some((e) => e.title === 'Ship it on Friday' && e.about === 'LAU-1') && all.some((e) => e.title === 'Moved to another issue' && e.about === 'LAU-2'),
+    JSON.stringify(all.map((e) => [e.title, e.about])),
+  )
+
+  const where = await run(context, 'status', ['LAU-1'])
+  check('status names the pull request an Update on the issue names', where.ok && where.answer.pullRequest === PR, where.ok ? String(where.answer.pullRequest) : where.message)
+}
+
 finish('journal')
