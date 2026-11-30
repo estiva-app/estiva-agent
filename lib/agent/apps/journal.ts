@@ -24,6 +24,7 @@ import { folderOf, listFolderRecords, writeChange, writeChanges, type FolderReco
 import { loadQuery, relayQuery } from '../act-on-file'
 import { describePlacing } from '../attachments'
 import { BadRequest, flagValue, type AgentCommand } from '../cli'
+import { fileLinkOf } from '../links'
 import { askedToMention } from '../mentions'
 import { profilesOf } from '../profiles'
 import { findIssue, findProject } from './ship'
@@ -220,7 +221,9 @@ export const journalCommand: AgentCommand = {
       decider && decider !== me ? `Decided by ${name(decider)} · written by ${name(me)}` : decider ? `Decided and written by ${name(me)}` : `written by ${name(me)}`,
       status === 'accepted' ? 'Accepted' : 'Proposed',
     ].join(' · ')
-    return { recorded: address, reads, title, about: about.label, team: team.name ?? team.id, why }
+    // The link the session names the entry by in its reply (THE-25), as Copy link gives it.
+    const url = await fileLinkOf(context, address, title)
+    return { recorded: address, ...(url ? { url } : {}), reads, title, about: about.label, team: team.name ?? team.id, why }
   },
 }
 

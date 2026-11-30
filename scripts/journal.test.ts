@@ -7,11 +7,12 @@
 import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import type { SignedEvent } from '@estiva-app/protocol'
+import { addrToNaddr, type SignedEvent } from '@estiva-app/protocol'
 import { FOLDER, QA1, SELF, addressOf, check, finish, mine, relay, run, signed, tag } from './fields-relay'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const manifest = JSON.parse(readFileSync(join(here, '../conformance/ship-manifest.json'), 'utf8')) as { event: SignedEvent }
+const peekManifest = JSON.parse(readFileSync(join(here, '../conformance/peek-manifest.json'), 'utf8')) as { event: SignedEvent }
 const PRIVATE = '0f0f0f0f-0000-4000-8000-0000000000aa'
 const WHY = 'said in a Claude session, 29 Nov'
 
@@ -34,7 +35,7 @@ function workspace({ owner = QA1 as string | null, roster = true } = {}) {
   const forged = signed(QA2, 39002, [['d', PRIVATE_TWO], ['p', QA1]])
   const members = signed(QA1, 13534, [['member', QA1, 'member'], ['member', QA2, 'member'], ['member', SELF, 'member']])
   const profile = signed(QA1, 0, [], JSON.stringify({ name: 'QA-1' }))
-  const made = relay([manifest.event, project, privateProject, issue, second, open, closed, closedTwo, ...lists, forged, members, profile], {
+  const made = relay([manifest.event, peekManifest.event, project, privateProject, issue, second, open, closed, closedTwo, ...lists, forged, members, profile], {
     search: ['osnova.project', 'osnova.issue'],
   })
   ;(made.context as { owner?: () => string | undefined }).owner = () => owner ?? undefined
@@ -63,6 +64,8 @@ const issueId = 'beef0000-0000-4000-8000-000000000001'
       JSON.stringify(fields?.tags.find((t) => t[0] === 'stage')) === '["stage","status","accepted"]' && fields?.content === WHY,
     JSON.stringify(fields?.tags),
   )
+  // THE-25: the session names each entry in its reply by the link Copy link gives.
+  check('the answer carries the entry\'s link, as Copy link gives it', out.ok && out.answer.url === `https://peek.estiva.app/o/${addrToNaddr(String(out.answer.recorded))}`, out.ok ? String(out.answer.url) : '')
   check('it reads "Decided by QA-1 · written by" the agent, accepted', out.ok && String(out.answer.reads).startsWith('Decision · Decided by QA-1 · written by ') && String(out.answer.reads).endsWith('Accepted'), out.ok ? String(out.answer.reads) : '')
 }
 

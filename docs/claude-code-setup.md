@@ -56,6 +56,12 @@ Two commands, inside Claude Code:
 
 If the install summary asks you to, run `/reload-plugins`.
 
+The plugin also brings one skill, **journal**: when you answer a question your
+session asked about work in a Ship project, when it makes a product,
+architecture or protocol call on its own, and when a piece of work is finished
+and checked, it records a Decision or an Update on that project's Journal and
+names each one in its reply. Nothing is recorded silently.
+
 ## Give it your credential
 
 The plugin declares **no credential of its own** — a plugin has no equivalent of

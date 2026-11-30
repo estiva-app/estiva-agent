@@ -620,6 +620,15 @@ it are easy to break:
   the plugin root. A file in the wrong place is not an error: it is ignored, and
   presents as a plugin that installs cleanly and contributes no tools.
 
+**The plugin carries one skill, `skills/journal/SKILL.md`** (THE-25): when
+any session records a Decision or an Update on a project's Journal, with no
+process skills of ours. The Desktop extension and Cursor take no skills, so
+the server's MCP `instructions` (`JOURNAL_INSTRUCTIONS` in
+`scripts/mcp-server.ts`) say the same in a few lines, which every client puts
+before the model; a sentence in `ship_journal`'s description alone did not
+make a session record unasked (probed 30 Nov). Change them together. The text is written to move into Ship as an app skill later (record
+an-app-teaches-agents-its-skills-beside-its-actions).
+
 The extension is packed *from* the plugin's bundle, so the two clients run
 identical bytes by construction rather than by discipline. `scripts/plugin.test.ts`
 checks that, and that the command the plugin declares actually starts.
