@@ -20,6 +20,7 @@
  */
 import { randomUUID } from 'node:crypto'
 import { KIND_CHANGE } from '@estiva-app/conversation'
+import { addrToNaddr } from '@estiva-app/protocol'
 import { folderOf, listFolderRecords, writeChange, writeChanges, type FolderRecord, type QueryFn } from '@estiva-app/interop'
 import { loadQuery, relayQuery } from '../act-on-file'
 import { describePlacing } from '../attachments'
@@ -221,21 +222,26 @@ export const journalCommand: AgentCommand = {
       decider && decider !== me ? `Decided by ${name(decider)} · written by ${name(me)}` : decider ? `Decided and written by ${name(me)}` : `written by ${name(me)}`,
       status === 'accepted' ? 'Accepted' : 'Proposed',
     ].join(' · ')
-    // The link the session names the entry by in its reply (THE-25), as Copy link gives it.
-    const url = await fileLinkOf(context, address, title)
+    // The link the session names the entry by in its reply (THE-25). No app claims a highlight, and an
+    // entry opens in the app of the file it is about (Miky, Journal project): its `/o/` link on the host
+    // of the issue's or project's own link, where Ship opens it beside the project's Journal.
+    // why: https://github.com/estiva-app/estiva-docs/blob/main/decisions/every-app-shows-a-highlight-as-it-shows-a-conversation.md
+    const host = await fileLinkOf(context, about.addr, about.label)
+    // Never the highlight's own claimed host: no app owns the type, so any member's manifest could set it.
+    const url = host ? `${new URL(host).origin}/o/${addrToNaddr(address)}` : undefined
     return { recorded: address, ...(url ? { url } : {}), reads, title, about: about.label, team: team.name ?? team.id, why }
   },
 }
 
 /** The issue or project an entry is about, and the team it is filed in: the issue's own, or the project's. */
-function aboutOf(workspace: Awaited<ReturnType<typeof loadWorkspace>>, reference: string): { id: string; team: string; label: string } {
+function aboutOf(workspace: Awaited<ReturnType<typeof loadWorkspace>>, reference: string): { id: string; addr: string; team: string; label: string } {
   try {
     const issue = findIssue(workspace.issues, reference)
-    return { id: issue.id, team: issue.folder, label: issue.ref ?? issue.addr }
+    return { id: issue.id, addr: issue.addr, team: issue.folder, label: issue.ref ?? issue.addr }
   } catch (issueMiss) {
     try {
       const project = findProject(workspace.projects, reference)
-      return { id: project.id, team: project.contentFolder, label: project.title }
+      return { id: project.id, addr: project.addr, team: project.contentFolder, label: project.title }
     } catch {
       throw issueMiss
     }

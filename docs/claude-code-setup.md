@@ -58,8 +58,8 @@ If the install summary asks you to, run `/reload-plugins`.
 
 The plugin also brings one skill, **journal**: when you answer a question your
 session asked about work in a Ship project, when it makes a product,
-architecture or protocol call on its own, and when a piece of work is finished
-and checked, it records a Decision or an Update on that project's Journal and
+architecture or protocol call on its own, and when its work finishes an issue
+or changes what a person can do or see, it records a Decision or an Update on that project's Journal and
 names each one in its reply. Nothing is recorded silently.
 
 ## Give it your credential

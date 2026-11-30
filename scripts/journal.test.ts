@@ -64,8 +64,8 @@ const issueId = 'beef0000-0000-4000-8000-000000000001'
       JSON.stringify(fields?.tags.find((t) => t[0] === 'stage')) === '["stage","status","accepted"]' && fields?.content === WHY,
     JSON.stringify(fields?.tags),
   )
-  // THE-25: the session names each entry in its reply by the link Copy link gives.
-  check('the answer carries the entry\'s link, as Copy link gives it', out.ok && out.answer.url === `https://peek.estiva.app/o/${addrToNaddr(String(out.answer.recorded))}`, out.ok ? String(out.answer.url) : '')
+  // THE-25: the session names each entry in its reply by a link that opens it in the app of the file it is about.
+  check('the answer links the entry on the host of the issue it is about, where Ship opens it beside the Journal', out.ok && out.answer.url === `https://ship.estiva.app/o/${addrToNaddr(String(out.answer.recorded))}`, out.ok ? String(out.answer.url) : '')
   check('it reads "Decided by QA-1 · written by" the agent, accepted', out.ok && String(out.answer.reads).startsWith('Decision · Decided by QA-1 · written by ') && String(out.answer.reads).endsWith('Accepted'), out.ok ? String(out.answer.reads) : '')
 }
 
