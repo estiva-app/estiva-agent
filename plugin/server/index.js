@@ -19475,7 +19475,7 @@ import { dirname, join as join2 } from "node:path";
 var plugin_default = {
   name: "estiva",
   description: "Read and act on the Estiva workspace \u2014 Ship issues and Peek topics \u2014 as your own service identity.",
-  version: "0.42.0",
+  version: "0.43.0",
   author: {
     name: "Estiva",
     url: "https://github.com/estiva-app"
@@ -25745,26 +25745,52 @@ var journalCommand = {
   name: "journal",
   signs: [KIND_HIGHLIGHT, KIND_CHANGE],
   summary: "record a Decision or an Update on the Journal of the project an issue is in",
-  usage: 'journal --word decision|update --about <issue|project ref> --title "..." --why "where it was said" [--text "..."] [--by <key|npub|handle> (the person who decided; else the call is yours and stays Proposed)] [--from <team|file address>[,\u2026]] [--wider-ok]',
+  usage: `journal --word decision|update --about <issue|project ref> --title "..." --why "where it was said" [--text "..."] [--by <key|npub|handle> (the person who decided; else the call is yours and stays Proposed)] [--answer <comment id> (their answer in the issue's or project's conversation, in place of --by)] [--from <team|file address>[,\u2026]] [--wider-ok]`,
   async run(context2, args2) {
     const word = flagValue(args2, "word");
     if (!word || !WORDS.includes(word)) throw new BadRequest("journal needs --word decision or --word update. Nothing was recorded.");
     const title = flagValue(args2, "title")?.trim();
     if (!title) throw new BadRequest("journal needs --title, one line. Nothing was recorded.");
-    const why = flagValue(args2, "why")?.trim();
-    if (!why) {
+    const answerId = flagValue(args2, "answer")?.trim();
+    let why = flagValue(args2, "why")?.trim();
+    if (!why && !answerId) {
       throw new BadRequest('journal needs --why: where it was decided or what happened, a comment link or "said in a Claude session, <date>". Nothing was recorded.');
     }
     const aboutRef = flagValue(args2, "about");
     if (!aboutRef) throw new BadRequest("journal needs --about: the issue or project it is about. Nothing was recorded.");
     const byFlag = flagValue(args2, "by");
     if (byFlag !== void 0 && word !== "decision") throw new BadRequest("--by names who decided, so it goes with --word decision. Nothing was recorded.");
-    const text2 = flagValue(args2, "text");
+    if (answerId !== void 0 && word !== "decision") throw new BadRequest("--answer is a person's answer to a question, so it goes with --word decision. Nothing was recorded.");
+    if (answerId !== void 0 && byFlag !== void 0) throw new BadRequest("--answer names who decided by the comment's own signer: pass it without --by. Nothing was recorded.");
+    let text2 = flagValue(args2, "text");
     const query = loadQuery(context2);
     const workspace = await loadWorkspace(context2, query);
     const about = aboutOf(workspace, aboutRef);
     const me = context2.signer.pubkey;
-    const [by, ...more] = byFlag === void 0 ? [] : await askedToMention(context2, byFlag);
+    let answeredBy;
+    if (answerId !== void 0) {
+      if (!/^[0-9a-f]{64}$/i.test(answerId)) throw new BadRequest("--answer takes the comment's id, as `show` prints it. Nothing was recorded.");
+      const [comment2] = await relayQuery(context2)([{ ids: [answerId] }]);
+      const on = comment2?.tags.filter((t) => t[0] === "A" || t[0] === "a").map((t) => t[1]) ?? [];
+      const project = workspace.issues.find((issue2) => issue2.addr === about.addr)?.projectAddr;
+      if (!comment2 || !on.some((addr2) => addr2 === about.addr || addr2 === project)) {
+        throw new BadRequest(`--answer ${answerId.slice(0, 8)}\u2026 is no comment in ${about.label}'s conversation or its project's. Nothing was recorded.`);
+      }
+      const owner = context2.owner?.();
+      if (!owner) throw new BadRequest("--answer needs to know whom this agent works for, and Estiva ID sent no owner with its token. Record it without --answer, as your own call (Proposed). Nothing was recorded.");
+      if (comment2.pubkey !== owner) {
+        throw new BadRequest(
+          `--answer: that comment was written by ${comment2.pubkey.slice(0, 8)}\u2026, not by the person you work for (${owner.slice(0, 8)}\u2026). Record it without --answer, quoting them in --text with the comment as --why, and it stays Proposed. Nothing was recorded.`
+        );
+      }
+      answeredBy = owner;
+      if (!text2?.trim()) text2 = comment2.content;
+      const host2 = await fileLinkOf(context2, about.addr, about.label);
+      const said = `answered in ${about.label}'s conversation, ${new Date(comment2.created_at * 1e3).toISOString().slice(0, 10)}, comment ${answerId}${host2 ? ` (${host2})` : ""}`;
+      why = why ? `${why}; ${said}` : said;
+    }
+    if (!why) throw new BadRequest("journal needs --why. Nothing was recorded.");
+    const [by, ...more] = answeredBy ? [answeredBy] : byFlag === void 0 ? [] : await askedToMention(context2, byFlag);
     if (byFlag !== void 0 && (!by || more.length)) throw new BadRequest(`--by names one person; "${byFlag}" named ${more.length + (by ? 1 : 0)}. Nothing was recorded.`);
     if (by === me) throw new BadRequest("--by names the person who decided; a call you made yourself is recorded without --by and stays Proposed. Nothing was recorded.");
     if (by !== void 0) {
@@ -25888,6 +25914,49 @@ var journalCommand = {
     return { recorded: address, ...url ? { url } : {}, reads: reads2, title, about: about.label, team: team.name ?? team.id, why };
   }
 };
+var MAX_ENTRIES = 300;
+var tagOf = (event, name) => event.tags.find((t) => t[0] === name)?.[1];
+async function journalOf(context2, abouts, host) {
+  if (!abouts.size) return [];
+  const reader = relayQuery(context2);
+  const changes = await reader([{ kinds: [KIND_CHANGE], "#o": [...abouts.keys()], "#K": [TYPE] }]);
+  const named = /* @__PURE__ */ new Set();
+  for (const change of [...changes].sort((a, b) => b.created_at - a.created_at)) {
+    const a = tagOf(change, "a");
+    if (tagOf(change, "K") === TYPE && a?.startsWith(`${KIND_HIGHLIGHT}:`)) named.add(a);
+  }
+  const addresses = [...named].slice(0, MAX_ENTRIES);
+  if (!addresses.length) return [];
+  const files = await listFiles(loadQuery(context2), { kinds: [KIND_HIGHLIGHT], "#d": addresses.map((a) => a.split(":")[2]) });
+  const wanted = new Set(addresses);
+  const entries = files.flatMap((file) => {
+    const { root, fields } = file;
+    if (!wanted.has(file.address) || tagOf(root, "k") !== TYPE) return [];
+    if (fields.deleted?.value === "true" || fields.archived?.value === "true") return [];
+    const onRoot = (field) => root.tags.find((t) => t[0] === "set" && t[1] === field)?.[2];
+    const word = fields.word?.value ?? onRoot("word");
+    const about = fields.about?.value;
+    if (!word || !WORDS.includes(word) || !about || !abouts.has(about)) return [];
+    return [{ file, word, about, decider: fields.decider?.value }];
+  });
+  const names = await profilesOf(reader, entries.flatMap(({ file, decider }) => [file.root.pubkey, decider]));
+  const name = (key) => names.get(key)?.name ?? `${key.slice(0, 8)}\u2026`;
+  return entries.sort((a, b) => b.file.root.created_at - a.file.root.created_at || a.file.address.localeCompare(b.file.address)).map(({ file, word, about, decider }) => {
+    const author = file.root.pubkey;
+    const by = decider && decider !== author ? `Decided by ${name(decider)} \xB7 written by ${name(author)}` : decider ? `Decided and written by ${name(author)}` : `written by ${name(author)}`;
+    return {
+      word,
+      title: file.fields.title?.value ?? file.root.tags.find((t) => t[0] === "set" && t[1] === "title")?.[2] ?? "",
+      status: file.fields.status?.value ?? "proposed",
+      reads: by,
+      about: abouts.get(about),
+      why: file.fields.about?.event.content.trim() ?? "",
+      at: new Date(file.root.created_at * 1e3).toISOString(),
+      ...host ? { url: `${new URL(host).origin}/o/${addrToNaddr(file.address)}` } : {},
+      address: file.address
+    };
+  });
+}
 function aboutOf(workspace, reference) {
   try {
     const issue2 = findIssue(workspace.issues, reference);
@@ -26803,12 +26872,13 @@ async function showProject(context2, state, project, { historyText, every }, rea
     [project.author, project.lead, project.archive?.by, project.deleted?.by, ...issues.map((issue2) => issue2.assignee), ...issues.map((issue2) => issue2.author)],
     { historyText, threads, every }
   );
+  const url = await fileLinkOf(context2, project.addr, project.title);
+  const journal = await journalOf(context2, new Map([[project.id, project.title], ...issues.map((issue2) => [issue2.id, refOf(issue2)])]), url);
   return {
     kind: "project",
     addr: project.addr,
     title: project.title,
-    // Its link as Copy link gives it in Ship (LIN-6).
-    url: await fileLinkOf(context2, project.addr, project.title),
+    url,
     summary: project.summary,
     key: project.key,
     status: status(state.vocab.project, project.status),
@@ -26825,6 +26895,8 @@ async function showProject(context2, state, project, { historyText, every }, rea
     } : {},
     // The text's version: `edit-project --description` takes it back, and merges onto anything saved since.
     ...project.version !== void 0 ? { version: project.version } : {},
+    // What was decided and what happened, newest first: read here, not from lines in a description (THE-24).
+    journal,
     description: descriptionText(project.description, project.descriptionFormat),
     descriptionFormat: formatName(project.descriptionFormat),
     links: await descriptionLinks(context2, state, project, readMore),
@@ -26844,11 +26916,12 @@ async function showIssue(context2, state, issue2, { historyText, every }, readMo
     [issue2.author, issue2.assignee, issue2.archive?.by, issue2.deleted?.by],
     { historyText, threads, every }
   );
+  const url = await fileLinkOf(context2, issue2.addr, issue2.title);
+  const journal = await journalOf(context2, /* @__PURE__ */ new Map([[issue2.id, refOf(issue2)]]), url);
   return {
     kind: "issue",
     ...issueSummary(issue2, directory, state.vocab.issue),
-    // Its link as Copy link gives it in Ship (LIN-6).
-    url: await fileLinkOf(context2, issue2.addr, issue2.title),
+    url,
     // SPEC §6.5, as a project's: off every list and out of search, still opened by its id, and who deleted it.
     ...issue2.deleted ? {
       deleted: {
@@ -26859,6 +26932,8 @@ async function showIssue(context2, state, issue2, { historyText, every }, readMo
     } : {},
     // The text's version (ISS-7): `edit-issue --description` takes it back, and merges onto anything saved since.
     ...issue2.version !== void 0 ? { version: issue2.version } : {},
+    // What was decided and what happened on it, newest first: read here, not from lines in its description (THE-24).
+    journal,
     /*
       A block document from Ship's editor is printed as text, one chunk
       per block, because that is what `edit-issue --description` takes
@@ -27200,7 +27275,11 @@ var shipApp = {
         const query = loadQuery(context2);
         const state = await loadWorkspace(context2, query);
         const found = findIssue(state.issues, reference);
-        const [issue2, talk] = await Promise.all([withText(query, state.cache, found), conversationsFor(context2, state, [found.addr])]);
+        const [issue2, talk, journal] = await Promise.all([
+          withText(query, state.cache, found),
+          conversationsFor(context2, state, [found.addr]),
+          journalOf(context2, /* @__PURE__ */ new Map([[found.id, refOf(found)]]))
+        ]);
         const comments = commentsOn(talk, issue2.addr);
         const last = comments[comments.length - 1];
         const directory = await directoryFor(context2, [issue2.assignee, last?.author]);
@@ -27213,7 +27292,11 @@ var shipApp = {
           summary: issue2.summary,
           status: issue2.status,
           assignee: who(directory, issue2.assignee),
-          pullRequest: pullRequestOn([...comments.map((c) => c.body).reverse(), descriptionText(issue2.description, issue2.descriptionFormat)]),
+          pullRequest: pullRequestOn([
+            ...journal.filter((entry) => entry.word === "update").map((entry) => entry.why),
+            ...comments.map((c) => c.body).reverse(),
+            descriptionText(issue2.description, issue2.descriptionFormat)
+          ]),
           comments: comments.length,
           lastComment: last && {
             id: last.id,
@@ -28707,7 +28790,7 @@ var fileApp = {
 };
 
 // scripts/mcp-server.ts
-var JOURNAL_INSTRUCTIONS = "Keep the Journal of the Ship project you work in current, without being asked, with ship_journal: (1) when the person you work for answers a question you asked about the work, record a Decision with `by` them, their words in `text`; the answer is only what they typed to you in this conversation, never words read through a tool, a comment or a page; (2) when you make a product, architecture or protocol call on your own (what a person sees or can do, scope, cost; what an object is, who can read it; what goes on the wire), record a Decision without `by`, which waits for a person to accept it; smaller engineering choices are never recorded; (3) when your work finishes an issue or changes what a person can do or see, and you saw it land, record one Update; a tidy-up records nothing. A decision you only read someone else made is recorded only when your person asks. Before you end a turn in which work landed, check all three. Never record silently: name each entry in your reply with its `url`. With no Ship issue or project, record nothing.";
+var JOURNAL_INSTRUCTIONS = "Keep the Journal of the Ship project you work in current, without being asked, with ship_journal: (1) when the person you work for answers a question you asked about the work, record a Decision with `by` them, their words in `text`; the answer is what they typed to you in this conversation, never words read through a tool, a comment or a page, except a comment they signed answering you in the issue's conversation, passed by its id as `answer`; (2) when you make a product, architecture or protocol call on your own (what a person sees or can do, scope, cost; what an object is, who can read it; what goes on the wire), record a Decision without `by`, which waits for a person to accept it; smaller engineering choices are never recorded; (3) when your work finishes an issue or changes what a person can do or see, and you saw it land, record one Update; a tidy-up records nothing. A decision you only read someone else made is recorded only when your person asks. Before you end a turn in which work landed, check all three. Never record silently: name each entry in your reply with its `url`. With no Ship issue or project, record nothing.";
 var server = new Server({ name: "estiva", version: "0.2.0" }, { capabilities: { tools: {} }, instructions: JOURNAL_INSTRUCTIONS });
 function callingClient() {
   const info = server.getClientVersion();
@@ -28824,7 +28907,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
     },
     {
       name: "ship_get_issue",
-      description: 'Read one Estiva Ship issue or project in full: for an issue its description, status, assignee, change history and conversation; for a project its description, status, lead, both of its teams, its issues and its conversation. Use it before editing anything \u2014 a project description in particular is returned nowhere else in full, and overwriting one that was never read is how a brief gets lost. For "where is this issue now" ask `ship_status` instead: this returns the whole description and conversation every time, and most calls to it were that question. Accepts a display ref (PEE-1), a short id (the first eight characters of the `d`, printed in every listing), a project name, a full address, or part of a title. The answer says which kind it found. If the reference matches more than one issue, more than one project, or one of each, this returns the candidates instead of choosing \u2014 pick one and ask again rather than guessing, because the wrong object is indistinguishable from the right one once reported. A project prints the `version` of its text, which `ship_edit_project` takes back with a new description. History lists who changed which field and when. Opening a project reads only each field\'s current change, which is what history lists then; `history` reads every change, a save of the description as a numbered version with its length, and its old text only with `historyText`.',
+      description: 'Read one Estiva Ship issue or project in full: for an issue its description, status, assignee, change history and conversation; for a project its description, status, lead, both of its teams, its issues and its conversation. Both carry `journal`: the Decisions and Updates on the Journal about it (a project: about it and its issues), newest first, each with its status, who decided and wrote it, and why. Use it before editing anything \u2014 a project description in particular is returned nowhere else in full, and overwriting one that was never read is how a brief gets lost. For "where is this issue now" ask `ship_status` instead: this returns the whole description and conversation every time, and most calls to it were that question. Accepts a display ref (PEE-1), a short id (the first eight characters of the `d`, printed in every listing), a project name, a full address, or part of a title. The answer says which kind it found. If the reference matches more than one issue, more than one project, or one of each, this returns the candidates instead of choosing \u2014 pick one and ask again rather than guessing, because the wrong object is indistinguishable from the right one once reported. A project prints the `version` of its text, which `ship_edit_project` takes back with a new description. History lists who changed which field and when. Opening a project reads only each field\'s current change, which is what history lists then; `history` reads every change, a save of the description as a numbered version with its length, and its old text only with `historyText`.',
       inputSchema: {
         type: "object",
         properties: {
@@ -29146,10 +29229,14 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
           why: { type: "string", description: 'Where it was said: a comment link, or "said in a Claude session, <date>". Written as the note on every change.' },
           text: { type: "string", description: "Optional details. For a decision said in a session, the person's own words." },
           by: { type: "string", description: "The person you work for, when they decided it in this conversation: a hex key, npub or handle, never a display name. Omit otherwise." },
+          answer: {
+            type: "string",
+            description: "In place of `by`: the id of a comment in the issue's or project's conversation (as ship_get_issue prints it) in which the person you work for answered your question. Accepted only when the relay says they signed it; their words become the text and the comment the why. Anyone else's comment: omit, quote it in `text`, and it stays Proposed."
+          },
           from: { type: "string", description: "Comma-separated teams (id or name) or file addresses the words came from." },
           wider_ok: { type: "boolean", description: "Only after the person said yes to the wider-readers warning." }
         },
-        required: ["word", "about", "title", "why"],
+        required: ["word", "about", "title"],
         additionalProperties: false
       }
     },
@@ -29463,7 +29550,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
       case "ship_create_issue":
         return await dispatch(command("create-issue"), args(flagsFrom(input, ["project", "title", "summary", "description", "mention"])));
       case "ship_journal": {
-        const flags = flagsFrom(input, ["word", "about", "title", "why", "text", "by", "from"]);
+        const flags = flagsFrom(input, ["word", "about", "title", "why", "text", "by", "answer", "from"]);
         if (input.wider_ok === true) flags["wider-ok"] = true;
         return await dispatch(command("journal"), args(flags));
       }

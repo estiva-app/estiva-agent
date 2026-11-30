@@ -19,7 +19,7 @@ const id = (seed: string) => createHash('sha256').update(seed).digest('hex')
 export const SELF = 'a'.repeat(64)
 export const QA1 = 'b'.repeat(64)
 export const FOLDER = '0f0f0f0f-0000-4000-8000-000000000001'
-const FILE_KINDS = [30850, 30851]
+const FILE_KINDS = [30850, 30851, 30852]
 let clock = Math.floor(Date.now() / 1000) - 3600
 
 export const signed = (pubkey: string, kind: number, tags: string[][], content = ''): SignedEvent => {

@@ -21,10 +21,10 @@
 import { randomUUID } from 'node:crypto'
 import { KIND_CHANGE } from '@estiva-app/conversation'
 import { addrToNaddr } from '@estiva-app/protocol'
-import { folderOf, listFolderRecords, writeChange, writeChanges, type FolderRecord, type QueryFn } from '@estiva-app/interop'
+import { folderOf, listFiles, listFolderRecords, writeChange, writeChanges, type FolderRecord, type QueryFn } from '@estiva-app/interop'
 import { loadQuery, relayQuery } from '../act-on-file'
 import { describePlacing } from '../attachments'
-import { BadRequest, flagValue, type AgentCommand } from '../cli'
+import { BadRequest, flagValue, type AgentCommand, type AgentContext } from '../cli'
 import { fileLinkOf } from '../links'
 import { askedToMention } from '../mentions'
 import { profilesOf } from '../profiles'
@@ -84,27 +84,60 @@ export const journalCommand: AgentCommand = {
   summary: 'record a Decision or an Update on the Journal of the project an issue is in',
   usage:
     'journal --word decision|update --about <issue|project ref> --title "..." --why "where it was said" [--text "..."] ' +
-    '[--by <key|npub|handle> (the person who decided; else the call is yours and stays Proposed)] [--from <team|file address>[,…]] [--wider-ok]',
+    '[--by <key|npub|handle> (the person who decided; else the call is yours and stays Proposed)] ' +
+    '[--answer <comment id> (their answer in the issue\'s or project\'s conversation, in place of --by)] [--from <team|file address>[,…]] [--wider-ok]',
   async run(context, args) {
     const word = flagValue(args, 'word') as Word | undefined
     if (!word || !WORDS.includes(word)) throw new BadRequest('journal needs --word decision or --word update. Nothing was recorded.')
     const title = flagValue(args, 'title')?.trim()
     if (!title) throw new BadRequest('journal needs --title, one line. Nothing was recorded.')
-    const why = flagValue(args, 'why')?.trim()
-    if (!why) {
+    const answerId = flagValue(args, 'answer')?.trim()
+    let why = flagValue(args, 'why')?.trim()
+    if (!why && !answerId) {
       throw new BadRequest('journal needs --why: where it was decided or what happened, a comment link or "said in a Claude session, <date>". Nothing was recorded.')
     }
     const aboutRef = flagValue(args, 'about')
     if (!aboutRef) throw new BadRequest('journal needs --about: the issue or project it is about. Nothing was recorded.')
     const byFlag = flagValue(args, 'by')
     if (byFlag !== undefined && word !== 'decision') throw new BadRequest('--by names who decided, so it goes with --word decision. Nothing was recorded.')
-    const text = flagValue(args, 'text')
+    if (answerId !== undefined && word !== 'decision') throw new BadRequest('--answer is a person\'s answer to a question, so it goes with --word decision. Nothing was recorded.')
+    if (answerId !== undefined && byFlag !== undefined) throw new BadRequest('--answer names who decided by the comment\'s own signer: pass it without --by. Nothing was recorded.')
+    let text = flagValue(args, 'text')
 
     const query = loadQuery(context)
     const workspace = await loadWorkspace(context, query)
     const about = aboutOf(workspace, aboutRef)
     const me = context.signer.pubkey
-    const [by, ...more] = byFlag === undefined ? [] : await askedToMention(context, byFlag)
+    /*
+      An answer the person you work for wrote in the conversation is their approval, as an answer in the session is
+      (Miky, THE-24 kickoff). Who wrote it is the comment's signer, which the relay checked, never the name a reader
+      sees beside it: names are self-set. Anyone else's comment stays Proposed, quoted.
+    */
+    let answeredBy: string | undefined
+    if (answerId !== undefined) {
+      if (!/^[0-9a-f]{64}$/i.test(answerId)) throw new BadRequest('--answer takes the comment\'s id, as `show` prints it. Nothing was recorded.')
+      const [comment] = (await relayQuery(context)([{ ids: [answerId] }] as never)) as { pubkey: string; content: string; created_at: number; tags: string[][] }[]
+      const on = comment?.tags.filter((t) => t[0] === 'A' || t[0] === 'a').map((t) => t[1]) ?? []
+      const project = workspace.issues.find((issue) => issue.addr === about.addr)?.projectAddr
+      if (!comment || !on.some((addr) => addr === about.addr || addr === project)) {
+        throw new BadRequest(`--answer ${answerId.slice(0, 8)}… is no comment in ${about.label}'s conversation or its project's. Nothing was recorded.`)
+      }
+      const owner = context.owner?.()
+      if (!owner) throw new BadRequest('--answer needs to know whom this agent works for, and Estiva ID sent no owner with its token. Record it without --answer, as your own call (Proposed). Nothing was recorded.')
+      if (comment.pubkey !== owner) {
+        throw new BadRequest(
+          `--answer: that comment was written by ${comment.pubkey.slice(0, 8)}…, not by the person you work for (${owner.slice(0, 8)}…). ` +
+            'Record it without --answer, quoting them in --text with the comment as --why, and it stays Proposed. Nothing was recorded.',
+        )
+      }
+      answeredBy = owner
+      if (!text?.trim()) text = comment.content
+      const host = await fileLinkOf(context, about.addr, about.label)
+      const said = `answered in ${about.label}'s conversation, ${new Date(comment.created_at * 1000).toISOString().slice(0, 10)}, comment ${answerId}${host ? ` (${host})` : ''}`
+      why = why ? `${why}; ${said}` : said
+    }
+    if (!why) throw new BadRequest('journal needs --why. Nothing was recorded.')
+    const [by, ...more] = answeredBy ? [answeredBy] : byFlag === undefined ? [] : await askedToMention(context, byFlag)
     if (byFlag !== undefined && (!by || more.length)) throw new BadRequest(`--by names one person; "${byFlag}" named ${more.length + (by ? 1 : 0)}. Nothing was recorded.`)
     if (by === me) throw new BadRequest('--by names the person who decided; a call you made yourself is recorded without --by and stays Proposed. Nothing was recorded.')
     // Accepted on a person's word only when that person is the one this agent works for, the one in the
@@ -231,6 +264,81 @@ export const journalCommand: AgentCommand = {
     const url = host ? `${new URL(host).origin}/o/${addrToNaddr(address)}` : undefined
     return { recorded: address, ...(url ? { url } : {}), reads, title, about: about.label, team: team.name ?? team.id, why }
   },
+}
+
+/** The most entries one Journal read names, as Ship's tab: a project's Journal holds tens, not hundreds. */
+const MAX_ENTRIES = 300
+
+/** One Journal entry as `show` prints it: what a session reads instead of a Decided or Progress line (THE-24). */
+export interface JournalLine {
+  word: Word
+  title: string
+  /** The status by its id; `proposed` while none was set, as Ship reads it. */
+  status: string
+  /** "Decided by X · written by Y", or "written by Y" for an Update. */
+  reads: string
+  /** The issue's ref, or the project's title, it is about. */
+  about: string
+  /** Why, and where it was said: the note of the change that set what it is about (SPEC §6.2). */
+  why: string
+  at: string
+  url?: string
+  address: string
+}
+
+const tagOf = (event: { tags: string[][] }, name: string) => event.tags.find((t) => t[0] === name)?.[1]
+
+/**
+ * The Journal entries about these issues and projects, newest first: read as Ship's Journal tab reads them
+ * (estiva-ship `useJournal.ts` `readJournal`). The changes that set what an entry is about carry the file's id
+ * in `o` and the type in `K`; each names its entry by `a`, and the entries are then read by their fields.
+ * `abouts` maps each file's id to how it is named in the answer.
+ *
+ * why: https://github.com/estiva-app/estiva-docs/blob/main/decisions/an-item-can-be-about-any-file-of-any-app-and-every-app-that-opens-that-file-shows-it.md
+ */
+export async function journalOf(context: AgentContext, abouts: ReadonlyMap<string, string>, host?: string): Promise<JournalLine[]> {
+  if (!abouts.size) return []
+  const reader = relayQuery(context)
+  const changes = (await reader([{ kinds: [KIND_CHANGE], '#o': [...abouts.keys()], '#K': [TYPE] }] as never)) as { created_at: number; tags: string[][] }[]
+  const named = new Set<string>()
+  for (const change of [...changes].sort((a, b) => b.created_at - a.created_at)) {
+    const a = tagOf(change, 'a')
+    if (tagOf(change, 'K') === TYPE && a?.startsWith(`${KIND_HIGHLIGHT}:`)) named.add(a)
+  }
+  // At most the newest named: a flood of changes naming made-up entries cannot make the one read too big.
+  const addresses = [...named].slice(0, MAX_ENTRIES)
+  if (!addresses.length) return []
+  const files = await listFiles(loadQuery(context), { kinds: [KIND_HIGHLIGHT], '#d': addresses.map((a) => a.split(':')[2]) })
+  const wanted = new Set(addresses)
+  const entries = files.flatMap((file) => {
+    const { root, fields } = file
+    if (!wanted.has(file.address) || tagOf(root, 'k') !== TYPE) return []
+    if (fields.deleted?.value === 'true' || fields.archived?.value === 'true') return []
+    const onRoot = (field: string) => root.tags.find((t) => t[0] === 'set' && t[1] === field)?.[2]
+    const word = (fields.word?.value ?? onRoot('word')) as Word | undefined
+    const about = fields.about?.value
+    if (!word || !WORDS.includes(word) || !about || !abouts.has(about)) return []
+    return [{ file, word, about, decider: fields.decider?.value }]
+  })
+  const names = await profilesOf(reader, entries.flatMap(({ file, decider }) => [file.root.pubkey, decider]))
+  const name = (key: string) => names.get(key)?.name ?? `${key.slice(0, 8)}…`
+  return entries
+    .sort((a, b) => b.file.root.created_at - a.file.root.created_at || a.file.address.localeCompare(b.file.address))
+    .map(({ file, word, about, decider }) => {
+      const author = file.root.pubkey
+      const by = decider && decider !== author ? `Decided by ${name(decider)} · written by ${name(author)}` : decider ? `Decided and written by ${name(author)}` : `written by ${name(author)}`
+      return {
+        word,
+        title: file.fields.title?.value ?? file.root.tags.find((t) => t[0] === 'set' && t[1] === 'title')?.[2] ?? '',
+        status: file.fields.status?.value ?? 'proposed',
+        reads: by,
+        about: abouts.get(about)!,
+        why: file.fields.about?.event.content.trim() ?? '',
+        at: new Date(file.root.created_at * 1000).toISOString(),
+        ...(host ? { url: `${new URL(host).origin}/o/${addrToNaddr(file.address)}` } : {}),
+        address: file.address,
+      }
+    })
 }
 
 /** The issue or project an entry is about, and the team it is filed in: the issue's own, or the project's. */

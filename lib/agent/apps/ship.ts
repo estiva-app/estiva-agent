@@ -46,7 +46,7 @@ import {
   type Vocabulary,
   type Workspace,
 } from './ship-workspace'
-import { journalCommand } from './journal'
+import { journalCommand, journalOf } from './journal'
 import { randomUUID } from 'node:crypto'
 import { BLOCK_DOCUMENT_FORMAT, KIND as PROTOCOL_KIND, RELAY_BUSY_MESSAGE, imetaTag, type Imeta, type SignedEvent } from '@estiva-app/protocol'
 import { KIND_CHANGE, KIND_COMMENT, KIND_EDIT } from '@estiva-app/conversation'
@@ -1823,13 +1823,16 @@ async function showProject(
     [project.author, project.lead, project.archive?.by, project.deleted?.by, ...issues.map((issue) => issue.assignee), ...issues.map((issue) => issue.author)],
     { historyText, threads, every },
   )
+  // Its link as Copy link gives it in Ship (LIN-6).
+  const url = await fileLinkOf(context, project.addr, project.title)
+  // Its Journal, as the project's tab lists it: entries about it and about each of its issues (THE-24).
+  const journal = await journalOf(context, new Map([[project.id, project.title], ...issues.map((issue) => [issue.id, refOf(issue)] as [string, string])]), url)
 
   return {
     kind: 'project' as const,
     addr: project.addr,
     title: project.title,
-    // Its link as Copy link gives it in Ship (LIN-6).
-    url: await fileLinkOf(context, project.addr, project.title),
+    url,
     summary: project.summary,
     key: project.key,
     status: status(state.vocab.project, project.status),
@@ -1848,6 +1851,8 @@ async function showProject(
       : {}),
     // The text's version: `edit-project --description` takes it back, and merges onto anything saved since.
     ...(project.version !== undefined ? { version: project.version } : {}),
+    // What was decided and what happened, newest first: read here, not from lines in a description (THE-24).
+    journal,
     description: descriptionText(project.description, project.descriptionFormat),
     descriptionFormat: formatName(project.descriptionFormat),
     links: await descriptionLinks(context, state, project, readMore),
@@ -1875,12 +1880,15 @@ async function showIssue(
     [issue.author, issue.assignee, issue.archive?.by, issue.deleted?.by],
     { historyText, threads, every },
   )
+  // Its link as Copy link gives it in Ship (LIN-6).
+  const url = await fileLinkOf(context, issue.addr, issue.title)
+  // The entries about this issue, as its page lists them (THE-24); its project's are on the project's `show`.
+  const journal = await journalOf(context, new Map([[issue.id, refOf(issue)]]), url)
 
   return {
     kind: 'issue' as const,
     ...issueSummary(issue, directory, state.vocab.issue),
-    // Its link as Copy link gives it in Ship (LIN-6).
-    url: await fileLinkOf(context, issue.addr, issue.title),
+    url,
     // SPEC §6.5, as a project's: off every list and out of search, still opened by its id, and who deleted it.
     ...(issue.deleted
       ? {
@@ -1893,6 +1901,8 @@ async function showIssue(
       : {}),
     // The text's version (ISS-7): `edit-issue --description` takes it back, and merges onto anything saved since.
     ...(issue.version !== undefined ? { version: issue.version } : {}),
+    // What was decided and what happened on it, newest first: read here, not from lines in its description (THE-24).
+    journal,
     /*
       A block document from Ship's editor is printed as text, one chunk
       per block, because that is what `edit-issue --description` takes
@@ -2379,7 +2389,12 @@ export const shipApp: AgentApp = {
         const state = await loadWorkspace(context, query)
         // The text is read for the PR link it may name; a list carries none (SPEC §6.13).
         const found = findIssue(state.issues, reference)
-        const [issue, talk] = await Promise.all([withText(query, state.cache, found), conversationsFor(context, state, [found.addr])])
+        // Its Updates first: a merged PR is named in the Update's why since THE-24; older issues in their text.
+        const [issue, talk, journal] = await Promise.all([
+          withText(query, state.cache, found),
+          conversationsFor(context, state, [found.addr]),
+          journalOf(context, new Map([[found.id, refOf(found)]])),
+        ])
         const comments = commentsOn(talk, issue.addr)
         const last = comments[comments.length - 1]
         const directory = await directoryFor(context, [issue.assignee, last?.author])
@@ -2393,7 +2408,11 @@ export const shipApp: AgentApp = {
           summary: issue.summary,
           status: issue.status,
           assignee: who(directory, issue.assignee),
-          pullRequest: pullRequestOn([...comments.map((c) => c.body).reverse(), descriptionText(issue.description, issue.descriptionFormat)]),
+          pullRequest: pullRequestOn([
+            ...journal.filter((entry) => entry.word === 'update').map((entry) => entry.why),
+            ...comments.map((c) => c.body).reverse(),
+            descriptionText(issue.description, issue.descriptionFormat),
+          ]),
           comments: comments.length,
           lastComment: last && {
             id: last.id,
