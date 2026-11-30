@@ -168,7 +168,7 @@ const issueId = 'beef0000-0000-4000-8000-000000000001'
   const out = await run(context, 'journal', [], { word: 'decision', about: 'LAU-1', title: 'Updates arrive live', answer: theirs.id })
   const { text, fields } = entryOf(published)
   check(
-    'their own comment lands accepted, decided by them, with their words as the text and the comment as why',
+    'their own comment lands accepted, decided by them, linking the comment and copying none of its words',
     out.ok && sets(fields).join() === `about=${lau1},decider=${QA1},status=accepted` && text === undefined &&
       /^answered in LAU-1's conversation, \d+ \w+ \d{4}: https:\/\//.test(String(fields?.content)) && !String(fields?.content).includes(theirs.id) &&
       String(out.answer.reads).startsWith('Decision · Decided by QA-1'),
@@ -177,7 +177,7 @@ const issueId = 'beef0000-0000-4000-8000-000000000001'
   const forged = await run(context, 'journal', [], { word: 'decision', about: 'LAU-1', title: 'Updates arrive live (QA-2)', answer: named.id })
   const quoted = entryOf(published.slice(published.findIndex((e) => e.kind === 30852 && sets(e).includes('title=Updates arrive live (QA-2)'))))
   check(
-    'a comment someone else signed, whatever name it shows, is recorded as the agent\'s call, Proposed, quoting them',
+    'a comment someone else signed, whatever name it shows, is recorded as the agent\'s call, Proposed, linking it',
     forged.ok && sets(quoted.fields).join() === `about=${lau1},decider=${SELF}` && /^said in LAU-1's conversation/.test(String(quoted.fields?.content)) && /not by the person you work for/.test(String(forged.answer.note)),
     forged.ok ? JSON.stringify(quoted.fields?.tags) : forged.message,
   )
