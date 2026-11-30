@@ -132,6 +132,14 @@ async function main() {
     (initialize?.result?.serverInfo as { name?: string } | undefined)?.name === 'estiva',
   )
 
+  // THE-25: every client puts the server's instructions before the model, skills or not.
+  const instructions = String((initialize?.result as { instructions?: unknown } | undefined)?.instructions ?? '')
+  check(
+    'the handshake carries instructions for when to record with ship_journal',
+    /\bship_journal\b/.test(instructions),
+    instructions.slice(0, 120),
+  )
+
   const list = replies.get(2)
   const tools = (list?.result?.tools ?? []) as Array<{
     name: string

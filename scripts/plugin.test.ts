@@ -139,6 +139,27 @@ check(
   !existsSync(join(pluginDir, '.claude-plugin/.mcp.json')),
 )
 
+/*
+  The journal skill (THE-25) tells any session when to record on a project's
+  Journal. Claude Code finds a plugin's skills only at `skills/<name>/SKILL.md`,
+  by the frontmatter's name and description; a skill elsewhere, or without a
+  description, installs cleanly and is never used. It tells the session to call
+  a tool by name, so that tool has to be one the server answers with.
+*/
+const skillPath = join(pluginDir, 'skills/journal/SKILL.md')
+const skill = existsSync(skillPath) ? readFileSync(skillPath, 'utf8') : ''
+const front = /^---\n([\s\S]*?)\n---\n/.exec(skill)?.[1] ?? ''
+check('the journal skill is where Claude Code finds a plugin’s skills', skill.length > 0, skillPath)
+check(
+  'its frontmatter names it and says when to use it',
+  /^name: journal$/m.test(front) && /^description: \S/m.test(front),
+  front.slice(0, 120),
+)
+check(
+  'the tool it tells the session to call is one the bundled server lists',
+  skill.includes('`ship_journal`') && /name: "ship_journal"/.test(built),
+)
+
 const mcp = JSON.parse(readFileSync(join(pluginDir, '.mcp.json'), 'utf8'))
 const servers = mcp.mcpServers ?? {}
 check('it declares exactly one server', Object.keys(servers).length === 1, Object.keys(servers).join(', '))

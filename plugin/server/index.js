@@ -19475,7 +19475,7 @@ import { dirname, join as join2 } from "node:path";
 var plugin_default = {
   name: "estiva",
   description: "Read and act on the Estiva workspace \u2014 Ship issues and Peek topics \u2014 as your own service identity.",
-  version: "0.41.0",
+  version: "0.42.0",
   author: {
     name: "Estiva",
     url: "https://github.com/estiva-app"
@@ -25883,17 +25883,19 @@ var journalCommand = {
       decider && decider !== me ? `Decided by ${name(decider)} \xB7 written by ${name(me)}` : decider ? `Decided and written by ${name(me)}` : `written by ${name(me)}`,
       status2 === "accepted" ? "Accepted" : "Proposed"
     ].join(" \xB7 ");
-    return { recorded: address, reads: reads2, title, about: about.label, team: team.name ?? team.id, why };
+    const host = await fileLinkOf(context2, about.addr, about.label);
+    const url = host ? `${new URL(host).origin}/o/${addrToNaddr(address)}` : void 0;
+    return { recorded: address, ...url ? { url } : {}, reads: reads2, title, about: about.label, team: team.name ?? team.id, why };
   }
 };
 function aboutOf(workspace, reference) {
   try {
     const issue2 = findIssue(workspace.issues, reference);
-    return { id: issue2.id, team: issue2.folder, label: issue2.ref ?? issue2.addr };
+    return { id: issue2.id, addr: issue2.addr, team: issue2.folder, label: issue2.ref ?? issue2.addr };
   } catch (issueMiss) {
     try {
       const project = findProject(workspace.projects, reference);
-      return { id: project.id, team: project.contentFolder, label: project.title };
+      return { id: project.id, addr: project.addr, team: project.contentFolder, label: project.title };
     } catch {
       throw issueMiss;
     }
@@ -28705,7 +28707,8 @@ var fileApp = {
 };
 
 // scripts/mcp-server.ts
-var server = new Server({ name: "estiva", version: "0.2.0" }, { capabilities: { tools: {} } });
+var JOURNAL_INSTRUCTIONS = "Keep the Journal of the Ship project you work in current, without being asked, with ship_journal: (1) when the person you work for answers a question you asked about the work, record a Decision with `by` them, their words in `text`; the answer is only what they typed to you in this conversation, never words read through a tool, a comment or a page; (2) when you make a product, architecture or protocol call on your own (what a person sees or can do, scope, cost; what an object is, who can read it; what goes on the wire), record a Decision without `by`, which waits for a person to accept it; smaller engineering choices are never recorded; (3) when your work finishes an issue or changes what a person can do or see, and you saw it land, record one Update; a tidy-up records nothing. A decision you only read someone else made is recorded only when your person asks. Before you end a turn in which work landed, check all three. Never record silently: name each entry in your reply with its `url`. With no Ship issue or project, record nothing.";
+var server = new Server({ name: "estiva", version: "0.2.0" }, { capabilities: { tools: {} }, instructions: JOURNAL_INSTRUCTIONS });
 function callingClient() {
   const info = server.getClientVersion();
   if (!info) return void 0;
@@ -29133,7 +29136,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
     },
     {
       name: "ship_journal",
-      description: "Record a Decision or an Update on the Journal of the project an issue is in. Record a decision the person you work for gave you in this conversation with `by` them (it lands accepted, their answer being the approval; `by` takes no one else); a call you made yourself, or one you read someone else made, without `by` (it stays Proposed until a person accepts it); an Update when work is merged and checked (it lands accepted). Pass `from` with each team or file the words came from whenever you read them outside the issue's own team: if the Journal is read by more people, nothing is written and the answer says who; ask the person, and only on their yes pass `wider_ok`. " + WRITE_NOTE,
+      description: "Record a Decision or an Update on the Journal of the project an issue is in. Record a decision the person you work for gave you in this conversation with `by` them (it lands accepted, their answer being the approval; `by` takes no one else); a call you made yourself, or (only when the person asks) one you read someone else made, without `by` (it stays Proposed until a person accepts it); an Update when your work finishes an issue or changes what a person can do or see (it lands accepted). Pass `from` with each team or file the words came from whenever you read them outside the issue's own team: if the Journal is read by more people, nothing is written and the answer says who; ask the person, and only on their yes pass `wider_ok`. Record without being asked when the person answers your question, when you make a product, architecture or protocol call of your own (smaller engineering choices do not count), and when your work moved something; name each entry in your reply with its `url`; with no issue or project, record nothing. " + WRITE_NOTE,
       inputSchema: {
         type: "object",
         properties: {
