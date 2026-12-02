@@ -2466,7 +2466,9 @@ export const shipApp: AgentApp = {
         // Named by an address, and no issue or project now: a file that converted into another type (§6.15).
         if (id) {
           const file = await openById(query, id)
-          if (file && file.root.kind !== KIND.ISSUE && file.root.kind !== KIND.PROJECT) {
+          // Only a file that was an issue or a project once: anything else is no Ship file.
+          const wasShip = file?.forms.some((form) => form.kind === KIND.ISSUE || form.kind === KIND.PROJECT)
+          if (file && wasShip && file.root.kind !== KIND.ISSUE && file.root.kind !== KIND.PROJECT) {
             const directory = await directoryFor(context, [
               ...file.forms.map((form) => form.pubkey),
               ...Object.values(file.fields).flatMap((field) => [field.pubkey, field.value]),

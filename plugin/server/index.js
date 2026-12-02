@@ -27701,7 +27701,8 @@ var shipApp = {
         }
         if (id) {
           const file = await openById(query, id);
-          if (file && file.root.kind !== KIND2.ISSUE && file.root.kind !== KIND2.PROJECT) {
+          const wasShip = file?.forms.some((form) => form.kind === KIND2.ISSUE || form.kind === KIND2.PROJECT);
+          if (file && wasShip && file.root.kind !== KIND2.ISSUE && file.root.kind !== KIND2.PROJECT) {
             const directory = await directoryFor(context2, [
               ...file.forms.map((form) => form.pubkey),
               ...Object.values(file.fields).flatMap((field) => [field.pubkey, field.value])

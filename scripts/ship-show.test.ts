@@ -251,6 +251,11 @@ console.log('\n— a file that converted (ATO-3, SPEC §6.15) —')
   check('turned back, the same file reads as a To-do by the issue’s address', turned.kind === 'To-do' && turned.addr === TODO && turned.status === 'proposed', JSON.stringify(turned).slice(0, 200))
   check('…with what was set while it was an issue still on it and in its history', turned.fields?.ref === 'ATQ-1' && turned.history?.some((line: { field: string }) => line.field === 'assignee'), JSON.stringify(turned.fields))
   check('…and both converts as lines of it', JSON.stringify(turned.history?.filter((line: { field: string }) => line.field === 'type').map((line: { value: string; was: string }) => [line.value, line.was])) === JSON.stringify([['issue', 'To-do'], ['To-do', 'issue']]))
+
+  // A To-do that never was an issue is no Ship file: show finds nothing, as before.
+  const plain = first(30852, [['k', 'osnova.highlight'], ['set', 'title', 'Never an issue'], ['set', 'word', 'todo']])
+  const plainRead = await show(relay([...events, plain]).context, `30852:${me}:${X}`)
+  check('a file that never was an issue or a project is not shown as one of Ship’s', plainRead.startsWith('refused'), plainRead.slice(0, 160))
 }
 
 console.log(failures ? `\n${failures} failed.` : '\nAll ship show checks passed.')
