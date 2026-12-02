@@ -26265,25 +26265,30 @@ function aboutOf(workspace, reference) {
 }
 
 // lib/agent/apps/converted.ts
-var UUID_AT_END = /([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/?(?:[?#].*)?$/;
 var NADDR = /naddr1[02-9ac-hj-np-z]+/;
 var ADDRESS4 = /^(\d+):([0-9a-f]{64}):(.+)$/;
 function fileIdOfReference(reference) {
   const text2 = reference.trim();
   if (isFileId(text2)) return text2;
+  return ADDRESS4.exec(addressOfReference(text2) ?? "")?.[3];
+}
+function addressOfReference(reference) {
+  const text2 = reference.trim();
   const naddr = NADDR.exec(text2)?.[0];
+  let address = text2;
   if (naddr) {
     try {
-      const d2 = ADDRESS4.exec(naddrToAddr(naddr))?.[3];
-      return d2 !== void 0 && isFileId(d2) ? d2 : void 0;
+      address = naddrToAddr(naddr);
     } catch {
       return void 0;
     }
   }
-  const d = ADDRESS4.exec(text2)?.[3];
-  if (d !== void 0) return isFileId(d) ? d : void 0;
-  if (/^https?:\/\//.test(text2)) return UUID_AT_END.exec(text2)?.[1];
-  return void 0;
+  const d = ADDRESS4.exec(address)?.[3];
+  return d !== void 0 && isFileId(d) ? address : void 0;
+}
+async function openByAddress(query, address) {
+  const [, kind, pubkey, d] = ADDRESS4.exec(address) ?? [];
+  return d === void 0 ? void 0 : openFile(query, { kind: Number(kind), pubkey, d }, { text: false });
 }
 var tagValue6 = (event, name) => event.tags.find((t) => t[0] === name)?.[1];
 var FORM_KINDS2 = [30840, 30842, 30851, 30852];
@@ -27690,7 +27695,8 @@ var shipApp = {
           if (!state2.byFields || !(args2.flags.history === true || historyText)) return { historyText };
           return { historyText, every: await everyChange(query, addr2) };
         };
-        const id = fileIdOfReference(reference);
+        const address = addressOfReference(reference) ?? (/^https?:\/\//.test(reference.trim()) ? (await addressesOfUrl(context2, reference.trim())).find((one2) => fileIdOfReference(one2)) : void 0);
+        const id = fileIdOfReference(address ?? reference);
         const asked = id ?? reference;
         const one = await oneFile(context2, query, asked);
         if (one?.issue) {
@@ -27702,14 +27708,14 @@ var shipApp = {
           return showProject(context2, state2, project, await options(state2, project.addr), one.readMore, one.threadsOf(project.addr));
         }
         if (id) {
-          const file = await openById(query, id);
+          const file = address ? await openByAddress(query, address) : await openById(query, id);
           const wasShip = file?.forms.some((form) => form.kind === KIND2.ISSUE || form.kind === KIND2.PROJECT);
           if (file && wasShip && file.root.kind !== KIND2.ISSUE && file.root.kind !== KIND2.PROJECT) {
             const directory = await directoryFor(context2, [
               ...file.forms.map((form) => form.pubkey),
               ...Object.values(file.fields).flatMap((field) => [field.pubkey, field.value])
             ]);
-            return showOtherForm(query, file, (pubkey) => who(directory, pubkey), (address, title) => fileLinkOf(context2, address, title));
+            return showOtherForm(query, file, (pubkey) => who(directory, pubkey), (address2, title) => fileLinkOf(context2, address2, title));
           }
         }
         const { state } = await loadWithFolders(context2, query);

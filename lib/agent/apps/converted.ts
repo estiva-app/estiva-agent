@@ -14,7 +14,6 @@ import { isFileId, naddrToAddr } from '@estiva-app/protocol'
 import { FORM_FIELD, openFile, readHistory, type FileFields, type QueryFn } from '@estiva-app/interop'
 import { changeOf, type Change } from './ship-workspace'
 
-const UUID_AT_END = /([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/?(?:[?#].*)?$/
 const NADDR = /naddr1[02-9ac-hj-np-z]+/
 const ADDRESS = /^(\d+):([0-9a-f]{64}):(.+)$/
 
@@ -26,19 +25,34 @@ const ADDRESS = /^(\d+):([0-9a-f]{64}):(.+)$/
 export function fileIdOfReference(reference: string): string | undefined {
   const text = reference.trim()
   if (isFileId(text)) return text
+  return ADDRESS.exec(addressOfReference(text) ?? '')?.[3]
+}
+
+/**
+ * The address a reference names exactly, `kind:pubkey:d` with a file's id as
+ * `d`: an address, or an `naddr` (bare, `nostr:` or inside an `/o/` link). An
+ * app link is read by the caller through the manifests that declare its host
+ * (`addressesOfUrl`), so a link no app of ours declares names nothing.
+ */
+export function addressOfReference(reference: string): string | undefined {
+  const text = reference.trim()
   const naddr = NADDR.exec(text)?.[0]
+  let address = text
   if (naddr) {
     try {
-      const d = ADDRESS.exec(naddrToAddr(naddr))?.[3]
-      return d !== undefined && isFileId(d) ? d : undefined
+      address = naddrToAddr(naddr)
     } catch {
       return undefined
     }
   }
-  const d = ADDRESS.exec(text)?.[3]
-  if (d !== undefined) return isFileId(d) ? d : undefined
-  if (/^https?:\/\//.test(text)) return UUID_AT_END.exec(text)?.[1]
-  return undefined
+  const d = ADDRESS.exec(address)?.[3]
+  return d !== undefined && isFileId(d) ? address : undefined
+}
+
+/** The file at `address` (any of its forms), as it is now. */
+export async function openByAddress(query: QueryFn, address: string): Promise<FileFields | undefined> {
+  const [, kind, pubkey, d] = ADDRESS.exec(address) ?? []
+  return d === undefined ? undefined : openFile(query, { kind: Number(kind), pubkey, d }, { text: false })
 }
 
 const tagValue = (event: { tags: string[][] }, name: string) => event.tags.find((t) => t[0] === name)?.[1]

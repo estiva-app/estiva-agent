@@ -209,7 +209,6 @@ const withText = JSON.parse(await show(relay(events).context, edited.addr, { his
 const versions = withText.history.filter((line: { field: string }) => line.field === 'description')
 check('--history-text adds each version’s text, as long as it says', versions.every((line: { value: string; length: number }) => typeof line.value === 'string' && line.value.length === line.length))
 check('…the last of them the description itself', versions.at(-1)?.value === withText.description)
-
 console.log('\n— a file that converted (ATO-3, SPEC §6.15) —')
 {
   // A To-do in `into`'s team, a comment-free history, converted into an issue of `into`, then turned back.
@@ -229,10 +228,18 @@ console.log('\n— a file that converted (ATO-3, SPEC §6.15) —')
   }
   const todo = first(30852, [['k', 'osnova.highlight'], ['set', 'title', 'Show the empty state'], ['set', 'word', 'todo']])
   const retitled = sets(TODO, 'osnova.highlight', [['title', 'Show the empty state on Issues', todo.id]])
+  // Its text saved as a block document, as every app and the agent save one (§13.3).
+  const blocks = (await import('@estiva-app/protocol')).descriptionTextToBlockDocument('Draw it when nothing is there.')
+  clock += 10
+  const describedTags = [['a', TODO], ['O', X], ['K', 'osnova.highlight'], ['set', 'description', typeof blocks === 'string' ? blocks : JSON.stringify(blocks), todo.id], ['content-format', 'estiva-blocks-1'], ['h', team], ['ts', String(clock * 1000)]]
+  const described: SignedEvent = { id: createHash('sha256').update(JSON.stringify(describedTags)).digest('hex'), pubkey: me, created_at: clock, kind: 1851, tags: describedTags, content: '', sig: '' }
   const issue = first(30851, [])
   const convert = sets(TODO, 'osnova.highlight', [['form', ISSUE, todo.id], ['title', 'Show the empty state on Issues', retitled.id], ['project', into.addr, todo.id], ['ref', 'ATQ-1', todo.id], ['status', 'todo', todo.id]], 'Miky asked to make it an issue.')
   const assigned = sets(ISSUE, 'osnova.issue', [['assignee', me, todo.id]])
-  const asIssue = [...events, todo, retitled, issue, convert, assigned]
+  const asIssue = [...events, todo, retitled, described, issue, convert, assigned]
+  const textRead = await show(relay(asIssue).context, ISSUE, { history: true, 'history-text': true })
+  const saved = textRead.startsWith('refused') ? [] : JSON.parse(textRead).history.filter((line: { field: string }) => line.field === 'description')
+  check('the text saved while it was a To-do reads as its words in the issue’s history', saved.length === 1 && saved[0].value?.includes('Draw it when nothing is there.') && !saved[0].value.trimStart().startsWith('{'), JSON.stringify(saved).slice(0, 200))
 
   const naddr = (await import('@estiva-app/protocol')).addrToNaddr(TODO)
   for (const [how, reference] of [['its old address', TODO], ['its short link from before', `https://ship.estiva.app/o/${naddr}`], ['its id', X]]) {
@@ -261,6 +268,10 @@ console.log('\n— a file that converted (ATO-3, SPEC §6.15) —')
   const plain = first(30852, [['k', 'osnova.highlight'], ['set', 'title', 'Never an issue'], ['set', 'word', 'todo']])
   const plainRead = await show(relay([...events, plain]).context, `30852:${me}:${X}`)
   check('a file that never was an issue or a project is not shown as one of Ship’s', plainRead.startsWith('refused'), plainRead.slice(0, 160))
+
+  // A link on a host no app of ours declares names nothing here, whatever id it ends in.
+  const foreign = await show(relay(asIssue).context, `https://ship.partner.example/issue/show-the-empty-state-${X}`)
+  check('a link on another company’s host is not read as our file with that id', foreign.startsWith('refused'), foreign.slice(0, 160))
 }
 
 console.log(failures ? `\n${failures} failed.` : '\nAll ship show checks passed.')

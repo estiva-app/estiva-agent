@@ -18,7 +18,7 @@ import { describePlacing, placeFiles, uploadFiles, type PlacedFiles } from '../a
 import { BadRequest, flagValue, type AgentApp, type AgentContext, type ParsedArgs } from '../cli'
 import { edited, findMessage, publishEdit } from '../conversation'
 import { describe, descriptionText, formatName } from '../descriptions'
-import { commentLinkTags, fileLinkOf, printedLinks } from '../links'
+import { addressesOfUrl, commentLinkTags, fileLinkOf, printedLinks } from '../links'
 import { askedToMention, fileText, mentionAdds, mentionedKeys, NO_MENTIONS, publishMentionAdds, relayMembers, withMentions } from '../mentions'
 import { profilesOf, type Directory } from '../profiles'
 import { resolveMaybe, resolveOne, short } from '../resolve'
@@ -46,7 +46,7 @@ import {
   type Workspace,
 } from './ship-workspace'
 import { journalCommand, journalOf } from './journal'
-import { convertLine, everyChange, fileIdOfReference, hasConvert, openById, showOtherForm } from './converted'
+import { addressOfReference, convertLine, everyChange, fileIdOfReference, hasConvert, openByAddress, openById, showOtherForm } from './converted'
 import { randomUUID } from 'node:crypto'
 import { BLOCK_DOCUMENT_FORMAT, KIND as PROTOCOL_KIND, RELAY_BUSY_MESSAGE, imetaTag, type Imeta, type SignedEvent } from '@estiva-app/protocol'
 import { KIND_CHANGE, KIND_COMMENT, KIND_EDIT } from '@estiva-app/conversation'
@@ -2451,7 +2451,11 @@ export const shipApp: AgentApp = {
           return { historyText, every: await everyChange(query, addr) }
         }
         // Any address the file has had, a link or an `naddr` names it by its id, the form it was when linked or not.
-        const id = fileIdOfReference(reference)
+        // An app link counts only on a host an app of ours declares (§7.7), as `file show` reads one.
+        const address =
+          addressOfReference(reference) ??
+          (/^https?:\/\//.test(reference.trim()) ? (await addressesOfUrl(context, reference.trim())).find((one) => fileIdOfReference(one)) : undefined)
+        const id = fileIdOfReference(address ?? reference)
         const asked = id ?? reference
         const one = await oneFile(context, query, asked)
         if (one?.issue) {
@@ -2465,7 +2469,8 @@ export const shipApp: AgentApp = {
 
         // Named by an address, and no issue or project now: a file that converted into another type (§6.15).
         if (id) {
-          const file = await openById(query, id)
+          // The address asked, exactly, when there was one; else the file holding the id.
+          const file = address ? await openByAddress(query, address) : await openById(query, id)
           // Only a file that was an issue or a project once: anything else is no Ship file.
           const wasShip = file?.forms.some((form) => form.kind === KIND.ISSUE || form.kind === KIND.PROJECT)
           if (file && wasShip && file.root.kind !== KIND.ISSUE && file.root.kind !== KIND.PROJECT) {
