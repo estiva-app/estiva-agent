@@ -111,7 +111,11 @@ export const convertCommand: AgentCommand = {
       )
     }
     const why = flagValue(args, 'why')?.trim()
-    if (!why) throw new BadRequest('convert needs --why: where they said so, a comment link or "said in a Claude session, <date>". Nothing was converted.')
+    if (!why) throw new BadRequest('convert needs --why: "said in a Claude session, <date>". Nothing was converted.')
+    // Their word in this session, never a comment: nothing here reads who signed one, so a link cannot stand for them.
+    if (/https?:\/\/|nostr:/i.test(why)) {
+      throw new BadRequest('--why is where the person you work for said so in this session, "said in a Claude session, <date>", not a link: a comment cannot stand for their word. Nothing was converted.')
+    }
     const assignFlag = flagValue(args, 'assign')
     if (back && assignFlag !== undefined) throw new BadRequest('--assign is for an issue; a To-do has no assignee. Nothing was converted.')
 
@@ -146,6 +150,7 @@ export const convertCommand: AgentCommand = {
     const title = file.fields.title?.value ?? forms.map((form) => form.tags.find((t) => t[0] === 'set' && t[1] === 'title')?.[2]).find(Boolean) ?? ''
 
     // The form it becomes: the issue form it had, else a new one by this signer; with --back, the To-do it was.
+    // The relay keeps one form of a type per file, shaped as the first (same `h`, `writers`), so one already held is the one a convert names.
     const todoForm = forms.find((form) => isTodo(file, form))
     const issueForm = forms.find((form) => form.kind === KIND.ISSUE)
     if (back) {

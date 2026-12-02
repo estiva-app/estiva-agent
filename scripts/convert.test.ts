@@ -90,6 +90,8 @@ async function recordTodo(context: Parameters<typeof run>[0], about: string, tit
   const someoneElse = await run(context, 'convert', [String(todo.url)], { why: WHY, by: QA2 })
   check('a person other than the one the agent works for is refused, writing nothing', !someoneElse.ok && /only the person you work for/.test(someoneElse.message) && mine(published).length === before, someoneElse.ok ? 'written' : someoneElse.message)
   const noWhy = await run(context, 'convert', [String(todo.url)], { by: QA1 })
+  const linked = await run(context, 'convert', [address], { by: QA1, why: 'https://ship.estiva.app/project/launch-plan#c-1' })
+  check('a comment link as --why is refused, writing nothing: a comment cannot stand for the person', !linked.ok && /not a link/.test(linked.message) && mine(published).length === before, linked.ok ? 'written' : linked.message)
   check('without --why, refused, writing nothing', !noWhy.ok && /needs --why/.test(noWhy.message) && mine(published).length === before, noWhy.ok ? 'written' : noWhy.message)
 
   const out = await run(context, 'convert', [String(todo.url)], { by: QA1, why: WHY })

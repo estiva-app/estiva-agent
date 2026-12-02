@@ -64,8 +64,8 @@ Proposed, takes no `by`, and opens from its `url`; `show` lists the open ones
 under `todos`, beside the Journal.
 
 Turn a To-do into an issue with `ship_convert` **only when a person says so**:
-`by` is the person you work for, who said it to you in this conversation, and
-`why` where. It stays the same file: its link, conversation and history carry
+`by` is the person you work for, who said it to you in this chat (not in a
+Ship or Peek conversation), and `why` is "said in a Claude session, <date>". It stays the same file: its link, conversation and history carry
 over, it becomes a To do issue of the project it is about (an issue's project,
 when it was about an issue), assigned to whoever they name in `assign`, else to
 nobody. Its history names who asked. `back: true` turns it back into the
