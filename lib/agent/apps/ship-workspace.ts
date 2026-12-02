@@ -30,6 +30,7 @@ import {
   TEXT_FIELD,
   threadsOf,
   type Archive,
+  type FileChange,
   type FileFields,
   type FolderSummary,
   type ForeignObject,
@@ -39,7 +40,7 @@ import {
   type Stage
 } from '@estiva-app/interop'
 import { decorationsOf, KIND_CHANGE, trustedTs, type EditFold } from '@estiva-app/conversation'
-import { relayFileReadsOf, type ContentFormat, type RelayFileReads, type SignedEvent } from '@estiva-app/protocol'
+import { fileIdOf, relayFileReadsOf, type ContentFormat, type RelayFileReads, type SignedEvent } from '@estiva-app/protocol'
 import type { AgentContext } from '../cli'
 import { loadQuery, relayQuery } from '../act-on-file'
 import { listsFile } from '../act-on-file'
@@ -190,12 +191,33 @@ export interface Change {
   createdAt: number
   /** The `ts` tag in epoch ms, when the change carried one. */
   ts?: number
+  /** The file as it is now: its current form's address (SPEC §6.15). */
   target: string
+  /** The form the change was written on: another than `target` once the file has converted. */
+  form: string
   field: string
   value: string
   note: string
   /** How `value` is written, when it is a text save — what prints it as text. */
   format: ContentFormat
+}
+
+/** One line of interop's `historyOf`, as `show` prints it. */
+export function changeOf(line: FileChange): Change {
+  const ts = Number.parseInt(tagValue(line.event, 'ts') ?? '', 10)
+  return {
+    id: line.id,
+    author: line.pubkey,
+    createdAt: line.event.created_at,
+    ts: Number.isFinite(ts) ? ts : undefined,
+    target: line.address,
+    form: line.form,
+    field: line.field,
+    value: line.value,
+    note: line.note,
+    // The text's format, as the change names it; any other field's value is plain.
+    format: line.format === undefined ? 'marker' : contentFormatOf(line.event),
+  }
 }
 
 export interface Workspace {
@@ -471,7 +493,16 @@ function foldWorkspace(
   // The changes to Ship's files: the change kind holds every app's.
   const shipKind = (target: string | undefined) =>
     target !== undefined && (target.startsWith(`${KIND.PROJECT}:`) || target.startsWith(`${KIND.ISSUE}:`))
-  const changes = read.filter((event) => shipKind(tagValue(event, 'a')))
+  // A Ship file that converted keeps the changes written on its earlier forms, the convert's own
+  // among them (SPEC §6.15): one names the file by its id in `O`, whatever type its `a` names.
+  const shipIds = new Set(roots.map((root) => tagValue(root, 'd')))
+  const ofShipFile = (event: SignedEvent) => {
+    const a = tagValue(event, 'a')
+    if (shipKind(a)) return true
+    const id = a === undefined ? undefined : fileIdOf(a)
+    return id !== undefined && tagValue(event, 'O') === id && shipIds.has(id)
+  }
+  const changes = read.filter(ofShipFile)
 
   const objects = new Map(projectEvents([...roots, ...changes], manifestOf).map((object) => [object.address!, object]))
   // The version `projectEvents` folded, so the author, date and Folder printed are that version's.
@@ -556,21 +587,7 @@ function foldWorkspace(
 
     why: https://github.com/estiva-app/estiva-docs/blob/main/decisions/a-file-keeps-every-change-for-good.md
   */
-  const activity = historyOf([...roots, ...changes]).map((line): Change => {
-    const ts = Number.parseInt(tagValue(line.event, 'ts') ?? '', 10)
-    return {
-      id: line.id,
-      author: line.pubkey,
-      createdAt: line.event.created_at,
-      ts: Number.isFinite(ts) ? ts : undefined,
-      target: line.address,
-      field: line.field,
-      value: line.value,
-      note: line.note,
-      // The text's format, as the change names it; any other field's value is plain.
-      format: line.format === undefined ? 'marker' : contentFormatOf(line.event),
-    }
-  })
+  const activity = historyOf([...roots, ...changes]).map(changeOf)
 
   /*
     When each issue reached the status it is in: the last change, in the fold's

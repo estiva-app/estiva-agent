@@ -6301,9 +6301,9 @@ var require_discriminator = __commonJS({
         function validateMapping() {
           const mapping = getMapping();
           gen.if(false);
-          for (const tagValue5 in mapping) {
-            gen.elseIf((0, codegen_1._)`${tag} === ${tagValue5}`);
-            gen.assign(valid, applyTagSchema(mapping[tagValue5]));
+          for (const tagValue7 in mapping) {
+            gen.elseIf((0, codegen_1._)`${tag} === ${tagValue7}`);
+            gen.assign(valid, applyTagSchema(mapping[tagValue7]));
           }
           gen.else();
           cxt.error(false, { discrError: types_1.DiscrError.Mapping, tag, tagName });
@@ -6347,18 +6347,18 @@ var require_discriminator = __commonJS({
             if (sch.const) {
               addMapping(sch.const, i);
             } else if (sch.enum) {
-              for (const tagValue5 of sch.enum) {
-                addMapping(tagValue5, i);
+              for (const tagValue7 of sch.enum) {
+                addMapping(tagValue7, i);
               }
             } else {
               throw new Error(`discriminator: "properties/${tagName}" must have "const" or "enum"`);
             }
           }
-          function addMapping(tagValue5, i) {
-            if (typeof tagValue5 != "string" || tagValue5 in oneOfMapping) {
+          function addMapping(tagValue7, i) {
+            if (typeof tagValue7 != "string" || tagValue7 in oneOfMapping) {
               throw new Error(`discriminator: "${tagName}" values must be unique strings`);
             }
-            oneOfMapping[tagValue5] = i;
+            oneOfMapping[tagValue7] = i;
           }
         }
       }
@@ -19475,7 +19475,7 @@ import { dirname, join as join2 } from "node:path";
 var plugin_default = {
   name: "estiva",
   description: "Read and act on the Estiva workspace \u2014 Ship issues and Peek topics \u2014 as your own service identity.",
-  version: "0.43.0",
+  version: "0.44.0",
   author: {
     name: "Estiva",
     url: "https://github.com/estiva-app"
@@ -20215,6 +20215,89 @@ function archivedLine(archive, noun, options = {}) {
   return `Unarchive the ${word || "parent"}${where} to ${to}.`;
 }
 
+// node_modules/@estiva-app/interop/dist/forms.js
+var FORM_FIELD = "form";
+var KIND_CHANGE2 = 1851;
+var tagValue2 = (event, name) => event.tags.find((t) => t[0] === name)?.[1];
+function msOf(event) {
+  const ts = Number(tagValue2(event, "ts"));
+  return Number.isFinite(ts) && Math.floor(ts / 1e3) === event.created_at ? ts : event.created_at * 1e3;
+}
+function later(a, b) {
+  const at = msOf(a) - msOf(b);
+  if (at !== 0)
+    return at > 0;
+  if (a.created_at !== b.created_at)
+    return a.created_at > b.created_at;
+  return a.id > b.id;
+}
+var earlier = (a, b) => a.created_at < b.created_at || a.created_at === b.created_at && a.id < b.id;
+function formIdOf(address) {
+  return FILE_KINDS.includes(Number(address.split(":", 1)[0])) ? fileIdOf(address) : void 0;
+}
+function keyOf2(id, team, address) {
+  return id !== void 0 && team ? `${id}\0${team}` : address;
+}
+function formsIn(roots, events) {
+  const groups = /* @__PURE__ */ new Map();
+  const keyOfRoot = /* @__PURE__ */ new Map();
+  for (const [address, root] of roots) {
+    const key = keyOf2(formIdOf(address), tagValue2(root, "h"), address);
+    keyOfRoot.set(address, key);
+    const group = groups.get(key);
+    if (group) {
+      group.forms.push(root);
+      group.addresses.push(address);
+    } else
+      groups.set(key, { forms: [root], addresses: [address] });
+  }
+  for (const event of events) {
+    if (event.kind !== KIND_CHANGE2)
+      continue;
+    const form = event.tags.find((t) => t[0] === "set" && t[1] === FORM_FIELD);
+    if (!form || typeof form[2] !== "string")
+      continue;
+    const a = tagValue2(event, "a") ?? "";
+    const id = formIdOf(a);
+    const O = tagValue2(event, "O");
+    if (id === void 0 || O !== void 0 && O !== id)
+      continue;
+    const group = groups.get(keyOf2(id, tagValue2(event, "h"), a));
+    if (group && (!group.formChange || later(event, group.formChange)))
+      group.formChange = event;
+  }
+  for (const group of groups.values()) {
+    const order = group.forms.map((root, i) => ({ root, address: group.addresses[i] })).sort((x, y) => earlier(x.root, y.root) ? -1 : 1);
+    group.forms = order.map((o) => o.root);
+    group.addresses = order.map((o) => o.address);
+    const named = group.formChange?.tags.find((t) => t[0] === "set" && t[1] === FORM_FIELD)?.[2];
+    group.current = named === void 0 || named === "" ? group.addresses[0] : group.addresses.includes(named) ? named : void 0;
+  }
+  const groupOfAddress = (address) => {
+    const key = keyOfRoot.get(address);
+    return key === void 0 ? void 0 : groups.get(key);
+  };
+  return {
+    fileOf(address) {
+      return groupOfAddress(address)?.current;
+    },
+    formsOf(address) {
+      return groupOfAddress(address)?.forms ?? [];
+    },
+    targetOf(change, a = tagValue2(change, "a")) {
+      if (a === void 0)
+        return void 0;
+      const held = groupOfAddress(a);
+      if (held)
+        return held.current;
+      const id = formIdOf(a);
+      if (id === void 0)
+        return void 0;
+      return groups.get(keyOf2(id, tagValue2(change, "h"), a))?.current;
+    }
+  };
+}
+
 // node_modules/@estiva-app/interop/dist/folders.js
 function planPlaceFile(pubkey, createdAtMs, args2) {
   if (!args2.hasState)
@@ -20442,7 +20525,7 @@ function pubkeysIn(object3) {
   }
   if (object3.deleted)
     keys.push(object3.deleted.by);
-  return keys;
+  return keys.filter((key) => /^[0-9a-f]{64}$/.test(key));
 }
 var KIND_PROFILE = 0;
 var KIND_HANDLER_RECOMMENDATION = 31989;
@@ -20543,7 +20626,7 @@ async function conversationsOf(files, query, cache, options = {}) {
         if (m.root === m.id)
           fileOfRoot.set(m.id, ref);
     }
-    const addressOf2 = new Map(asked.map((a) => [a.ref, a.address]));
+    const addressOf = new Map(asked.map((a) => [a.ref, a.address]));
     const inList = replies.filter((event) => anchorsOf(event).some((address) => refOf2.has(address)));
     const missing = [...new Set(inList.map(rootOf).filter((root) => !fileOfRoot.has(root)))].slice(0, CONVERSATION_LIMIT);
     if (missing.length > 0) {
@@ -20556,7 +20639,7 @@ async function conversationsOf(files, query, cache, options = {}) {
     for (const event of inList) {
       const root = rootOf(event);
       const ref = fileOfRoot.get(root);
-      if (ref === void 0 || !anchorsOf(event).includes(addressOf2.get(ref)))
+      if (ref === void 0 || !anchorsOf(event).includes(addressOf.get(ref)))
         continue;
       conversations[ref].push({ id: event.id, at: event.created_at, by: event.pubkey, root });
     }
@@ -20629,6 +20712,11 @@ function resolveActions(manifest, kind, folded) {
   for (const action of manifest.actions ?? []) {
     if (!applies(action))
       continue;
+    const word = folded.word?.value?.trim().toLowerCase() ?? "";
+    if (action === HIGHLIGHT_STATUS_ACTION && !HIGHLIGHT_STATUS_WORDS.has(word))
+      continue;
+    if (action === HIGHLIGHT_DECIDER_ACTION && !HIGHLIGHT_DECIDER_WORDS.has(word))
+      continue;
     const isChange = !!action.emits.field;
     const isComment = action.emits.scope === "address";
     const isCreation = isCreationAction(action);
@@ -20681,7 +20769,10 @@ function resolveActions(manifest, kind, folded) {
       });
       continue;
     }
-    const vocab = action.input?.enum ? manifest.vocabularies?.[action.input.enum] : void 0;
+    const declaredVocab = action.input?.enum ? manifest.vocabularies?.[action.input.enum] : void 0;
+    const held = action === HIGHLIGHT_STATUS_ACTION ? folded.status?.value : void 0;
+    const standing = held && !declaredVocab?.some((o) => o.value === held) ? manifest.vocabularies?.highlightStatuses?.find((o) => o.value === held) : void 0;
+    const vocab = standing ? [standing] : declaredVocab;
     const control = vocab ? "select" : action.input?.type === "pubkey" ? "pubkey" : "text";
     const format = control === "text" && isChange ? proseFormatOf(action.input?.format) : void 0;
     out.push({
@@ -20692,14 +20783,15 @@ function resolveActions(manifest, kind, folded) {
       control,
       ...format ? { format } : {},
       options: vocab?.map(resolvedOption),
-      current: action.emits.field ? folded[action.emits.field]?.value : void 0,
+      // A highlight with no status change is Proposed (TYPES.md), as its slot reads it.
+      current: action.emits.field ? folded[action.emits.field]?.value ?? (action === HIGHLIGHT_STATUS_ACTION ? "proposed" : void 0) : void 0,
       field: action.emits.field
     });
   }
   return out;
 }
 var KIND_CHANNEL_METADATA = 39e3;
-function tagValue2(e, name) {
+function tagValue3(e, name) {
   const tags = e.tags;
   for (let i = 0; i < tags.length; i++)
     if (tags[i][0] === name)
@@ -20708,12 +20800,12 @@ function tagValue2(e, name) {
 }
 function folderOf(root) {
   if (root.kind === KIND_CHANNEL_METADATA) {
-    return tagValue2(root, "h") ?? tagValue2(root, "buzz-channel") ?? tagValue2(root, "d") ?? null;
+    return tagValue3(root, "h") ?? tagValue3(root, "buzz-channel") ?? tagValue3(root, "d") ?? null;
   }
-  return tagValue2(root, "h") ?? tagValue2(root, "buzz-channel") ?? null;
+  return tagValue3(root, "h") ?? tagValue3(root, "buzz-channel") ?? null;
 }
 function writeFolderOf(root) {
-  return tagValue2(root, "h") ?? tagValue2(root, "buzz-channel");
+  return tagValue3(root, "h") ?? tagValue3(root, "buzz-channel");
 }
 var hasTagValue = (e, name, value) => e.tags.some((t) => t[0] === name && t[1] === value);
 function parseManifest(event) {
@@ -21021,6 +21113,112 @@ function bareFileOpenedBy(opener2, template) {
     webTemplate: template
   };
 }
+var KIND_NAMED_FILE = 30852;
+var HIGHLIGHT_TYPE = "osnova.highlight";
+var HIGHLIGHT_MANIFEST_ADDRESS = "spec:6.1/osnova.highlight";
+var HIGHLIGHT_FIRST_VALUES = ["title", "word"];
+var HIGHLIGHT_WORDS = ["decision", "update", "insight", "concern", "question", "blocker"];
+var HIGHLIGHT_STATUS_ACTION = {
+  id: "set-highlight-status",
+  label: "Status",
+  description: "Accept a highlight, turn it down, or set it back to waiting. Anyone who may write in its team may answer, the person named as its decider included.",
+  effect: "writes",
+  appliesTo: [String(KIND_NAMED_FILE)],
+  emits: { kind: 1851, field: "status" },
+  input: { type: "string", enum: "highlightAnswers" }
+};
+var HIGHLIGHT_DECIDER_ACTION = {
+  id: "set-decider",
+  label: "Decided by",
+  description: "Say who decided a Decision, by public key. That person becomes a member of it and hears its conversation, as an assignee does on an issue.",
+  effect: "writes",
+  appliesTo: [String(KIND_NAMED_FILE)],
+  emits: { kind: 1851, field: "decider" },
+  input: { type: "pubkey" }
+};
+var HIGHLIGHT_MANIFEST = {
+  name: "Highlight",
+  about: "Something worth keeping from the work, shown by every app: what was decided, what happened, what was learned.",
+  records: BARE_FILE_MANIFEST.records,
+  projections: {
+    [String(KIND_NAMED_FILE)]: {
+      widget: "card",
+      noun: "highlight",
+      slots: {
+        title: { fold: "title" },
+        status: { fold: "status", map: "highlightStatuses", default: "proposed" },
+        meta: [{ label: "Decided by", fold: "decider", as: "pubkey" }],
+        body: { fold: "description" },
+        // Read by `highlightOf` below and by a consumer that links what it is about.
+        word: { fold: "word" },
+        about: { fold: "about" }
+      }
+    }
+  },
+  actions: [
+    {
+      id: "comment",
+      label: "Comment",
+      description: "Say something about this highlight. The comment lands in the team the highlight is filed in, and is what every reader of it sees under it.",
+      effect: "writes",
+      appliesTo: [String(KIND_NAMED_FILE)],
+      emits: { kind: KIND_COMMENT2, scope: "address" },
+      input: { type: "string" }
+    },
+    HIGHLIGHT_STATUS_ACTION,
+    HIGHLIGHT_DECIDER_ACTION
+  ],
+  vocabularies: {
+    // TYPES.md's defaults, each with its stage; a company's own status reads by its id until its schema is read.
+    highlightStatuses: [
+      { value: "proposed", label: "Proposed", colour: "neutral", stage: "proposed" },
+      { value: "accepted", label: "Accepted", colour: "green", stage: "accepted" },
+      { value: "open", label: "Open", colour: "blue", stage: "accepted" },
+      { value: "resolved", label: "Resolved", colour: "green", stage: "done" },
+      { value: "superseded", label: "Superseded", colour: "muted", stage: "superseded" },
+      { value: "outdated", label: "Outdated", colour: "muted", stage: "outdated" },
+      { value: "rejected", label: "Rejected", colour: "muted", stage: "dropped" }
+    ],
+    // What a person sets by hand on a Decision or an Update. Superseded is not here: it is set with what replaced it.
+    highlightAnswers: [
+      { value: "proposed", label: "Proposed", colour: "neutral", stage: "proposed" },
+      { value: "accepted", label: "Accepted", colour: "green", stage: "accepted" },
+      { value: "rejected", label: "Rejected", colour: "muted", stage: "dropped" }
+    ]
+  }
+};
+var HIGHLIGHT_STATUS_WORDS = /* @__PURE__ */ new Set(["decision", "update"]);
+var HIGHLIGHT_DECIDER_WORDS = /* @__PURE__ */ new Set(["decision"]);
+function highlightOpenedBy(opener2) {
+  return {
+    manifest: { ...HIGHLIGHT_MANIFEST, ...opener2 ? { name: wordOf(opener2.manifest.name) ?? HIGHLIGHT_MANIFEST.name } : {} },
+    address: HIGHLIGHT_MANIFEST_ADDRESS,
+    viaRecommendation: false,
+    ...opener2?.webTemplate ? { webTemplate: opener2.webTemplate } : {}
+  };
+}
+function highlightNoun(slots) {
+  const word = slots.word?.value;
+  return typeof word === "string" && HIGHLIGHT_WORDS.includes(word) ? word : "highlight";
+}
+function highlightMeta(meta2, noun, root) {
+  const decided = noun === "decision" ? meta2.filter((m) => m.field === "decider") : [];
+  return [...decided, { label: "Written by", value: root.pubkey, isPubkey: true }];
+}
+async function withAbout(objects, query) {
+  const asked = objects.filter((o) => o?.kind === KIND_NAMED_FILE && !!o.slots.about?.value);
+  if (asked.length === 0)
+    return;
+  const ids = [...new Set(asked.map((o) => o.slots.about.value))];
+  const kinds = FILE_KINDS.filter((kind) => kind !== KIND_NAMED_FILE);
+  const found = await query([{ kinds, "#d": ids, limit: ids.length }]).catch(() => []);
+  const byId2 = new Map(found.map((e) => [tagValue3(e, "d") ?? "", `${e.kind}:${e.pubkey}:${tagValue3(e, "d") ?? ""}`]));
+  for (const object3 of asked) {
+    const address = byId2.get(object3.slots.about.value);
+    if (address)
+      object3.about = address;
+  }
+}
 var HANDLER_SWEEP_LIMIT = 100;
 var RECOMMENDATION_SWEEP_LIMIT = 100;
 var EMPTY_SWEEP = Symbol("empty sweep");
@@ -21065,7 +21263,7 @@ async function recommendationFor(pointer, query, cache) {
   if (cache) {
     const all = await handlerSweepOf(KIND_HANDLER_RECOMMENDATION, RECOMMENDATION_SWEEP_LIMIT, query, cache);
     if (all.complete)
-      return all.events.filter((e) => e.pubkey === pointer.pubkey && tagValue2(e, "d") === kind).sort(newestFirst).slice(0, 1);
+      return all.events.filter((e) => e.pubkey === pointer.pubkey && tagValue3(e, "d") === kind).sort(newestFirst).slice(0, 1);
   }
   return query([{ kinds: [KIND_HANDLER_RECOMMENDATION], authors: [pointer.pubkey], "#d": [kind], limit: 1 }]);
 }
@@ -21081,7 +21279,7 @@ async function resolveAspectApp(aspect, query, cache, entity = "naddr") {
         continue;
       return {
         manifest,
-        address: `${candidate.kind}:${candidate.pubkey}:${tagValue2(candidate, "d") ?? ""}`,
+        address: `${candidate.kind}:${candidate.pubkey}:${tagValue3(candidate, "d") ?? ""}`,
         viaRecommendation: false,
         webTemplate: template
       };
@@ -21148,7 +21346,7 @@ function createProjectionCache(ttlMs = MANIFEST_TTL_MS) {
   };
 }
 function manifestKeyOf(pointer) {
-  return pointer.kind === KIND_BARE_FILE ? String(KIND_BARE_FILE) : `${pointer.kind}:${pointer.pubkey}`;
+  return pointer.kind === KIND_BARE_FILE || pointer.kind === KIND_NAMED_FILE ? String(pointer.kind) : `${pointer.kind}:${pointer.pubkey}`;
 }
 async function resolveManifest(pointer, query, cache) {
   if (pointer.kind === KIND_BARE_FILE || pointer.kind === KIND_COMMENT2 || pointer.kind === KIND_MESSAGE2) {
@@ -21158,11 +21356,15 @@ async function resolveManifest(pointer, query, cache) {
   if (pointer.kind === KIND_CHANNEL_METADATA) {
     return folderManifest(await resolveAspectApp("conversation", query, cache, "naddr").catch(() => null));
   }
+  if (pointer.kind === KIND_NAMED_FILE) {
+    const opener2 = await resolveAspectApp("highlight", query, cache, "naddr").catch(() => null) ?? await resolveAspectApp("conversation", query, cache, "naddr").catch(() => null);
+    return highlightOpenedBy(opener2);
+  }
   return throughCache(cache, `${pointer.kind}:${pointer.pubkey}`, () => resolveManifestUncached(pointer, query, cache));
 }
 async function resolveManifestUncached(pointer, query, cache) {
   const parse3 = parseManifest;
-  const addressOf2 = (event) => `${event.kind}:${event.pubkey}:${tagValue2(event, "d") ?? ""}`;
+  const addressOf = (event) => `${event.kind}:${event.pubkey}:${tagValue3(event, "d") ?? ""}`;
   const claim = claimsFor(String(pointer.kind), query, cache);
   void claim.catch(() => {
   });
@@ -21170,7 +21372,7 @@ async function resolveManifestUncached(pointer, query, cache) {
   const manifestAddr = recommended[0]?.tags.find((t) => t[0] === "a")?.[1];
   if (manifestAddr) {
     const [kind, pubkey, ...rest] = manifestAddr.split(":");
-    const claimedCopy = (await claim.catch(() => [])).filter((event) => addressOf2(event) === `${Number(kind)}:${pubkey}:${rest.join(":")}`).sort((a, b) => b.created_at - a.created_at);
+    const claimedCopy = (await claim.catch(() => [])).filter((event) => addressOf(event) === `${Number(kind)}:${pubkey}:${rest.join(":")}`).sort((a, b) => b.created_at - a.created_at);
     const found = claimedCopy.length ? claimedCopy : await query([{ kinds: [Number(kind)], authors: [pubkey], "#d": [rest.join(":")], limit: 1 }]);
     const manifest = found[0] ? parse3(found[0]) : null;
     if (manifest) {
@@ -21189,7 +21391,7 @@ async function resolveManifestUncached(pointer, query, cache) {
     if (manifest?.projections?.[String(pointer.kind)]) {
       return {
         manifest,
-        address: addressOf2(candidate),
+        address: addressOf(candidate),
         viaRecommendation: false,
         webTemplate: webTemplate(candidate, "naddr")
       };
@@ -21215,7 +21417,7 @@ async function creatorsOn(kind, query, cache) {
         // Only the creations: this manifest is what a consumer acts with, and
         // nothing it was not offered for must be buildable with it.
         manifest: { ...manifest, actions: makes },
-        address: `${candidate.kind}:${candidate.pubkey}:${tagValue2(candidate, "d") ?? ""}`,
+        address: `${candidate.kind}:${candidate.pubkey}:${tagValue3(candidate, "d") ?? ""}`,
         viaRecommendation: false,
         webTemplate: webTemplate(candidate, "naddr")
       });
@@ -21280,7 +21482,7 @@ function targetFolders(root) {
         (folders ??= /* @__PURE__ */ new Set()).add(tags[i][1]);
   }
   if (root.kind === KIND_CHANNEL_METADATA) {
-    const own = tagValue2(root, "d");
+    const own = tagValue3(root, "d");
     if (own)
       (folders ??= /* @__PURE__ */ new Set()).add(own);
   }
@@ -21298,7 +21500,7 @@ function inTargetFolder(change, folders) {
 function foldChanges(changes, rule, root) {
   return foldSaid(changes.map((change) => sayOf(change, rule.targetTag, rule.fieldTag, rule.valueTag)), root);
 }
-function msOf(ts, createdAt) {
+function msOf2(ts, createdAt) {
   if (ts === void 0 || !/^\d+$/.test(ts))
     return createdAt * 1e3;
   const ms = Number(ts);
@@ -21389,7 +21591,7 @@ function sayOf(event, targetTag, fieldTag, valueTag) {
 function foldSaid(said, root, also) {
   const fields = {};
   const folders = targetFolders(root);
-  const id = root && tagValue2(root, "d");
+  const id = root && tagValue3(root, "d");
   const archive = also?.archive;
   const lines = also?.lines;
   const winners = /* @__PURE__ */ new Map();
@@ -21430,7 +21632,7 @@ function foldSaid(said, root, also) {
     let archived;
     let ms;
     if (one.sets) {
-      ms = msOf(one.ts, change.created_at);
+      ms = msOf2(one.ts, change.created_at);
       const tags = change.tags;
       let nth = 0;
       for (let i = 0; i < tags.length; i++) {
@@ -21444,7 +21646,7 @@ function foldSaid(said, root, also) {
           archived = t[2];
       }
     } else if (field && value !== void 0) {
-      ms = msOf(one.ts, change.created_at);
+      ms = msOf2(one.ts, change.created_at);
       set(one, ms, field, value, 0);
       if (lines)
         line(one, ms, field, value);
@@ -21472,6 +21674,13 @@ function foldSaid(said, root, also) {
       held.stage = stage;
     fields[field] = held;
   }
+  if (root?.kind === KIND_NAMED_FILE) {
+    for (const t of root.tags) {
+      if (t[0] !== "set" || !HIGHLIGHT_FIRST_VALUES.includes(t[1]) || typeof t[2] !== "string" || t[1] in fields)
+        continue;
+      fields[t[1]] = { value: t[2], by: root.pubkey, at: root.created_at, format: formatOf(void 0), id: root.id };
+    }
+  }
   return fields;
 }
 function stageTagOf(event, field) {
@@ -21490,13 +21699,13 @@ function settingsOf(change, rule) {
       (sets ??= []).push({ field: t[1], value: t[2] });
   if (sets)
     return sets;
-  const field = tagValue2(change, rule.fieldTag);
-  const value = tagValue2(change, rule.valueTag);
+  const field = tagValue3(change, rule.fieldTag);
+  const value = tagValue3(change, rule.valueTag);
   return field && value !== void 0 ? [{ field, value }] : [];
 }
 function foldOf(events, address, manifest, root) {
   const records = foldRuleOf(manifest);
-  return foldChanges(manifest.records ? events.filter((e) => e.kind === records.changeKind && tagValue2(e, records.targetTag) === address) : [], records, root);
+  return foldChanges(manifest.records ? events.filter((e) => e.kind === records.changeKind && tagValue3(e, records.targetTag) === address) : [], records, root);
 }
 var ARCHIVE_RULE = {
   changeKind: 1851,
@@ -21516,17 +21725,17 @@ function archiveOf(changes, address, rule, root, folderAdmins) {
   if (Number(kind) === KIND_CHANNEL) {
     if (!folderAdmins?.size)
       return void 0;
-    changes = changes.filter((change) => tagValue2(change, "h") === identifier && folderAdmins.has(change.pubkey));
+    changes = changes.filter((change) => tagValue3(change, "h") === identifier && folderAdmins.has(change.pubkey));
   }
   const folders = targetFolders(root);
   let last;
   let archived;
   for (const change of changes) {
-    if (change.kind !== rule.changeKind || tagValue2(change, rule.targetTag) !== address)
+    if (change.kind !== rule.changeKind || tagValue3(change, rule.targetTag) !== address)
       continue;
     if (!inTargetFolder(change, folders))
       continue;
-    const O = tagValue2(change, "O");
+    const O = tagValue3(change, "O");
     if (O !== void 0 && O !== identifier)
       continue;
     const set = settingsOf(change, rule).find((s) => s.field === ARCHIVED_FIELD);
@@ -21566,7 +21775,7 @@ function firstTag(root, tag) {
   if (!tag)
     return void 0;
   for (const name of Array.isArray(tag) ? tag : [tag]) {
-    const value = tagValue2(root, name);
+    const value = tagValue3(root, name);
     if (value !== void 0 && value !== "")
       return value;
   }
@@ -21726,7 +21935,7 @@ function buildObject(args2) {
     listsChildren: shape.listsChildren,
     parentRef: parentRefOf(manifest, pointer.kind, root, folded, shape.parent),
     folder: writeFolderOf(root),
-    scopedTo: tagValue2(root, "h"),
+    scopedTo: tagValue3(root, "h"),
     actions: bare ? [] : actionsOfFile(manifest, projection, root, folded),
     viaRecommendation: args2.viaRecommendation,
     changedAt: changedAt3,
@@ -21736,7 +21945,10 @@ function buildObject(args2) {
     object3.naddr = naddr;
     object3.openUrl = args2.webTemplate?.replace("<bech32>", naddr);
   }
-  if (shape.noun.noun !== void 0)
+  if (pointer.kind === KIND_NAMED_FILE) {
+    object3.noun = highlightNoun(slots);
+    object3.meta = highlightMeta(meta2, object3.noun, root);
+  } else if (shape.noun.noun !== void 0)
     object3.noun = shape.noun.noun;
   if (shape.parentFields.parentField !== void 0)
     object3.parentField = shape.parentFields.parentField;
@@ -21788,12 +22000,18 @@ async function resolveForeignObject(naddr, query, lookupPeople, depth = 0, cache
   const childChanges = followUp.length ? await readChildChanges(followUp, query) : [];
   const childOwners = await childOwnersOf(plan, answered, childChanges, query, cache);
   const assembled = assembleObject(plan, answered, childChanges, childOwners, options.archivedChildren);
+  if (assembled.otherType)
+    return null;
   if (assembled.object.unreachable)
     return assembled.object;
   if (options.archivedWith) {
     await markArchivedParents([{ object: assembled.object, manifest: resolved.manifest }], query, cache, FILE_KINDS);
   }
-  return withFiles(withBorrowed(withPeople(assembled, await (lookupPeople ?? peopleViaRelay(query))(peopleOf(assembled))), borrowedActions(pointer.kind, resolved, creators)), files);
+  const [people] = await Promise.all([
+    (lookupPeople ?? peopleViaRelay(query))(peopleOf(assembled)),
+    withAbout([assembled.object], query)
+  ]);
+  return withFiles(withBorrowed(withPeople(assembled, people), borrowedActions(pointer.kind, resolved, creators)), files);
 }
 function withBorrowed(object3, borrowed) {
   return borrowed.length ? { ...object3, actions: [...object3.actions, ...borrowed] } : object3;
@@ -21818,8 +22036,14 @@ function projectEvents(events, manifestFor, options = {}) {
       roots.set(address, { root: event, pointer, resolved });
     }
   }
+  const forms = formsIn(new Map([...roots].map(([address, { root }]) => [address, root])), events);
+  for (const address of [...roots.keys()])
+    if (forms.fileOf(address) !== address)
+      roots.delete(address);
+  const targetOf = (event, target) => roots.has(target) ? target : forms.targetOf(event, target);
   for (const one of about) {
-    const file = roots.get(one.target);
+    const target = targetOf(one.event, one.target);
+    const file = target === void 0 ? void 0 : roots.get(target);
     if (file)
       (file.said ??= []).push(one);
   }
@@ -21830,7 +22054,8 @@ function projectEvents(events, manifestFor, options = {}) {
       return byAddress;
     byAddress = /* @__PURE__ */ new Map();
     for (const event of events) {
-      const target = tagValue2(event, targetTag);
+      const named = tagValue3(event, targetTag);
+      const target = named === void 0 ? void 0 : targetTag === COMMON_RULE.targetTag ? targetOf(event, named) : named;
       if (target === void 0 || !roots.has(target))
         continue;
       const list = byAddress.get(target);
@@ -21929,7 +22154,7 @@ function listReadFilters(pointers) {
   return filters;
 }
 function listedIn(events, pointer) {
-  return events.some((e) => e.kind === pointer.kind && e.pubkey === pointer.pubkey && tagValue2(e, "d") === pointer.identifier);
+  return events.some((e) => e.kind === pointer.kind && e.pubkey === pointer.pubkey && tagValue3(e, "d") === pointer.identifier);
 }
 async function readUnlisted(pointers, query, text2 = true) {
   const times = query.times;
@@ -22037,7 +22262,7 @@ async function walkArchivedAbove(starts, query, cache, listKinds = []) {
     const events = [...listed, ...plain, ...await readUnlisted(unanswered.map((address) => addressPointerOf(address)), query)];
     const read = /* @__PURE__ */ new Map();
     for (const [index, { key, address, pointer, manifest }] of ancestors.entries()) {
-      const root = events.filter((e) => e.kind === pointer.kind && e.pubkey === pointer.pubkey && tagValue2(e, "d") === pointer.identifier).sort(byOrder).at(-1);
+      const root = events.filter((e) => e.kind === pointer.kind && e.pubkey === pointer.pubkey && tagValue3(e, "d") === pointer.identifier).sort(byOrder).at(-1);
       if (!root)
         continue;
       const parent = manifest?.projections?.[String(pointer.kind)] ? parentRefOf(manifest, pointer.kind, root, foldOf(events, address, manifest, root)) : void 0;
@@ -22145,12 +22370,32 @@ async function openedEvents(plans, query, text2 = true) {
   const unanswered = [...opened.values()].filter(({ pointer }) => !listedIn(answered, pointer));
   return [...answered, ...await readUnlisted(unanswered.map(({ pointer }) => pointer), query, text2)];
 }
+function readsAsItsType(root) {
+  return root.kind !== KIND_NAMED_FILE || tagValue3(root, "k") === HIGHLIGHT_TYPE;
+}
+function unreadType(address, naddr, pointer) {
+  return {
+    ref: address,
+    address,
+    naddr: naddr.replace(/^nostr:/, ""),
+    eventId: "",
+    kind: pointer.kind,
+    widget: "card",
+    appName: "",
+    slots: {},
+    meta: [],
+    comments: [],
+    actions: [],
+    viaRecommendation: false,
+    unreachable: true
+  };
+}
 function assembleObject(plan, answered, childChanges = [], childOwners = /* @__PURE__ */ new Set(), archivedChildren = false) {
   const { naddr, pointer, address, resolved, projection, commentKinds, childFilter, openUrl } = plan;
   const { manifest, viaRecommendation } = resolved;
   const seen = /* @__PURE__ */ new Set();
   const events = answered.filter((e) => !seen.has(e.id) && !!seen.add(e.id));
-  const root = events.find((e) => e.kind === pointer.kind && e.pubkey === pointer.pubkey && tagValue2(e, "d") === pointer.identifier);
+  const root = events.find((e) => e.kind === pointer.kind && e.pubkey === pointer.pubkey && tagValue3(e, "d") === pointer.identifier);
   if (!root) {
     return {
       object: {
@@ -22176,6 +22421,8 @@ function assembleObject(plan, answered, childChanges = [], childOwners = /* @__P
       }
     };
   }
+  if (!readsAsItsType(root))
+    return { object: { ...unreadType(address, naddr, pointer), openUrl }, otherType: true };
   const folded = foldOf(events, address, manifest, root);
   const comments = events.filter((e) => commentKinds.includes(e.kind) && isCommentOn(e, address, commentKinds)).sort(byOrder).map((e) => ({ id: e.id, author: e.pubkey, body: e.content, createdAt: e.created_at }));
   const object3 = buildObject({
@@ -22319,7 +22566,7 @@ function movedInAddressesOf(events, childFilter, records) {
   if (!childFilter.movedIn || !records)
     return [];
   const prefix = `${childFilter.kind}:`;
-  const targets = events.filter((e) => e.kind === records.changeKind && hasTagValue(e, MOVED_TO_TAG, childFilter.parent)).map((e) => tagValue2(e, records.targetTag)).filter((address) => !!address && address.startsWith(prefix));
+  const targets = events.filter((e) => e.kind === records.changeKind && hasTagValue(e, MOVED_TO_TAG, childFilter.parent)).map((e) => tagValue3(e, records.targetTag)).filter((address) => !!address && address.startsWith(prefix));
   return [...new Set(targets)];
 }
 function childrenFrom(args2) {
@@ -22395,7 +22642,7 @@ function childRootsOf(events, childFilter) {
   return events.filter((e) => e.kind === childFilter.kind && hasTagValue(e, childFilter.via, childFilter.parent)).sort(byOrder);
 }
 function childAddressOf(event) {
-  const identifier = tagValue2(event, "d");
+  const identifier = tagValue3(event, "d");
   return identifier === void 0 ? void 0 : pointerToAddress({ kind: event.kind, pubkey: event.pubkey, identifier, relays: [] });
 }
 function childChangeFilters(plan, answered) {
@@ -22403,7 +22650,7 @@ function childChangeFilters(plan, answered) {
   const records = resolved.manifest.records;
   if (!childFilter || !records && !plan.childrenOpened)
     return [];
-  if (!answered.some((e) => e.kind === pointer.kind && e.pubkey === pointer.pubkey && tagValue2(e, "d") === pointer.identifier)) {
+  if (!answered.some((e) => e.kind === pointer.kind && e.pubkey === pointer.pubkey && tagValue3(e, "d") === pointer.identifier)) {
     return [];
   }
   const created = childRootsOf(answered, childFilter).flatMap((e) => childAddressOf(e) ?? []);
@@ -22435,7 +22682,7 @@ async function readChildChanges(filters, query) {
 var CHILD_CHANGE_GROUP = 10;
 function buildChildObject(args2) {
   const { root, manifest, projection, webTemplate: webTemplate2, viaRecommendation, nevent, folded = {}, ownsKind = false, archived } = args2;
-  const identifier = tagValue2(root, "d");
+  const identifier = tagValue3(root, "d");
   const addressable = identifier !== void 0;
   const pointer = {
     kind: root.kind,
@@ -22456,9 +22703,9 @@ function buildChildObject(args2) {
     kind: root.kind,
     widget: projection.widget,
     appName: manifest.name,
-    ...nounOf(projection),
+    ...root.kind === KIND_NAMED_FILE ? { noun: highlightNoun(slots) } : nounOf(projection),
     slots,
-    meta: meta2,
+    meta: root.kind === KIND_NAMED_FILE ? highlightMeta(meta2, highlightNoun(slots), root) : meta2,
     comments: [],
     listsChildren: listsChildrenOf(projection, manifest),
     // Same field in both builders: a consumer must not get it on a file read one
@@ -22468,7 +22715,7 @@ function buildChildObject(args2) {
     parentRef: parentRefOf(manifest, root.kind, root, folded),
     ...parentFieldsOf(manifest, root.kind),
     folder: writeFolderOf(root),
-    scopedTo: tagValue2(root, "h"),
+    scopedTo: tagValue3(root, "h"),
     /*
           `<bech32>` is whichever form this object actually has.
     
@@ -22875,7 +23122,7 @@ var KIND_FOLDER_STATE = 30890;
 var KIND_CHANNEL = 39e3;
 var KIND_CHANNEL_ADMINS = 39001;
 var FOLDER_ADMIN_ROLES = /* @__PURE__ */ new Set(["owner", "admin"]);
-var nameOf = (event) => event ? tagValue2(event, "name") : void 0;
+var nameOf = (event) => event ? tagValue3(event, "name") : void 0;
 function folderAdminsOf(admins, channel) {
   if (!admins || !channel || admins.pubkey !== channel.pubkey)
     return [];
@@ -22912,7 +23159,7 @@ async function listFolders(query, options = {}) {
   for (const event of events) {
     if (event.kind !== KIND_FOLDER_STATE)
       continue;
-    const container = tagValue2(event, "d");
+    const container = tagValue3(event, "d");
     if (!container)
       continue;
     for (const tag of event.tags) {
@@ -22957,7 +23204,7 @@ async function readFolderRecords(query) {
   const channelOf = /* @__PURE__ */ new Map();
   const adminsOf = /* @__PURE__ */ new Map();
   for (const event of events) {
-    const id = tagValue2(event, "d");
+    const id = tagValue3(event, "d");
     if (!id)
       continue;
     if (event.kind === KIND_CHANNEL)
@@ -23013,7 +23260,7 @@ async function placeRecordChannels(events, byId2, listedIn2, query) {
   const ids = [...new Set(states.flatMap((state) => listedEntriesOf(state, /* @__PURE__ */ new Map()).ids))];
   const addressOfId = ids.length ? await addressesOfIds(ids, query) : /* @__PURE__ */ new Map();
   for (const event of states) {
-    const container = tagValue2(event, "d");
+    const container = tagValue3(event, "d");
     if (!container)
       continue;
     const listed2 = listedEntriesOf(event, addressOfId);
@@ -23068,7 +23315,7 @@ async function placeRecordChannels(events, byId2, listedIn2, query) {
   const roots = answered.filter((e) => e.kind !== ARCHIVE_RULE.changeKind);
   const newest = /* @__PURE__ */ new Map();
   for (const root of roots) {
-    const key = `${root.kind}:${root.pubkey}:${tagValue2(root, "d") ?? ""}`;
+    const key = `${root.kind}:${root.pubkey}:${tagValue3(root, "d") ?? ""}`;
     const held = newest.get(key);
     if (!held || root.created_at > held.created_at)
       newest.set(key, root);
@@ -23100,10 +23347,10 @@ async function resolveFolderContents(folder, query, lookupPeople, cache, options
     // Who looks after it, and every team it lists, when one has no owner. Same request.
     RELAY_MEMBERS_FILTER
   ]);
-  const state = identity.find((e) => e.kind === KIND_FOLDER_STATE && tagValue2(e, "d") === folder);
-  const channel = identity.find((e) => e.kind === KIND_CHANNEL && tagValue2(e, "d") === folder);
+  const state = identity.find((e) => e.kind === KIND_FOLDER_STATE && tagValue3(e, "d") === folder);
+  const channel = identity.find((e) => e.kind === KIND_CHANNEL && tagValue3(e, "d") === folder);
   const roster = identity.filter((e) => e.kind === KIND_RELAY_MEMBERS);
-  const admins = teamStewardsOf(identity.find((e) => e.kind === KIND_CHANNEL_ADMINS && tagValue2(e, "d") === folder), channel, roster, state !== void 0);
+  const admins = teamStewardsOf(identity.find((e) => e.kind === KIND_CHANNEL_ADMINS && tagValue3(e, "d") === folder), channel, roster, state !== void 0);
   const channelAddress = channel ? pointerToAddress({ kind: KIND_CHANNEL, pubkey: channel.pubkey, identifier: folder, relays: [] }) : void 0;
   const summary = {
     id: folder,
@@ -23124,7 +23371,8 @@ async function resolveFolderContents(folder, query, lookupPeople, cache, options
     }
   ) : options.listedOnly ? { addresses: [], placed: /* @__PURE__ */ new Map() } : await addressesByContainment(folder, query, cache);
   const { kinds } = options;
-  const addresses = kinds ? everyAddress.filter((address) => kinds.includes(addressPointerOf(address)?.kind ?? NaN)) : everyAddress;
+  const listable = kinds?.includes(KIND_NAMED_FILE) ? everyAddress : everyAddress.filter((address) => addressPointerOf(address)?.kind !== KIND_NAMED_FILE);
+  const addresses = kinds ? listable.filter((address) => kinds.includes(addressPointerOf(address)?.kind ?? NaN)) : listable;
   if (addresses.length === 0) {
     const archived = channelAddress ? folderArchiveOf(await readArchiveChanges([channelAddress], query), summary) : void 0;
     return { ...summary, ...archived ? { archived } : {}, files: [], source: state ? "state" : "channel" };
@@ -23199,7 +23447,7 @@ async function resolveFolderContents(folder, query, lookupPeople, cache, options
     const projection = resolved.manifest.projections?.[String(pointer.kind)];
     if (!projection)
       continue;
-    const root = events.find((e) => e.kind === pointer.kind && e.pubkey === pointer.pubkey && tagValue2(e, "d") === pointer.identifier);
+    const root = events.find((e) => e.kind === pointer.kind && e.pubkey === pointer.pubkey && tagValue3(e, "d") === pointer.identifier);
     if (!root)
       continue;
     const records = foldRuleOf(resolved.manifest);
@@ -23208,7 +23456,7 @@ async function resolveFolderContents(folder, query, lookupPeople, cache, options
       folded.description = { value: "", by: root.pubkey, at: root.created_at, format: "marker", id: "" };
     }
     const nestedAdmins = pointer.kind === KIND_CHANNEL ? new Set(teamStewardsOf(
-      events.find((e) => e.kind === KIND_CHANNEL_ADMINS && tagValue2(e, "d") === pointer.identifier),
+      events.find((e) => e.kind === KIND_CHANNEL_ADMINS && tagValue3(e, "d") === pointer.identifier),
       root,
       roster,
       // A team listed in this one; a DM listed here is still never looked after.
@@ -23225,7 +23473,7 @@ async function resolveFolderContents(folder, query, lookupPeople, cache, options
     const placements = placed.get(address);
     if (placements) {
       const current = placements.some((statement) => {
-        const field = tagValue2(statement, records.fieldTag);
+        const field = tagValue3(statement, records.fieldTag);
         return field !== void 0 && folded[field]?.value === folder;
       });
       if (!current)
@@ -23302,10 +23550,10 @@ async function listedAddressesOf(state, query) {
   const all = listedEntriesOf(state, /* @__PURE__ */ new Map());
   if (all.ids.length === 0)
     return all.order;
-  const addressOf2 = await addressesOfIds(all.ids, query);
-  const { order, ids } = listedEntriesOf(state, addressOf2);
+  const addressOf = await addressesOfIds(all.ids, query);
+  const { order, ids } = listedEntriesOf(state, addressOf);
   const byId2 = new Set(ids);
-  const listed = order.flatMap((entry) => byId2.has(entry) ? addressOf2.get(entry) ?? [] : [entry]);
+  const listed = order.flatMap((entry) => byId2.has(entry) ? addressOf.get(entry) ?? [] : [entry]);
   return [...new Set(listed)];
 }
 async function addressesOfIds(ids, query) {
@@ -23316,7 +23564,7 @@ async function addressesOfIds(ids, query) {
   const asked = new Set(ids);
   const owners = /* @__PURE__ */ new Map();
   for (const event of found) {
-    const id = tagValue2(event, "d");
+    const id = tagValue3(event, "d");
     if (id === void 0 || !asked.has(id) || !FILE_KINDS.includes(event.kind))
       continue;
     owners.set(id, (owners.get(id) ?? /* @__PURE__ */ new Set()).add(`${event.kind}:${event.pubkey.toLowerCase()}`));
@@ -23357,21 +23605,21 @@ async function addressesByContainment(folder, query, cache, options = {}) {
   const held = [
     ...found.filter((event) => kinds.includes(event.kind)),
     // First records only: the changes beside them are the list's, not placements in this Folder.
-    ...projects.filter((event) => event.kind === KIND_PROJECT && kinds.includes(event.kind) && tagValue2(event, "buzz-channel") === folder)
+    ...projects.filter((event) => event.kind === KIND_PROJECT && kinds.includes(event.kind) && tagValue3(event, "buzz-channel") === folder)
   ];
-  const addressOf2 = (event) => pointerToAddress({
+  const addressOf = (event) => pointerToAddress({
     kind: event.kind,
     pubkey: event.pubkey,
-    identifier: tagValue2(event, "d") ?? "",
+    identifier: tagValue3(event, "d") ?? "",
     relays: []
   });
   const newest = /* @__PURE__ */ new Map();
   const seen = (address, at) => newest.set(address, Math.max(newest.get(address) ?? 0, at));
   for (const event of held) {
-    const d = tagValue2(event, "d");
+    const d = tagValue3(event, "d");
     if (d === void 0 || d === folder)
       continue;
-    seen(addressOf2(event), event.created_at);
+    seen(addressOf(event), event.created_at);
   }
   const contained = new Set(newest.keys());
   const placed = /* @__PURE__ */ new Map();
@@ -23379,10 +23627,10 @@ async function addressesByContainment(folder, query, cache, options = {}) {
     const rule = rules.get(event.kind);
     if (!rule)
       continue;
-    const target = tagValue2(event, rule.targetTag);
+    const target = tagValue3(event, rule.targetTag);
     if (!target || contained.has(target))
       continue;
-    if (tagValue2(event, rule.valueTag) !== folder)
+    if (tagValue3(event, rule.valueTag) !== folder)
       continue;
     placed.set(target, [...placed.get(target) ?? [], event]);
     seen(target, event.created_at);
@@ -23644,11 +23892,11 @@ function createLoadQuery(query, options = {}) {
 }
 
 // node_modules/@estiva-app/interop/dist/fields.js
-var KIND_CHANGE2 = 1851;
+var KIND_CHANGE3 = 1851;
 var TEXT_FIELD = "description";
-var tagValue3 = (event, name) => event.tags.find((t) => t[0] === name)?.[1];
+var tagValue4 = (event, name) => event.tags.find((t) => t[0] === name)?.[1];
 function changedAt(event) {
-  const ts = Number(tagValue3(event, "ts"));
+  const ts = Number(tagValue4(event, "ts"));
   return Number.isFinite(ts) && Math.floor(ts / 1e3) === event.created_at ? ts : event.created_at * 1e3;
 }
 function newer(a, b) {
@@ -23660,19 +23908,19 @@ function newer(a, b) {
   return a.id > b.id;
 }
 function fieldsSetBy(event) {
-  const format = tagValue3(event, CONTENT_FORMAT_TAG);
+  const format = tagValue4(event, CONTENT_FORMAT_TAG);
   const withFormat = (field2, value) => field2 === TEXT_FIELD && format ? { field: field2, value, format } : { field: field2, value };
   const sets = event.tags.filter((t) => t[0] === "set" && typeof t[1] === "string");
   if (sets.length)
     return sets.map((t) => withFormat(t[1], t[2] ?? ""));
-  const field = tagValue3(event, "field");
-  return field === void 0 ? [] : [withFormat(field, tagValue3(event, "value") ?? "")];
+  const field = tagValue4(event, "field");
+  return field === void 0 ? [] : [withFormat(field, tagValue4(event, "value") ?? "")];
 }
-var addressOfRoot = (root) => `${root.kind}:${root.pubkey}:${tagValue3(root, "d") ?? ""}`;
+var addressOfRoot = (root) => `${root.kind}:${root.pubkey}:${tagValue4(root, "d") ?? ""}`;
 function rootsOf(events) {
   const roots = /* @__PURE__ */ new Map();
   for (const event of events) {
-    if (event.kind === KIND_CHANGE2 || tagValue3(event, "d") === void 0)
+    if (event.kind === KIND_CHANGE3 || tagValue4(event, "d") === void 0)
       continue;
     const address = addressOfRoot(event);
     const held = roots.get(address);
@@ -23683,8 +23931,8 @@ function rootsOf(events) {
   return roots;
 }
 function countedSets(event, root) {
-  const O = tagValue3(event, "O");
-  if (O !== void 0 && O !== tagValue3(root, "d"))
+  const O = tagValue4(event, "O");
+  if (O !== void 0 && O !== tagValue4(root, "d"))
     return [];
   const folders = targetFolders(root);
   if (!inTargetFolder(event, folders))
@@ -23696,17 +23944,19 @@ function countedSets(event, root) {
 }
 function historyOf(events) {
   const roots = rootsOf(events);
+  const forms = formsIn(roots, events);
   const counted = /* @__PURE__ */ new Map();
   for (const event of events) {
-    if (event.kind !== KIND_CHANGE2 || counted.has(event.id))
+    if (event.kind !== KIND_CHANGE3 || counted.has(event.id))
       continue;
-    if (roots.has(tagValue3(event, "a") ?? ""))
-      counted.set(event.id, event);
+    const address = forms.targetOf(event);
+    if (address !== void 0 && roots.has(address))
+      counted.set(event.id, { event, address });
   }
-  return [...counted.values()].sort((a, b) => a.id === b.id ? 0 : newer(a, b) ? 1 : -1).flatMap((event) => {
-    const address = tagValue3(event, "a");
+  return [...counted.values()].sort((a, b) => a.event.id === b.event.id ? 0 : newer(a.event, b.event) ? 1 : -1).flatMap(({ event, address }) => {
     return countedSets(event, roots.get(address)).map((set) => ({
       address,
+      form: tagValue4(event, "a"),
       id: event.id,
       pubkey: event.pubkey,
       at: changedAt(event),
@@ -23718,12 +23968,16 @@ function historyOf(events) {
 }
 function filesOf(events, options = {}) {
   const files = /* @__PURE__ */ new Map();
-  for (const [address, root] of rootsOf(events))
-    files.set(address, { root, address, fields: {}, events: [root] });
+  const roots = rootsOf(events);
+  const forms = formsIn(roots, events);
+  for (const [address, root] of roots) {
+    if (forms.fileOf(address) === address)
+      files.set(address, { root, address, forms: forms.formsOf(address), fields: {}, events: [root] });
+  }
   for (const event of events) {
-    if (event.kind !== KIND_CHANGE2)
+    if (event.kind !== KIND_CHANGE3)
       continue;
-    const file = files.get(tagValue3(event, "a") ?? "");
+    const file = files.get(forms.targetOf(event) ?? "");
     if (!file)
       continue;
     for (const set of countedSets(event, file.root)) {
@@ -23748,20 +24002,38 @@ async function listFiles(query, filter) {
   return filesOf(events);
 }
 async function openFile(query, file, options) {
-  const filter = { fields: "newest", kinds: [file.kind], "#d": [file.d] };
+  const filter = { fields: "newest", kinds: kindsOfForms(file), "#d": [file.d] };
   if (options.text)
     filter.text = true;
   const events = await query([filter]);
   const address = `${file.kind}:${file.pubkey}:${file.d}`;
-  return filesOf(events, { withText: options.text }).find((f) => f.address === address);
+  return filesOf(events, { withText: options.text }).find((f) => f.forms.some((form) => addressOfRoot(form) === address));
+}
+function kindsOfForms(file) {
+  return file.kind === KIND_PROJECT2 || !isFileId(file.d) ? [file.kind] : FORM_KINDS;
+}
+var KIND_PROJECT2 = 30850;
+var FORM_KINDS = FILE_KINDS.filter((kind) => kind !== KIND_PROJECT2);
+async function readHistory(query, file) {
+  const address = `${file.kind}:${file.pubkey}:${file.d}`;
+  const byId2 = isFileId(file.d) && file.kind !== KIND_PROJECT2;
+  const first = await query([
+    { kinds: kindsOfForms(file), "#d": [file.d] },
+    { kinds: [KIND_CHANGE3], "#a": [address] },
+    ...byId2 ? [{ kinds: [KIND_CHANGE3], "#O": [file.d] }] : []
+  ]);
+  const others = [...rootsOf(first).keys()].filter((form) => form !== address && byId2);
+  const events = others.length ? [...first, ...await query([{ kinds: [KIND_CHANGE3], "#a": others }])] : first;
+  const current = filesOf(events).find((f) => f.forms.some((form) => addressOfRoot(form) === address));
+  return current ? historyOf(events).filter((line) => line.address === current.address) : [];
 }
 function textOf3(event) {
-  if (event.kind === KIND_CHANGE2) {
+  if (event.kind === KIND_CHANGE3) {
     const set = fieldsSetBy(event).find((f) => f.field === TEXT_FIELD);
     return set ? { value: set.value, ...set.format ? { format: set.format } : {} } : void 0;
   }
-  const format = tagValue3(event, CONTENT_FORMAT_TAG);
-  const value = tagValue3(event, TEXT_FIELD) ?? event.content;
+  const format = tagValue4(event, CONTENT_FORMAT_TAG);
+  const value = tagValue4(event, TEXT_FIELD) ?? event.content;
   return { value, ...format ? { format } : {} };
 }
 function conflictOf(reason) {
@@ -23845,14 +24117,14 @@ function combineChanges(changes) {
   const [first] = changes;
   if (!first)
     return "A change sets at least one field.";
-  const file = tagValue3(first, "a");
-  const id = tagValue3(first, "O");
-  const folder = tagValue3(first, "h");
+  const file = tagValue4(first, "a");
+  const id = tagValue4(first, "O");
+  const folder = tagValue4(first, "h");
   if (!file || !folder)
     return "A change names its file and its team.";
   if (!id)
     return `${file} has no id, and a change setting several fields names its file by it.`;
-  const types = [...new Set(changes.map((change) => tagValue3(change, "K")).filter((t) => !!t))];
+  const types = [...new Set(changes.map((change) => tagValue4(change, "K")).filter((t) => !!t))];
   if (types.length > 1)
     return "A change setting several fields says one type for its file.";
   const [type] = types;
@@ -23862,18 +24134,18 @@ function combineChanges(changes) {
   let format;
   let ms = 0;
   for (const change of changes) {
-    if (change.kind !== KIND_CHANGE2 || tagValue3(change, "a") !== file || tagValue3(change, "O") !== id || tagValue3(change, "h") !== folder) {
+    if (change.kind !== KIND_CHANGE3 || tagValue4(change, "a") !== file || tagValue4(change, "O") !== id || tagValue4(change, "h") !== folder) {
       return "A change setting several fields sets them on one file, in its team.";
     }
-    const field = tagValue3(change, "field");
-    const prev = tagValue3(change, "prev");
+    const field = tagValue4(change, "field");
+    const prev = tagValue4(change, "prev");
     if (!field || !prev)
       return "Each field of a several-field change names the change it follows.";
     if (field.startsWith("member:") || field.startsWith("follow:"))
       return `${field} is never in a change setting several fields.`;
     if (sets.some((s) => s[1] === field))
       return `A change names ${field} once.`;
-    sets.push(["set", field, tagValue3(change, "value") ?? "", prev]);
+    sets.push(["set", field, tagValue4(change, "value") ?? "", prev]);
     for (const tag of change.tags) {
       if (tag[0] === "stage")
         stages.push([...tag]);
@@ -23882,12 +24154,12 @@ function combineChanges(changes) {
       else if (!FIELD_OWN.has(tag[0]) && !rest.some((t) => t.length === tag.length && t.every((v, i) => v === tag[i])))
         rest.push([...tag]);
     }
-    ms = Math.max(ms, Number(tagValue3(change, "ts")) || change.created_at * 1e3);
+    ms = Math.max(ms, Number(tagValue4(change, "ts")) || change.created_at * 1e3);
   }
   return {
     pubkey: first.pubkey,
     created_at: Math.floor(ms / 1e3),
-    kind: KIND_CHANGE2,
+    kind: KIND_CHANGE3,
     tags: [
       ["a", file],
       ["O", id],
@@ -23921,7 +24193,7 @@ async function writeChanges(args2) {
     const change = combineChanges(built);
     if (typeof change === "string")
       return { ok: false, refused: change };
-    const type = BASE_TYPE_OF_KIND[change.tags[0][1].split(":").map(Number)[0]] ?? tagValue3(change, "K");
+    const type = BASE_TYPE_OF_KIND[change.tags[0][1].split(":").map(Number)[0]] ?? tagValue4(change, "K");
     if (!type) {
       return { ok: false, refused: "A change setting several fields on a file of a named type says that type (its K)." };
     }
@@ -24160,6 +24432,28 @@ async function within(work, ms) {
 var MAX_LINKS_ASKED = 24;
 var EVENT_ID3 = /^[0-9a-f]{64}$/i;
 var RETRY_MS = 5e3;
+var NADDR_PATH = /^\/o\/(naddr1[02-9ac-hj-np-z]+)\/?$/;
+function openedAt(url, origins) {
+  const parts = /^https:\/\/([^/?#@]+)(\/[^?#]*)(?:\?([^#]*))?(?:#.*)?$/i.exec(url.trim());
+  if (!parts || !origins.has(`https://${parts[1].toLowerCase()}`))
+    return void 0;
+  const naddr = NADDR_PATH.exec(parts[2])?.[1];
+  if (!naddr)
+    return void 0;
+  let address;
+  try {
+    address = naddrToAddr(naddr);
+  } catch {
+    return null;
+  }
+  const [kind, pubkey, d] = address.split(":");
+  if (!FILE_KINDS.includes(Number(kind)) || !/^[0-9a-f]{64}$/.test(pubkey ?? "") || !isFileId(d ?? ""))
+    return null;
+  const thread = (parts[3] ?? "").split("&").find((pair) => pair.startsWith("thread="))?.slice("thread=".length);
+  if (thread !== void 0)
+    return EVENT_ID3.test(thread) ? { thread: thread.toLowerCase() } : null;
+  return { address };
+}
 var KIND_APP_HANDLER = 31990;
 function linkReader(options) {
   const { query, retries = 3 } = options;
@@ -24192,6 +24486,20 @@ function linkReader(options) {
     const shapes2 = await shapesOf();
     if (shapes2.length === 0)
       throw new Error("No app manifest has been read yet.");
+    const opened = openedAt(url, origins);
+    if (opened === null)
+      return { value: null };
+    if (opened && "thread" in opened)
+      return { value: opened.thread };
+    if (opened) {
+      const byId2 = fileIdFormOf(opened.address);
+      if (!byId2)
+        return { value: opened.address };
+      const [kind, pubkey] = opened.address.split(":");
+      const found2 = await query([{ kinds: [Number(kind)], "#d": [byId2.id], limit: 2 }]);
+      const authors2 = new Set(found2.map((event) => event.pubkey.toLowerCase()));
+      return { value: authors2.size === 1 && authors2.has(pubkey) ? opened.address : null };
+    }
     const hit = matchObjectUrl(url, shapes2);
     if (!hit)
       return { value: null };
@@ -24323,7 +24631,7 @@ function writtenOpenerOf(url, opens, origin, declared) {
 // node_modules/@estiva-app/interop/dist/fileLink.js
 var KIND_HANDLER_INFORMATION2 = 31990;
 var KIND_BARE_FILE2 = 30840;
-var KIND_NAMED_FILE = 30852;
+var KIND_NAMED_FILE2 = 30852;
 var WORD = /^[a-z][a-z0-9-]*$/;
 var RESERVED_WORDS = ["o", "app"];
 var ADDRESS3 = /^(\d+):([0-9a-f]{64}):([^]*)$/;
@@ -24334,7 +24642,7 @@ function fileLinkWordsOf(manifests) {
   const origins = [...new Set(patterns.map((p) => originOf(p.pattern)).filter((o) => o !== null))];
   const byKind2 = {};
   for (const kind of FILE_KINDS) {
-    if (kind === KIND_NAMED_FILE)
+    if (kind === KIND_NAMED_FILE2)
       continue;
     const owner = published3.find((m) => kind === KIND_BARE_FILE2 ? opensConversations(m) : claims(m, kind));
     const word = owner && ownersWord(owner, kind);
@@ -25206,7 +25514,7 @@ async function mentionedKeys(value, workspace) {
   const lookup = workspace.lookup ?? nip05Lookup;
   const keys = /* @__PURE__ */ new Map();
   for (const name of names) {
-    const key = await keyOf2(name, domain, lookup);
+    const key = await keyOf3(name, domain, lookup);
     if (!keys.has(key)) keys.set(key, name);
   }
   const members = await workspace.members();
@@ -25214,7 +25522,7 @@ async function mentionedKeys(value, workspace) {
   if (outsider) throw new BadRequest(`${outsider[1]} is not a member of this workspace. Nothing was published.`);
   return [...keys.keys()];
 }
-async function keyOf2(name, domain, lookup) {
+async function keyOf3(name, domain, lookup) {
   if (HEX_KEY.test(name)) return name.toLowerCase();
   if (/^(nostr:)?npub1/i.test(name)) {
     try {
@@ -25386,7 +25694,7 @@ async function textAsks(context2, title, asks, theirs, alsoNotSaved, noun = "pro
 // lib/agent/apps/ship-workspace.ts
 var KIND2 = { PROJECT: 30850, ISSUE: 30851 };
 var KIND_HANDLER_RECOMMENDATION2 = 31989;
-var tagValue4 = (event, name) => event.tags.find((tag) => tag[0] === name)?.[1];
+var tagValue5 = (event, name) => event.tags.find((tag) => tag[0] === name)?.[1];
 var textUnread2 = (file) => file.heads !== void 0 && file.version === void 0;
 function cascadeArchives(workspace, folders = []) {
   for (const project of workspace.projects) {
@@ -25407,6 +25715,22 @@ function cascadeArchives(workspace, folders = []) {
     issue2.archived = Boolean(issue2.archive);
   }
 }
+function changeOf(line) {
+  const ts = Number.parseInt(tagValue5(line.event, "ts") ?? "", 10);
+  return {
+    id: line.id,
+    author: line.pubkey,
+    createdAt: line.event.created_at,
+    ts: Number.isFinite(ts) ? ts : void 0,
+    target: line.address,
+    form: line.form,
+    field: line.field,
+    value: line.value,
+    note: line.note,
+    // The text's format, as the change names it; any other field's value is plain.
+    format: line.format === void 0 ? "marker" : contentFormatOf(line.event)
+  };
+}
 var pointerOf2 = (address) => {
   const [kind, pubkey, ...rest] = address.split(":");
   return { kind: Number(kind), pubkey, identifier: rest.join(":"), relays: [] };
@@ -25418,7 +25742,7 @@ async function manifestsFor(roots, query, cache) {
   });
   const authors = [...new Set((await roots).map((root) => root.pubkey))];
   const recommendations = authors.length ? await query([{ kinds: [KIND_HANDLER_RECOMMENDATION2], authors, "#d": kinds.map(String) }]) : [];
-  const recommends = new Set(recommendations.map((event) => `${tagValue4(event, "d")}:${event.pubkey}`));
+  const recommends = new Set(recommendations.map((event) => `${tagValue5(event, "d")}:${event.pubkey}`));
   const resolved = /* @__PURE__ */ new Map();
   await Promise.all(
     [...recommends].map(async (key) => {
@@ -25475,34 +25799,6 @@ async function loadWorkspace(context2, query = loadQuery(context2), { history = 
 function readRoots(query) {
   return query([{ kinds: [KIND2.PROJECT, KIND2.ISSUE] }]);
 }
-function filesReader(query, roots, cache = createProjectionCache()) {
-  const manifests = manifestsFor(roots, query, cache);
-  manifests.catch(() => {
-  });
-  const asked = /* @__PURE__ */ new Map();
-  const changesTo = async (kind, wanted) => {
-    const read = asked.get(kind) ?? { files: /* @__PURE__ */ new Set(), reads: [] };
-    asked.set(kind, read);
-    const unasked = [...wanted].filter((addr2) => !read.files.has(addr2));
-    for (const addr2 of unasked) read.files.add(addr2);
-    if (unasked.length) read.reads.push(query([{ kinds: [kind], "#a": unasked }]));
-    const seen = /* @__PURE__ */ new Set();
-    return (await Promise.all(read.reads)).flat().filter((event) => !seen.has(event.id) && seen.add(event.id) && event.tags.some((t) => t[0] === "a" && wanted.has(t[1])));
-  };
-  return async (addresses) => {
-    const wanted = new Set(addresses);
-    const theirs = (await roots).filter((root) => wanted.has(addressOf(root)));
-    const byTarget = async (kinds) => wanted.size ? (await Promise.all(kinds.map((kind) => changesTo(kind, wanted)))).flat() : [];
-    const owners = [...new Set(theirs.map((root) => `${root.kind}:${root.pubkey}:`))];
-    const [resolved, changes] = await Promise.all([
-      manifests,
-      byTarget([KIND_CHANGE]),
-      ...owners.map((owner) => resolveManifest(pointerOf2(owner), query, cache))
-    ]);
-    const more = await byTarget(changeKindsOf(resolved).filter((kind) => kind !== KIND_CHANGE));
-    return foldWorkspace(theirs, [...changes, ...more], resolved, cache);
-  };
-}
 function fieldsReader(query, cache = createProjectionCache()) {
   return async (addresses, text2 = []) => {
     const opened = new Set(text2);
@@ -25545,7 +25841,6 @@ async function foldFiles(files, query, cache, withText2) {
   const changes = files.flatMap((file) => file.events.filter((event) => event !== file.root));
   return foldWorkspace(roots, changes, manifests, cache, { files, withText: withText2 });
 }
-var addressOf = (root) => `${root.kind}:${root.pubkey}:${tagValue4(root, "d")}`;
 function changeKindsOf(manifests) {
   return [
     .../* @__PURE__ */ new Set([KIND_CHANGE, ...manifests.all().flatMap((resolved) => resolved.manifest.records ? [resolved.manifest.records.changeKind] : [])])
@@ -25555,11 +25850,18 @@ function foldWorkspace(roots, read, manifests, cache, byFields) {
   const fileOf2 = new Map(byFields?.files.map((file) => [file.address, file]));
   const manifestOf = manifests.of;
   const shipKind = (target) => target !== void 0 && (target.startsWith(`${KIND2.PROJECT}:`) || target.startsWith(`${KIND2.ISSUE}:`));
-  const changes = read.filter((event) => shipKind(tagValue4(event, "a")));
+  const shipIds = new Set(roots.map((root) => tagValue5(root, "d")));
+  const ofShipFile = (event) => {
+    const a = tagValue5(event, "a");
+    if (shipKind(a)) return true;
+    const id = a === void 0 ? void 0 : fileIdOf(a);
+    return id !== void 0 && tagValue5(event, "O") === id && shipIds.has(id);
+  };
+  const changes = read.filter(ofShipFile);
   const objects = new Map(projectEvents([...roots, ...changes], manifestOf).map((object3) => [object3.address, object3]));
   const rootOf2 = /* @__PURE__ */ new Map();
   for (const root of roots) {
-    const addr2 = `${root.kind}:${root.pubkey}:${tagValue4(root, "d")}`;
+    const addr2 = `${root.kind}:${root.pubkey}:${tagValue5(root, "d")}`;
     const held = rootOf2.get(addr2);
     if (!held || newer2(root, held)) rootOf2.set(addr2, root);
   }
@@ -25614,7 +25916,7 @@ function foldWorkspace(roots, read, manifests, cache, byFields) {
         assignee: metaValue(object3, "assignee"),
         ref: metaValue(object3, "ref"),
         projectAddr: object3.parentRef || void 0,
-        folder: tagValue4(root, "h") ?? "",
+        folder: tagValue5(root, "h") ?? "",
         archived: Boolean(object3.archived),
         ownArchive: object3.archived,
         ...deleted ? { deleted } : {}
@@ -25622,21 +25924,7 @@ function foldWorkspace(roots, read, manifests, cache, byFields) {
     }
   }
   cascadeArchives({ projects, issues });
-  const activity = historyOf([...roots, ...changes]).map((line) => {
-    const ts = Number.parseInt(tagValue4(line.event, "ts") ?? "", 10);
-    return {
-      id: line.id,
-      author: line.pubkey,
-      createdAt: line.event.created_at,
-      ts: Number.isFinite(ts) ? ts : void 0,
-      target: line.address,
-      field: line.field,
-      value: line.value,
-      note: line.note,
-      // The text's format, as the change names it; any other field's value is plain.
-      format: line.format === void 0 ? "marker" : contentFormatOf(line.event)
-    };
-  });
+  const activity = historyOf([...roots, ...changes]).map(changeOf);
   const statusAt = /* @__PURE__ */ new Map();
   const current = new Map(issues.map((issue2) => [issue2.addr, issue2.status]));
   for (const change of activity) {
@@ -25664,7 +25952,7 @@ var asMessage2 = (event) => ({
   createdAt: event.created_at,
   ts: trustedTs(event),
   kind: event.kind,
-  folder: tagValue4(event, "h")
+  folder: tagValue5(event, "h")
 });
 async function conversationsFor(context2, workspace, addresses) {
   const byObject = await threadsFor(relayQuery(context2), workspace.cache, addresses.filter((addr2) => workspace.objects.has(addr2)));
@@ -25974,6 +26262,84 @@ function aboutOf(workspace, reference) {
       throw issueMiss;
     }
   }
+}
+
+// lib/agent/apps/converted.ts
+var NADDR = /naddr1[02-9ac-hj-np-z]+/;
+var ADDRESS4 = /^(\d+):([0-9a-f]{64}):(.+)$/;
+function fileIdOfReference(reference) {
+  const text2 = reference.trim();
+  if (isFileId(text2)) return text2;
+  return ADDRESS4.exec(addressOfReference(text2) ?? "")?.[3];
+}
+function addressOfReference(reference) {
+  const text2 = reference.trim();
+  const naddr = NADDR.exec(text2)?.[0];
+  let address = text2;
+  if (naddr) {
+    try {
+      address = naddrToAddr(naddr);
+    } catch {
+      return void 0;
+    }
+  }
+  const d = ADDRESS4.exec(address)?.[3];
+  return d !== void 0 && isFileId(d) ? address : void 0;
+}
+async function openByAddress(query, address) {
+  const [, kind, pubkey, d] = ADDRESS4.exec(address) ?? [];
+  return d === void 0 ? void 0 : openFile(query, { kind: Number(kind), pubkey, d }, { text: false });
+}
+var tagValue6 = (event, name) => event.tags.find((t) => t[0] === name)?.[1];
+var FORM_KINDS2 = [30840, 30842, 30851, 30852];
+var BASE_NAMES = { 30840: "topic", 30842: "document", 30850: "project", 30851: "issue" };
+var WORD_NAMES = { todo: "To-do" };
+function typeNameOf(address, file) {
+  const kind = Number(address.split(":")[0]);
+  if (BASE_NAMES[kind]) return BASE_NAMES[kind];
+  const form = file?.forms.find((root) => `${root.kind}:${root.pubkey}:${tagValue6(root, "d")}` === address);
+  const k = form ? tagValue6(form, "k") : void 0;
+  if (k !== "osnova.highlight") return k ?? `kind ${kind}`;
+  const word = file?.fields.word?.value ?? form?.tags.find((t) => t[0] === "set" && t[1] === "word")?.[2];
+  return (word && WORD_NAMES[word]) ?? (word ? `highlight (${word})` : "highlight");
+}
+async function openById(query, id) {
+  const [any] = await query([{ kinds: FORM_KINDS2, "#d": [id], limit: FORM_KINDS2.length }]);
+  if (!any) return void 0;
+  return openFile(query, { kind: any.kind, pubkey: any.pubkey, d: id }, { text: false });
+}
+async function everyChange(query, address) {
+  const [kind, pubkey, ...d] = address.split(":");
+  return (await readHistory(query, { kind: Number(kind), pubkey, d: d.join(":") })).map(changeOf);
+}
+function convertLine(change, file) {
+  return { field: "type", value: typeNameOf(change.value, file), was: typeNameOf(change.form, file), ...change.note ? { note: change.note } : {} };
+}
+var hasConvert = (history) => history.some((change) => change.field === FORM_FIELD);
+async function showOtherForm(query, file, name, linkOf2) {
+  const history = await everyChange(query, file.address);
+  const value = (field) => file.fields[field]?.value;
+  const seeds = Object.fromEntries(file.root.tags.filter((t) => t[0] === "set" && t[1]).map((t) => [t[1], t[2] ?? ""]));
+  const title = value("title") ?? seeds.title ?? "";
+  const shown = /* @__PURE__ */ new Set(["title", "status", "description", "form"]);
+  const named = (value2) => /^[0-9a-f]{64}$/.test(value2) ? name(value2) ?? value2 : value2;
+  return {
+    kind: typeNameOf(file.address, file),
+    short: tagValue6(file.root, "d")?.slice(0, 8),
+    addr: file.address,
+    url: await linkOf2(file.address, title),
+    title,
+    status: value("status") ?? seeds.status ?? "",
+    author: name(file.forms[0]?.pubkey ?? file.root.pubkey),
+    fields: Object.fromEntries(
+      Object.entries(file.fields).filter(([field]) => !shown.has(field)).map(([field, current]) => [field, named(current.value)])
+    ),
+    history: history.map((change) => ({
+      ...change.field === FORM_FIELD ? convertLine(change, file) : { field: change.field, value: change.field === "description" ? `${change.value.length} characters` : named(change.value) },
+      by: name(change.author) ?? change.author,
+      at: new Date(change.ts ?? change.createdAt * 1e3).toISOString()
+    }))
+  };
 }
 
 // lib/agent/apps/ship.ts
@@ -26671,6 +27037,7 @@ async function timelineFor(context2, state, addr2, extraPubkeys, {
       ...thread.replies.map((reply) => reply.author)
     ])
   ])]);
+  const converted = hasConvert(history) ? await openById(relayQuery(context2), addr2.split(":").slice(2).join(":")) : void 0;
   return {
     directory,
     ...numbered ? {} : { historyNote: "Only the latest change to each field. Pass --history for every change." },
@@ -26682,7 +27049,10 @@ async function timelineFor(context2, state, addr2, extraPubkeys, {
         description were 1.5 MB of a 1.55 MB answer. why:
         https://github.com/estiva-app/estiva-docs/blob/main/decisions/a-file-keeps-every-change-for-good.md
       */
-      ...textVersions.get(change) ?? {
+      ...change.field === FORM_FIELD ? (
+        // A convert: the type it became and the one it left, and its note (SPEC §6.15).
+        convertLine(change, converted)
+      ) : textVersions.get(change) ?? {
         // Resolved by shape rather than by field name: any 64-character hex value
         // is a key somebody may have a name for, and matching on the field name
         // would silently miss the next field that carries one.
@@ -26993,14 +27363,14 @@ async function oneFile(context2, query, reference) {
   }
   if (candidates.size === 0) for (const addr2 of byWords) candidates.add(addr2);
   if (candidates.size === 0 || candidates.size > MOST_CANDIDATES) return void 0;
-  const addressOf2 = (root) => `${root.kind}:${root.pubkey}:${tag(root, "d")}`;
+  const addressOf = (root) => `${root.kind}:${root.pubkey}:${tag(root, "d")}`;
   const projects = roots.flatMap((root) => {
-    const parent = root.kind === KIND2.ISSUE && candidates.has(addressOf2(root)) ? tag(root, "a") : void 0;
+    const parent = root.kind === KIND2.ISSUE && candidates.has(addressOf(root)) ? tag(root, "a") : void 0;
     return parent?.startsWith(`${KIND2.PROJECT}:`) ? [parent] : [];
   });
   const asked = [...candidates].filter((addr2) => addr2.startsWith(`${KIND2.PROJECT}:`));
   const movedIn = asked.length ? query([{ kinds: [KIND_CHANGE], [`#${MOVED_TO_TAG}`]: asked }]) : Promise.resolve([]);
-  const theirIssues = roots.flatMap((root) => root.kind === KIND2.ISSUE && asked.includes(tag(root, "a") ?? "") ? [addressOf2(root)] : []);
+  const theirIssues = roots.flatMap((root) => root.kind === KIND2.ISSUE && asked.includes(tag(root, "a") ?? "") ? [addressOf(root)] : []);
   const [only] = candidates.size === 1 ? candidates : [];
   const read = async (addresses) => {
     const [state2, listed] = await Promise.all([readFiles(addresses, only ? [only] : []), folders]);
@@ -27323,11 +27693,12 @@ var shipApp = {
         const query = loadQuery(context2);
         const options = async (state2, addr2) => {
           if (!state2.byFields || !(args2.flags.history === true || historyText)) return { historyText };
-          const [kind, pubkey, ...d] = addr2.split(":");
-          const record2 = query([{ kinds: [Number(kind)], authors: [pubkey], "#d": [d.join(":")] }]);
-          return { historyText, every: (await filesReader(query, record2, state2.cache)([addr2])).activity };
+          return { historyText, every: await everyChange(query, addr2) };
         };
-        const one = await oneFile(context2, query, reference);
+        const address = addressOfReference(reference) ?? (/^https?:\/\//.test(reference.trim()) ? (await addressesOfUrl(context2, reference.trim())).find((one2) => fileIdOfReference(one2)) : void 0);
+        const id = fileIdOfReference(address ?? reference);
+        const asked = id ?? reference;
+        const one = await oneFile(context2, query, asked);
         if (one?.issue) {
           const { file: issue3, state: state2 } = await openedWithText(query, one.state, one.issue);
           return showIssue(context2, state2, issue3, await options(state2, issue3.addr), one.readMore, one.threadsOf(issue3.addr));
@@ -27336,9 +27707,20 @@ var shipApp = {
           const { file: project, state: state2 } = await openedWithText(query, one.state, one.project);
           return showProject(context2, state2, project, await options(state2, project.addr), one.readMore, one.threadsOf(project.addr));
         }
+        if (id) {
+          const file = address ? await openByAddress(query, address) : await openById(query, id);
+          const wasShip = file?.forms.some((form) => form.kind === KIND2.ISSUE || form.kind === KIND2.PROJECT);
+          if (file && wasShip && file.root.kind !== KIND2.ISSUE && file.root.kind !== KIND2.PROJECT) {
+            const directory = await directoryFor(context2, [
+              ...file.forms.map((form) => form.pubkey),
+              ...Object.values(file.fields).flatMap((field) => [field.pubkey, field.value])
+            ]);
+            return showOtherForm(query, file, (pubkey) => who(directory, pubkey), (address2, title) => fileLinkOf(context2, address2, title));
+          }
+        }
         const { state } = await loadWithFolders(context2, query);
-        const asIssue = resolveMaybe(state.issues, reference, ISSUE_BY);
-        const asProject = resolveMaybe(state.projects, reference, PROJECT_BY);
+        const asIssue = resolveMaybe(state.issues, asked, ISSUE_BY);
+        const asProject = resolveMaybe(state.projects, asked, PROJECT_BY);
         if ("found" in asIssue && "found" in asProject) {
           throw new BadRequest(
             `"${reference}" names both an issue and a project:
@@ -28314,21 +28696,21 @@ var peekApp = {
 
 // lib/agent/apps/file.ts
 import { createHash, randomUUID as randomUUID3 } from "node:crypto";
-var ADDRESS4 = /^\d+:[0-9a-f]{64}:[^\s]+$/;
+var ADDRESS5 = /^\d+:[0-9a-f]{64}:[^\s]+$/;
 var KIND_FOLDER = 39e3;
 var appliesTo2 = (action, kind) => (Array.isArray(action.appliesTo) ? action.appliesTo : [action.appliesTo]).includes(String(kind));
 var describeAction = (manifest, kind) => manifest.actions?.find((action) => action.emits?.field === "description" && appliesTo2(action, kind))?.id;
 var commentAction = (manifest, kind) => manifest.actions?.find((action) => action.emits?.kind === KIND.COMMENT && appliesTo2(action, kind))?.id;
 var archiveAction = (manifest, kind) => manifest.actions?.find((action) => action.emits?.field === "archived" && appliesTo2(action, kind))?.id;
 async function nameOf3(context2, address, cache) {
-  if (!ADDRESS4.test(address)) return "its team";
+  if (!ADDRESS5.test(address)) return "its team";
   const above = await resolveForeignObject(addrToNaddr(address), relayQuery(context2), async () => ({}), void 0, cache).catch(() => void 0);
   const title = above?.slots.title?.value;
   return title ? `\u201C${title}\u201D` : address;
 }
 function addressArg(args2, command2) {
   const address = args2.positional[0];
-  if (!address || !ADDRESS4.test(address)) {
+  if (!address || !ADDRESS5.test(address)) {
     throw new BadRequest(`${command2} needs a file's address, kind:pubkey:d, as \`file create\`, \`ship show\` and \`peek topics\` print it.`);
   }
   return address;
@@ -28727,7 +29109,7 @@ var fileApp = {
       usage: 'summarize <kind:pubkey:d> --summary "..."',
       async run(context2, args2) {
         const address = args2.positional[0];
-        if (!address || !ADDRESS4.test(address)) {
+        if (!address || !ADDRESS5.test(address)) {
           throw new BadRequest("summarize needs a file's address, kind:pubkey:d, as `ship show` and `peek topics` print it.");
         }
         const text2 = flagValue(args2, "summary");

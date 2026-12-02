@@ -64,6 +64,12 @@ link Copy link gives in Peek, Ship and Leaf, written by interop's `fileLinkWords
 `filePathOf` (`fileLinkOf` in `lib/agent/links.ts`); a type no app declares a word for
 gets `/o/<naddr>`. Paste that one; never build a link by hand.
 
+**A file that converted is one file** (ATO-3, SPEC §6.15; interop 0.126.0):
+`show` by any address it has had, by its id or by its `/o/` short link prints
+what it is now — the issue a To-do became, or the To-do it was turned back
+into — with every form's changes in its history and the convert as a `type`
+line (`was`, `note`). `issues` lists it only while it is an issue.
+
 **A write echoes the state it produced**, on one line — `MAK-1 · a57c26e3 ·
 in_progress · Claude · 4 comments · last: "…"` — so there is nothing to read
 back after a `set-status`, `comment` or `assign`. `status <ref>` answers the

@@ -209,6 +209,70 @@ const withText = JSON.parse(await show(relay(events).context, edited.addr, { his
 const versions = withText.history.filter((line: { field: string }) => line.field === 'description')
 check('--history-text adds each version’s text, as long as it says', versions.every((line: { value: string; length: number }) => typeof line.value === 'string' && line.value.length === line.length))
 check('…the last of them the description itself', versions.at(-1)?.value === withText.description)
+console.log('\n— a file that converted (ATO-3, SPEC §6.15) —')
+{
+  // A To-do in `into`'s team, a comment-free history, converted into an issue of `into`, then turned back.
+  const X = '0d92165a-3268-4ef7-9ea5-c119d74888a8'
+  const me = into.author
+  const team = into.contentFolder
+  const TODO = `30852:${me}:${X}`
+  const ISSUE = `30851:${me}:${X}`
+  const first = (kind: number, tags: string[][]): SignedEvent => {
+    clock += 10
+    return { id: createHash('sha256').update(`${kind}${X}${clock}`).digest('hex'), pubkey: me, created_at: clock, kind, tags: [['d', X], ['h', team], ...tags], content: '', sig: '' }
+  }
+  const sets = (on: string, type: string, values: string[][], note = ''): SignedEvent => {
+    clock += 10
+    const tags = [['a', on], ['O', X], ['K', type], ...values.map((v) => ['set', ...v]), ['h', team], ['ts', String(clock * 1000)]]
+    return { id: createHash('sha256').update(JSON.stringify(tags)).digest('hex'), pubkey: me, created_at: clock, kind: 1851, tags, content: note, sig: '' }
+  }
+  const todo = first(30852, [['k', 'osnova.highlight'], ['set', 'title', 'Show the empty state'], ['set', 'word', 'todo']])
+  const retitled = sets(TODO, 'osnova.highlight', [['title', 'Show the empty state on Issues', todo.id]])
+  // Its text saved as a block document, as every app and the agent save one (§13.3).
+  const blocks = (await import('@estiva-app/protocol')).descriptionTextToBlockDocument('Draw it when nothing is there.')
+  clock += 10
+  const describedTags = [['a', TODO], ['O', X], ['K', 'osnova.highlight'], ['set', 'description', typeof blocks === 'string' ? blocks : JSON.stringify(blocks), todo.id], ['content-format', 'estiva-blocks-1'], ['h', team], ['ts', String(clock * 1000)]]
+  const described: SignedEvent = { id: createHash('sha256').update(JSON.stringify(describedTags)).digest('hex'), pubkey: me, created_at: clock, kind: 1851, tags: describedTags, content: '', sig: '' }
+  const issue = first(30851, [])
+  const convert = sets(TODO, 'osnova.highlight', [['form', ISSUE, todo.id], ['title', 'Show the empty state on Issues', retitled.id], ['project', into.addr, todo.id], ['ref', 'ATQ-1', todo.id], ['status', 'todo', todo.id]], 'Miky asked to make it an issue.')
+  const assigned = sets(ISSUE, 'osnova.issue', [['assignee', me, todo.id]])
+  const asIssue = [...events, todo, retitled, described, issue, convert, assigned]
+  const textRead = await show(relay(asIssue).context, ISSUE, { history: true, 'history-text': true })
+  const saved = textRead.startsWith('refused') ? [] : JSON.parse(textRead).history.filter((line: { field: string }) => line.field === 'description')
+  check('the text saved while it was a To-do reads as its words in the issue’s history', saved.length === 1 && saved[0].value?.includes('Draw it when nothing is there.') && !saved[0].value.trimStart().startsWith('{'), JSON.stringify(saved).slice(0, 200))
+
+  const naddr = (await import('@estiva-app/protocol')).addrToNaddr(TODO)
+  for (const [how, reference] of [['its old address', TODO], ['its short link from before', `https://ship.estiva.app/o/${naddr}`], ['its id', X]]) {
+    const read = await show(relay(asIssue).context, reference, { history: true })
+    const opened = read.startsWith('refused') ? undefined : JSON.parse(read)
+    check(`by ${how}, a converted To-do opens as the issue it is now`, opened?.kind === 'issue' && opened.addr === ISSUE && opened.ref === 'ATQ-1' && opened.title === 'Show the empty state on Issues', read.slice(0, 160))
+    if (how !== 'its old address') continue
+    const types = opened?.history.filter((line: { field: string }) => line.field === 'type')
+    check('…its history says it was a To-do, who converted it and why', types?.length === 1 && types[0].value === 'issue' && types[0].was === 'To-do' && types[0].note === 'Miky asked to make it an issue.' && types[0].by !== undefined, JSON.stringify(types))
+    check('…and keeps the changes made while it was a To-do', opened?.history.some((line: { field: string; at: string }) => line.field === 'title' && line.at === new Date(Number(tag(retitled, 'ts'))).toISOString()), JSON.stringify(opened?.history.map((l: { field: string }) => l.field)))
+  }
+
+  const listed = (await loadWorkspace(relay(asIssue).context)).issues.find((one) => one.addr === ISSUE)
+  check('the converted To-do is listed under the project the convert named', listed?.projectAddr === into.addr && listed.ref === 'ATQ-1', JSON.stringify({ projectAddr: listed?.projectAddr, ref: listed?.ref }))
+
+  const back = sets(ISSUE, 'osnova.issue', [['form', TODO, convert.id], ['status', 'proposed', convert.id]], 'Wrong To-do.')
+  const turnedRead = await show(relay([...asIssue, back]).context, ISSUE)
+  const turned = turnedRead.startsWith('refused') ? { refused: turnedRead } : JSON.parse(turnedRead)
+  check('turned back, the same file reads as a To-do by the issue’s address', turned.kind === 'To-do' && turned.addr === TODO && turned.status === 'proposed', JSON.stringify(turned).slice(0, 200))
+  const afterBack = (await loadWorkspace(relay([...asIssue, back]).context)).issues.some((one) => one.addr === ISSUE)
+  check('…and no longer listed as an issue', !afterBack)
+  check('…with what was set while it was an issue still on it and in its history', turned.fields?.ref === 'ATQ-1' && turned.history?.some((line: { field: string }) => line.field === 'assignee'), JSON.stringify(turned.fields))
+  check('…and both converts as lines of it', JSON.stringify(turned.history?.filter((line: { field: string }) => line.field === 'type').map((line: { value: string; was: string }) => [line.value, line.was])) === JSON.stringify([['issue', 'To-do'], ['To-do', 'issue']]))
+
+  // A To-do that never was an issue is no Ship file: show finds nothing, as before.
+  const plain = first(30852, [['k', 'osnova.highlight'], ['set', 'title', 'Never an issue'], ['set', 'word', 'todo']])
+  const plainRead = await show(relay([...events, plain]).context, `30852:${me}:${X}`)
+  check('a file that never was an issue or a project is not shown as one of Ship’s', plainRead.startsWith('refused'), plainRead.slice(0, 160))
+
+  // A link on a host no app of ours declares names nothing here, whatever id it ends in.
+  const foreign = await show(relay(asIssue).context, `https://ship.partner.example/issue/show-the-empty-state-${X}`)
+  check('a link on another company’s host is not read as our file with that id', foreign.startsWith('refused'), foreign.slice(0, 160))
+}
 
 console.log(failures ? `\n${failures} failed.` : '\nAll ship show checks passed.')
 process.exit(failures ? 1 : 0)
