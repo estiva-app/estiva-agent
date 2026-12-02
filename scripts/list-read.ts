@@ -26,7 +26,9 @@ export function listRead(events: readonly SignedEvent[], filter: Filter): Signed
   const files = filesOf([...events], { withText: true })
   const out: SignedEvent[] = []
   for (const file of files) {
-    if (!matches(file.root, rest) || file.fields.deleted?.value === 'true') continue
+    // By `#d` the relay answers every form of a file the filter's kinds name; by kind or team, its current form (SPEC §6.15).
+    const forms = '#d' in rest ? file.forms.filter((form) => matches(form, rest)) : matches(file.root, rest) ? [file.root] : []
+    if (forms.length === 0 || file.fields.deleted?.value === 'true') continue
     if (search !== undefined) {
       const words = [first(file.root, 'name'), first(file.root, 'title'), file.fields.title?.value, file.fields.description?.value]
         .join(' ')
@@ -34,7 +36,7 @@ export function listRead(events: readonly SignedEvent[], filter: Filter): Signed
         .split(/[^\p{L}\p{N}]+/u)
       if (!words.some((word) => word.startsWith(search.toLowerCase()))) continue
     }
-    out.push(file.root)
+    out.push(...forms)
     for (const [field, change] of Object.entries(file.fields)) {
       // A list never carries a change that sets only the text.
       if (field === 'description' && !text && fieldsSetBy(change.event).length === 1) continue

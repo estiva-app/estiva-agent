@@ -33,7 +33,6 @@ import {
   editsFor,
   fieldsReader,
   fileReadsFor,
-  filesReader,
   loadWorkspace,
   readRoots,
   relayQuery,
@@ -47,6 +46,7 @@ import {
   type Workspace,
 } from './ship-workspace'
 import { journalCommand, journalOf } from './journal'
+import { convertLine, everyChange, fileIdOfReference, hasConvert, openById, showOtherForm } from './converted'
 import { randomUUID } from 'node:crypto'
 import { BLOCK_DOCUMENT_FORMAT, KIND as PROTOCOL_KIND, RELAY_BUSY_MESSAGE, imetaTag, type Imeta, type SignedEvent } from '@estiva-app/protocol'
 import { KIND_CHANGE, KIND_COMMENT, KIND_EDIT } from '@estiva-app/conversation'
@@ -58,6 +58,7 @@ import {
   buildActionEvent,
   buildActionEvents,
   createProjectionCache,
+  FORM_FIELD,
   fieldsSetBy,
   openFile,
   textOf,
@@ -1491,6 +1492,9 @@ async function timelineFor(
     ]),
   ])])
 
+  // A file that converted: its forms, to name the type each convert left and reached (§6.15).
+  const converted = hasConvert(history) ? await openById(relayQuery(context), addr.split(':').slice(2).join(':')) : undefined
+
   return {
     directory,
     ...(numbered ? {} : { historyNote: 'Only the latest change to each field. Pass --history for every change.' }),
@@ -1502,12 +1506,15 @@ async function timelineFor(
         description were 1.5 MB of a 1.55 MB answer. why:
         https://github.com/estiva-app/estiva-docs/blob/main/decisions/a-file-keeps-every-change-for-good.md
       */
-      ...(textVersions.get(change) ?? {
-        // Resolved by shape rather than by field name: any 64-character hex value
-        // is a key somebody may have a name for, and matching on the field name
-        // would silently miss the next field that carries one.
-        value: resolvePubkeys(directory, change.value),
-      }),
+      ...(change.field === FORM_FIELD
+        ? // A convert: the type it became and the one it left, and its note (SPEC §6.15).
+          convertLine(change, converted)
+        : (textVersions.get(change) ?? {
+            // Resolved by shape rather than by field name: any 64-character hex value
+            // is a key somebody may have a name for, and matching on the field name
+            // would silently miss the next field that carries one.
+            value: resolvePubkeys(directory, change.value),
+          })),
       by: who(directory, change.author),
       // `ts` when the fold trusts it, `created_at` otherwise — the same
       // precedence the fold uses, because second-resolution timestamps tie for
@@ -2440,11 +2447,13 @@ export const shipApp: AgentApp = {
         */
         const options = async (state: Workspace, addr: string): Promise<ShowOptions> => {
           if (!state.byFields || !(args.flags.history === true || historyText)) return { historyText }
-          const [kind, pubkey, ...d] = addr.split(':')
-          const record = query([{ kinds: [Number(kind)], authors: [pubkey], '#d': [d.join(':')] }])
-          return { historyText, every: (await filesReader(query, record, state.cache)([addr])).activity }
+          // By the file's id, across every form it has had (SPEC §6.15): a To-do's changes are an issue's history.
+          return { historyText, every: await everyChange(query, addr) }
         }
-        const one = await oneFile(context, query, reference)
+        // Any address the file has had, a link or an `naddr` names it by its id, the form it was when linked or not.
+        const id = fileIdOfReference(reference)
+        const asked = id ?? reference
+        const one = await oneFile(context, query, asked)
         if (one?.issue) {
           const { file: issue, state } = await openedWithText(query, one.state, one.issue)
           return showIssue(context, state, issue, await options(state, issue.addr), one.readMore, one.threadsOf(issue.addr))
@@ -2452,6 +2461,18 @@ export const shipApp: AgentApp = {
         if (one?.project) {
           const { file: project, state } = await openedWithText(query, one.state, one.project)
           return showProject(context, state, project, await options(state, project.addr), one.readMore, one.threadsOf(project.addr))
+        }
+
+        // Named by an address, and no issue or project now: a file that converted into another type (§6.15).
+        if (id) {
+          const file = await openById(query, id)
+          if (file && file.root.kind !== KIND.ISSUE && file.root.kind !== KIND.PROJECT) {
+            const directory = await directoryFor(context, [
+              ...file.forms.map((form) => form.pubkey),
+              ...Object.values(file.fields).flatMap((field) => [field.pubkey, field.value]),
+            ])
+            return showOtherForm(query, file, (pubkey) => who(directory, pubkey))
+          }
         }
 
         // With the Folders, so `archived` agrees with what the listings hide.
@@ -2464,8 +2485,8 @@ export const shipApp: AgentApp = {
           argument of `resolve.ts` is that a reference matching two things is a
           question rather than an answer.
         */
-        const asIssue = resolveMaybe(state.issues, reference, ISSUE_BY)
-        const asProject = resolveMaybe(state.projects, reference, PROJECT_BY)
+        const asIssue = resolveMaybe(state.issues, asked, ISSUE_BY)
+        const asProject = resolveMaybe(state.projects, asked, PROJECT_BY)
 
         if ('found' in asIssue && 'found' in asProject) {
           throw new BadRequest(
