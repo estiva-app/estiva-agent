@@ -1,5 +1,6 @@
 /**
- * `ship journal`: record a Decision or an Update on a project's Journal (THE-29).
+ * `ship journal`: record a Decision or an Update on a project's Journal (THE-29), or a To-do about a
+ * project or an issue (ATO-5), which `convert` turns into an issue.
  *
  * An entry is a highlight (`osnova.highlight`, TYPES.md): a `kind:30852` file filed
  * in the team of the issue or project it is about, read by that team. It is written
@@ -34,8 +35,16 @@ import { loadWorkspace } from './ship-workspace'
 export const KIND_HIGHLIGHT = 30852
 const KIND_COMMENT = 1111
 const TYPE = 'osnova.highlight'
-const WORDS = ['decision', 'update'] as const
+/**
+ * The words the agent records and reads. A To-do (ATO-5) is a light task parked about a project or an issue,
+ * turned into an issue by `convert` when a person says so; it reads Proposed until then (TYPES, "A To-do is a
+ * word of a highlight").
+ *
+ * why: https://github.com/estiva-app/estiva-docs/blob/main/decisions/a-to-do-is-a-word-of-a-highlight-and-becomes-an-issue-by-converting.md
+ */
+const WORDS = ['decision', 'update', 'todo'] as const
 type Word = (typeof WORDS)[number]
+const WORD_LABELS: Record<Word, string> = { decision: 'Decision', update: 'Update', todo: 'To-do' }
 
 /** Who can read a team: its members when it is private, else everyone in the company (SPEC §3.1, §3.3). */
 export type Readers = { everyone: true } | { everyone: false; members: Set<string> }
@@ -82,14 +91,14 @@ async function teamOfPlace(query: QueryFn, folders: FolderRecord[], place: strin
 export const journalCommand: AgentCommand = {
   name: 'journal',
   signs: [KIND_HIGHLIGHT, KIND_CHANGE],
-  summary: 'record a Decision or an Update on the Journal of the project an issue is in',
+  summary: 'record a Decision, an Update or a To-do on the Journal of the project an issue is in',
   usage:
-    'journal --word decision|update --about <issue|project ref> --title "..." --why "where it was said" [--text "..."] ' +
+    'journal --word decision|update|todo --about <issue|project ref> --title "..." --why "where it was said" [--text "..."] ' +
     '[--by <key|npub|handle> (the person who decided; else the call is yours and stays Proposed)] ' +
     '[--answer <comment id> (their answer in the issue\'s or project\'s conversation, in place of --by)] [--from <team|file address>[,…]] [--wider-ok]',
   async run(context, args) {
     const word = flagValue(args, 'word') as Word | undefined
-    if (!word || !WORDS.includes(word)) throw new BadRequest('journal needs --word decision or --word update. Nothing was recorded.')
+    if (!word || !WORDS.includes(word)) throw new BadRequest('journal needs --word decision, update or todo. Nothing was recorded.')
     const title = flagValue(args, 'title')?.trim()
     if (!title) throw new BadRequest('journal needs --title, one line. Nothing was recorded.')
     const answerId = flagValue(args, 'answer')?.trim()
@@ -251,7 +260,7 @@ export const journalCommand: AgentCommand = {
     const names = await profilesOf(reader, [me, decider])
     const name = (key: string | undefined) => (key ? (names.get(key)?.name ?? `${key.slice(0, 8)}…`) : undefined)
     const reads = [
-      word === 'decision' ? 'Decision' : 'Update',
+      WORD_LABELS[word],
       decider && decider !== me ? `Decided by ${name(decider)} · written by ${name(me)}` : decider ? `Decided and written by ${name(me)}` : `written by ${name(me)}`,
       status === 'accepted' ? 'Accepted' : 'Proposed',
     ].join(' · ')
@@ -358,6 +367,19 @@ export async function journalOf(context: AgentContext, abouts: ReadonlyMap<strin
         address: file.address,
       }
     })
+}
+
+/**
+ * A Journal read as `show` prints it: the Decisions and Updates as the Journal tab lists them, and beside
+ * them the To-dos still open (ATO-5), so a kickoff reads what was parked with what was decided. A To-do is in
+ * no list on screen until the Issues tab ships (Miky, 1 Dec); a rejected one is dropped, and one turned into
+ * an issue is an issue, no longer read here.
+ */
+export function journalAndTodos(entries: readonly JournalLine[]): { journal: JournalLine[]; todos: JournalLine[] } {
+  return {
+    journal: entries.filter((entry) => entry.word !== 'todo'),
+    todos: entries.filter((entry) => entry.word === 'todo' && entry.status !== 'rejected'),
+  }
 }
 
 /** The issue or project an entry is about, and the team it is filed in: the issue's own, or the project's. */

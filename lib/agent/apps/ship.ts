@@ -45,7 +45,8 @@ import {
   type Vocabulary,
   type Workspace,
 } from './ship-workspace'
-import { journalCommand, journalOf } from './journal'
+import { convertCommand } from './convert'
+import { journalAndTodos, journalCommand, journalOf } from './journal'
 import { addressOfReference, convertLine, everyChange, fileIdOfReference, hasConvert, openByAddress, openById, showOtherForm } from './converted'
 import { randomUUID } from 'node:crypto'
 import { BLOCK_DOCUMENT_FORMAT, KIND as PROTOCOL_KIND, RELAY_BUSY_MESSAGE, imetaTag, type Imeta, type SignedEvent } from '@estiva-app/protocol'
@@ -1833,7 +1834,10 @@ async function showProject(
   // Its link as Copy link gives it in Ship (LIN-6).
   const url = await fileLinkOf(context, project.addr, project.title)
   // Its Journal, as the project's tab lists it: entries about it and about each of its issues (THE-24).
-  const journal = await journalOf(context, new Map([[project.id, project.title], ...issues.map((issue) => [issue.id, refOf(issue)] as [string, string])]), url)
+  // Its open To-dos beside it, about it and about each of its issues (ATO-5).
+  const { journal, todos } = journalAndTodos(
+    await journalOf(context, new Map([[project.id, project.title], ...issues.map((issue) => [issue.id, refOf(issue)] as [string, string])]), url),
+  )
 
   return {
     kind: 'project' as const,
@@ -1860,6 +1864,8 @@ async function showProject(
     ...(project.version !== undefined ? { version: project.version } : {}),
     // What was decided and what happened, newest first: read here, not from lines in a description (THE-24).
     journal,
+    // What was parked for later, as To-dos still open (ATO-5).
+    todos,
     description: descriptionText(project.description, project.descriptionFormat),
     descriptionFormat: formatName(project.descriptionFormat),
     links: await descriptionLinks(context, state, project, readMore),
@@ -1890,7 +1896,7 @@ async function showIssue(
   // Its link as Copy link gives it in Ship (LIN-6).
   const url = await fileLinkOf(context, issue.addr, issue.title)
   // The entries about this issue, as its page lists them (THE-24); its project's are on the project's `show`.
-  const journal = await journalOf(context, new Map([[issue.id, refOf(issue)]]), url)
+  const { journal, todos } = journalAndTodos(await journalOf(context, new Map([[issue.id, refOf(issue)]]), url))
 
   return {
     kind: 'issue' as const,
@@ -1910,6 +1916,8 @@ async function showIssue(
     ...(issue.version !== undefined ? { version: issue.version } : {}),
     // What was decided and what happened on it, newest first: read here, not from lines in its description (THE-24).
     journal,
+    // The To-dos about it still open (ATO-5).
+    todos,
     /*
       A block document from Ship's editor is printed as text, one chunk
       per block, because that is what `edit-issue --description` takes
@@ -2146,6 +2154,7 @@ export const shipApp: AgentApp = {
   probe: [{ kinds: [KIND.PROJECT], limit: 1 }],
   commands: [
     journalCommand,
+    convertCommand,
     {
       name: 'projects',
       summary: 'every project, with status and lead',
