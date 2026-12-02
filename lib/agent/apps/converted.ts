@@ -87,17 +87,19 @@ export const hasConvert = (history: readonly Change[]) => history.some((change) 
  * kept from when it was one) and its whole history. Its conversation is read
  * where Ship opens it (ATO-4).
  */
-export async function showOtherForm(query: QueryFn, file: FileFields, name: (pubkey: string) => string | undefined) {
+export async function showOtherForm(query: QueryFn, file: FileFields, name: (pubkey: string) => string | undefined, linkOf: (address: string, title: string) => Promise<string | undefined>) {
   const history = await everyChange(query, file.address)
   const value = (field: string) => file.fields[field]?.value
   const seeds = Object.fromEntries(file.root.tags.filter((t) => t[0] === 'set' && t[1]).map((t) => [t[1], t[2] ?? '']))
+  const title = value('title') ?? seeds.title ?? ''
   const shown = new Set(['title', 'status', 'description', 'form'])
   const named = (value: string) => (/^[0-9a-f]{64}$/.test(value) ? (name(value) ?? value) : value)
   return {
     kind: typeNameOf(file.address, file),
     short: tagValue(file.root, 'd')?.slice(0, 8),
     addr: file.address,
-    title: value('title') ?? seeds.title ?? '',
+    url: await linkOf(file.address, title),
+    title,
     status: value('status') ?? seeds.status ?? '',
     author: name(file.forms[0]?.pubkey ?? file.root.pubkey),
     fields: Object.fromEntries(

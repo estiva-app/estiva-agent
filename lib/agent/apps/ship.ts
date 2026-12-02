@@ -2473,7 +2473,7 @@ export const shipApp: AgentApp = {
               ...file.forms.map((form) => form.pubkey),
               ...Object.values(file.fields).flatMap((field) => [field.pubkey, field.value]),
             ])
-            return showOtherForm(query, file, (pubkey) => who(directory, pubkey))
+            return showOtherForm(query, file, (pubkey) => who(directory, pubkey), (address, title) => fileLinkOf(context, address, title))
           }
         }
 

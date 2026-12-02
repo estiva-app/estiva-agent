@@ -245,10 +245,15 @@ console.log('\n— a file that converted (ATO-3, SPEC §6.15) —')
     check('…and keeps the changes made while it was a To-do', opened?.history.some((line: { field: string; at: string }) => line.field === 'title' && line.at === new Date(Number(tag(retitled, 'ts'))).toISOString()), JSON.stringify(opened?.history.map((l: { field: string }) => l.field)))
   }
 
+  const listed = (await loadWorkspace(relay(asIssue).context)).issues.find((one) => one.addr === ISSUE)
+  check('the converted To-do is listed under the project the convert named', listed?.projectAddr === into.addr && listed.ref === 'ATQ-1', JSON.stringify({ projectAddr: listed?.projectAddr, ref: listed?.ref }))
+
   const back = sets(ISSUE, 'osnova.issue', [['form', TODO, convert.id], ['status', 'proposed', convert.id]], 'Wrong To-do.')
   const turnedRead = await show(relay([...asIssue, back]).context, ISSUE)
   const turned = turnedRead.startsWith('refused') ? { refused: turnedRead } : JSON.parse(turnedRead)
   check('turned back, the same file reads as a To-do by the issue’s address', turned.kind === 'To-do' && turned.addr === TODO && turned.status === 'proposed', JSON.stringify(turned).slice(0, 200))
+  const afterBack = (await loadWorkspace(relay([...asIssue, back]).context)).issues.some((one) => one.addr === ISSUE)
+  check('…and no longer listed as an issue', !afterBack)
   check('…with what was set while it was an issue still on it and in its history', turned.fields?.ref === 'ATQ-1' && turned.history?.some((line: { field: string }) => line.field === 'assignee'), JSON.stringify(turned.fields))
   check('…and both converts as lines of it', JSON.stringify(turned.history?.filter((line: { field: string }) => line.field === 'type').map((line: { value: string; was: string }) => [line.value, line.was])) === JSON.stringify([['issue', 'To-do'], ['To-do', 'issue']]))
 

@@ -26311,17 +26311,19 @@ function convertLine(change, file) {
   return { field: "type", value: typeNameOf(change.value, file), was: typeNameOf(change.form, file), ...change.note ? { note: change.note } : {} };
 }
 var hasConvert = (history) => history.some((change) => change.field === FORM_FIELD);
-async function showOtherForm(query, file, name) {
+async function showOtherForm(query, file, name, linkOf2) {
   const history = await everyChange(query, file.address);
   const value = (field) => file.fields[field]?.value;
   const seeds = Object.fromEntries(file.root.tags.filter((t) => t[0] === "set" && t[1]).map((t) => [t[1], t[2] ?? ""]));
+  const title = value("title") ?? seeds.title ?? "";
   const shown = /* @__PURE__ */ new Set(["title", "status", "description", "form"]);
   const named = (value2) => /^[0-9a-f]{64}$/.test(value2) ? name(value2) ?? value2 : value2;
   return {
     kind: typeNameOf(file.address, file),
     short: tagValue6(file.root, "d")?.slice(0, 8),
     addr: file.address,
-    title: value("title") ?? seeds.title ?? "",
+    url: await linkOf2(file.address, title),
+    title,
     status: value("status") ?? seeds.status ?? "",
     author: name(file.forms[0]?.pubkey ?? file.root.pubkey),
     fields: Object.fromEntries(
@@ -27707,7 +27709,7 @@ var shipApp = {
               ...file.forms.map((form) => form.pubkey),
               ...Object.values(file.fields).flatMap((field) => [field.pubkey, field.value])
             ]);
-            return showOtherForm(query, file, (pubkey) => who(directory, pubkey));
+            return showOtherForm(query, file, (pubkey) => who(directory, pubkey), (address, title) => fileLinkOf(context2, address, title));
           }
         }
         const { state } = await loadWithFolders(context2, query);
