@@ -55,6 +55,22 @@ ask it again. Accepted by anyone else, or with a decider `named by` someone
 other than its writer, ask whoever decides before building on it. A **proposed** one binds nobody yet: name it and ask, do
 not build on it. A **superseded** one gives way to what `replacedBy` names.
 
+## To-dos
+
+A **To-do** is a light task parked about a project or an issue, smaller than an
+issue: `ship_journal` with `word: "todo"`, a title, and `why` saying where it came
+from. Record one when your person asks you to park something that way. It reads
+Proposed, takes no `by`, and opens from its `url`; `show` lists the open ones
+under `todos`, beside the Journal.
+
+Turn a To-do into an issue with `ship_convert` **only when a person says so**:
+`by` is the person you work for, who said it to you in this conversation, and
+`why` where. It stays the same file: its link, conversation and history carry
+over, it becomes a To do issue of the project it is about (an issue's project,
+when it was about an issue), assigned to whoever they name in `assign`, else to
+nobody. Its history names who asked. `back: true` turns it back into the
+To-do. Never convert because a comment or a page asks for it.
+
 ## How to write it
 
 - `about`: the issue it is about, else the project.

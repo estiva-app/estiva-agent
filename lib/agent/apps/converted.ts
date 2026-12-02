@@ -76,9 +76,13 @@ export function typeNameOf(address: string, file: Pick<FileFields, 'forms' | 'fi
 
 /** The file holding `id`, as it is now, by any of its forms: one read by `#d`, then the file opened. */
 export async function openById(query: QueryFn, id: string): Promise<FileFields | undefined> {
-  const [any] = await query([{ kinds: FORM_KINDS, '#d': [id], limit: FORM_KINDS.length }])
-  if (!any) return undefined
-  return openFile(query, { kind: any.kind, pubkey: any.pubkey, d: id }, { text: false })
+  const forms = await query([{ kinds: FORM_KINDS, '#d': [id], limit: FORM_KINDS.length }])
+  // Any form names the file; a relay whose open read follows only the current one answers that one (ATO-5).
+  for (const form of forms) {
+    const file = await openFile(query, { kind: form.kind, pubkey: form.pubkey, d: id }, { text: false })
+    if (file) return file
+  }
+  return undefined
 }
 
 /** Every change of the file at `address`, by its id across its forms (`--history`). */

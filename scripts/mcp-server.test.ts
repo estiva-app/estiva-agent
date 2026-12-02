@@ -171,6 +171,7 @@ async function main() {
     'file_create',
     'file_describe',
     'file_comment',
+    'ship_convert',
     'estiva_ping',
   ]) {
     check(`${name} is offered`, Boolean(named(name)), tools.length + ' tools total')

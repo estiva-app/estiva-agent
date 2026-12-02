@@ -182,6 +182,24 @@ recorded as your call, Proposed, linking it, and the answer's `note` says so.
 writer or the decider named the decider, who did (`named by`): any team
 member can change a field.
 
+**A To-do, and turning one into an issue** (ATO-5, SPEC §6.15; MCP
+`ship_journal` with `word: todo`, `ship_convert`): `journal --word todo
+--about <issue|project> --title "…" --why "…"` parks a light task, a
+highlight whose word is `todo`; it takes no `--by` and reads Proposed. `show`
+lists the open ones under `todos`, beside `journal`. `convert <To-do link or
+address> --by <the person you work for> --why "…" [--assign <person|me>]`
+turns it into an issue in place, only when that person said so in the
+session: no `--by`, or anyone else, is refused with nothing written. It writes
+the issue form's empty first record, then one change on the To-do setting
+`form`, `title`, `status` `todo` (stage `open`), `project` (with `A`) from what
+it is about (an issue's project when about an issue) and `ref` under the
+project's key, with the assignee only when named; its note is "<name> asked
+to make it an issue: <why>", which is how the issue's history says who
+decided. `--back` turns the issue back (`form` to the To-do, its status to
+the one it last had as a To-do); converting again returns to the same issue
+form, its ref and project kept. Which pairs convert is TYPES.md's: only a
+To-do into an issue.
+
 **`show` reads the Journal** (THE-24): an issue's `journal` is the entries
 about it, a project's those about it and each of its issues, newest first —
 read as Ship's Journal tab reads them (`journalOf`; estiva-ship
