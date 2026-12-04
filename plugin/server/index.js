@@ -5,8 +5,8 @@ var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
 var __getOwnPropNames = Object.getOwnPropertyNames;
 var __getProtoOf = Object.getPrototypeOf;
 var __hasOwnProp = Object.prototype.hasOwnProperty;
-var __commonJS = (cb, mod) => function __require() {
-  return mod || (0, cb[__getOwnPropNames(cb)[0]])((mod = { exports: {} }).exports, mod), mod.exports;
+var __commonJS = (cb, mod2) => function __require() {
+  return mod2 || (0, cb[__getOwnPropNames(cb)[0]])((mod2 = { exports: {} }).exports, mod2), mod2.exports;
 };
 var __export = (target, all) => {
   for (var name in all)
@@ -20,13 +20,13 @@ var __copyProps = (to, from, except, desc) => {
   }
   return to;
 };
-var __toESM = (mod, isNodeMode, target) => (target = mod != null ? __create(__getProtoOf(mod)) : {}, __copyProps(
+var __toESM = (mod2, isNodeMode, target) => (target = mod2 != null ? __create(__getProtoOf(mod2)) : {}, __copyProps(
   // If the importer is in node compatibility mode or this is not an ESM
   // file that has been converted to a CommonJS file using a Babel-
   // compatible transform (i.e. "__esModule" has not been set), then set
   // "default" to the CommonJS "module.exports" for node compatibility.
-  isNodeMode || !mod || !mod.__esModule ? __defProp(target, "default", { value: mod, enumerable: true }) : target,
-  mod
+  isNodeMode || !mod2 || !mod2.__esModule ? __defProp(target, "default", { value: mod2, enumerable: true }) : target,
+  mod2
 ));
 
 // node_modules/ajv/dist/compile/codegen/code.js
@@ -6301,9 +6301,9 @@ var require_discriminator = __commonJS({
         function validateMapping() {
           const mapping = getMapping();
           gen.if(false);
-          for (const tagValue7 in mapping) {
-            gen.elseIf((0, codegen_1._)`${tag} === ${tagValue7}`);
-            gen.assign(valid, applyTagSchema(mapping[tagValue7]));
+          for (const tagValue8 in mapping) {
+            gen.elseIf((0, codegen_1._)`${tag} === ${tagValue8}`);
+            gen.assign(valid, applyTagSchema(mapping[tagValue8]));
           }
           gen.else();
           cxt.error(false, { discrError: types_1.DiscrError.Mapping, tag, tagName });
@@ -6347,18 +6347,18 @@ var require_discriminator = __commonJS({
             if (sch.const) {
               addMapping(sch.const, i);
             } else if (sch.enum) {
-              for (const tagValue7 of sch.enum) {
-                addMapping(tagValue7, i);
+              for (const tagValue8 of sch.enum) {
+                addMapping(tagValue8, i);
               }
             } else {
               throw new Error(`discriminator: "properties/${tagName}" must have "const" or "enum"`);
             }
           }
-          function addMapping(tagValue7, i) {
-            if (typeof tagValue7 != "string" || tagValue7 in oneOfMapping) {
+          function addMapping(tagValue8, i) {
+            if (typeof tagValue8 != "string" || tagValue8 in oneOfMapping) {
               throw new Error(`discriminator: "${tagName}" values must be unique strings`);
             }
-            oneOfMapping[tagValue7] = i;
+            oneOfMapping[tagValue8] = i;
           }
         }
       }
@@ -6677,8 +6677,8 @@ var require_formats = __commonJS({
         return false;
       const year = +matches[1];
       const month = +matches[2];
-      const day = +matches[3];
-      return month >= 1 && month <= 12 && day >= 1 && day <= (month === 2 && isLeapYear(year) ? 29 : DAYS[month]);
+      const day2 = +matches[3];
+      return month >= 1 && month <= 12 && day2 >= 1 && day2 <= (month === 2 && isLeapYear(year) ? 29 : DAYS[month]);
     }
     function compareDate(d1, d2) {
       if (!(d1 && d2))
@@ -15496,11 +15496,21 @@ var crypto2 = nc && typeof nc === "object" && "webcrypto" in nc ? nc.webcrypto :
 function isBytes(a) {
   return a instanceof Uint8Array || ArrayBuffer.isView(a) && a.constructor.name === "Uint8Array";
 }
+function anumber(n) {
+  if (!Number.isSafeInteger(n) || n < 0)
+    throw new Error("positive integer expected, got " + n);
+}
 function abytes(b, ...lengths) {
   if (!isBytes(b))
     throw new Error("Uint8Array expected");
   if (lengths.length > 0 && !lengths.includes(b.length))
     throw new Error("Uint8Array expected of length " + lengths + ", got length=" + b.length);
+}
+function ahash(h) {
+  if (typeof h !== "function" || typeof h.create !== "function")
+    throw new Error("Hash should be wrapped by utils.createHasher");
+  anumber(h.outputLen);
+  anumber(h.blockLen);
 }
 function aexists(instance, checkFinished = true) {
   if (instance.destroyed)
@@ -15582,6 +15592,21 @@ function toBytes(data) {
     data = utf8ToBytes(data);
   abytes(data);
   return data;
+}
+function concatBytes(...arrays) {
+  let sum = 0;
+  for (let i = 0; i < arrays.length; i++) {
+    const a = arrays[i];
+    abytes(a);
+    sum += a.length;
+  }
+  const res = new Uint8Array(sum);
+  for (let i = 0, pad = 0; i < arrays.length; i++) {
+    const a = arrays[i];
+    res.set(a, pad);
+    pad += a.length;
+  }
+  return res;
 }
 var Hash = class {
 };
@@ -15892,8 +15917,8 @@ function hrpExpand(hrp) {
 }
 function checksum(hrp, data) {
   const values2 = [...hrpExpand(hrp), ...data, 0, 0, 0, 0, 0, 0];
-  const mod = polymod(values2) ^ 1;
-  return [0, 1, 2, 3, 4, 5].map((i) => mod >>> 5 * (5 - i) & 31);
+  const mod2 = polymod(values2) ^ 1;
+  return [0, 1, 2, 3, 4, 5].map((i) => mod2 >>> 5 * (5 - i) & 31);
 }
 function convertBits(data, from, to, pad) {
   let acc = 0;
@@ -16979,6 +17004,1909 @@ function linksAsReferences(blocks, resolveLink) {
   return walk(blocks);
 }
 
+// node_modules/@noble/hashes/esm/hmac.js
+var HMAC = class extends Hash {
+  constructor(hash, _key) {
+    super();
+    this.finished = false;
+    this.destroyed = false;
+    ahash(hash);
+    const key = toBytes(_key);
+    this.iHash = hash.create();
+    if (typeof this.iHash.update !== "function")
+      throw new Error("Expected instance of class which extends utils.Hash");
+    this.blockLen = this.iHash.blockLen;
+    this.outputLen = this.iHash.outputLen;
+    const blockLen = this.blockLen;
+    const pad = new Uint8Array(blockLen);
+    pad.set(key.length > blockLen ? hash.create().update(key).digest() : key);
+    for (let i = 0; i < pad.length; i++)
+      pad[i] ^= 54;
+    this.iHash.update(pad);
+    this.oHash = hash.create();
+    for (let i = 0; i < pad.length; i++)
+      pad[i] ^= 54 ^ 92;
+    this.oHash.update(pad);
+    clean(pad);
+  }
+  update(buf) {
+    aexists(this);
+    this.iHash.update(buf);
+    return this;
+  }
+  digestInto(out) {
+    aexists(this);
+    abytes(out, this.outputLen);
+    this.finished = true;
+    this.iHash.digestInto(out);
+    this.oHash.update(out);
+    this.oHash.digestInto(out);
+    this.destroy();
+  }
+  digest() {
+    const out = new Uint8Array(this.oHash.outputLen);
+    this.digestInto(out);
+    return out;
+  }
+  _cloneInto(to) {
+    to || (to = Object.create(Object.getPrototypeOf(this), {}));
+    const { oHash, iHash, finished, destroyed, blockLen, outputLen } = this;
+    to = to;
+    to.finished = finished;
+    to.destroyed = destroyed;
+    to.blockLen = blockLen;
+    to.outputLen = outputLen;
+    to.oHash = oHash._cloneInto(to.oHash);
+    to.iHash = iHash._cloneInto(to.iHash);
+    return to;
+  }
+  clone() {
+    return this._cloneInto();
+  }
+  destroy() {
+    this.destroyed = true;
+    this.oHash.destroy();
+    this.iHash.destroy();
+  }
+};
+var hmac = (hash, key, message) => new HMAC(hash, key).update(message).digest();
+hmac.create = (hash, key) => new HMAC(hash, key);
+
+// node_modules/@noble/curves/esm/utils.js
+var _0n = /* @__PURE__ */ BigInt(0);
+var _1n = /* @__PURE__ */ BigInt(1);
+function abool(title, value) {
+  if (typeof value !== "boolean")
+    throw new Error(title + " boolean expected, got " + value);
+}
+function numberToHexUnpadded(num2) {
+  const hex = num2.toString(16);
+  return hex.length & 1 ? "0" + hex : hex;
+}
+function hexToNumber(hex) {
+  if (typeof hex !== "string")
+    throw new Error("hex string expected, got " + typeof hex);
+  return hex === "" ? _0n : BigInt("0x" + hex);
+}
+function bytesToNumberBE(bytes) {
+  return hexToNumber(bytesToHex(bytes));
+}
+function bytesToNumberLE(bytes) {
+  abytes(bytes);
+  return hexToNumber(bytesToHex(Uint8Array.from(bytes).reverse()));
+}
+function numberToBytesBE(n, len) {
+  return hexToBytes(n.toString(16).padStart(len * 2, "0"));
+}
+function numberToBytesLE(n, len) {
+  return numberToBytesBE(n, len).reverse();
+}
+function ensureBytes(title, hex, expectedLength) {
+  let res;
+  if (typeof hex === "string") {
+    try {
+      res = hexToBytes(hex);
+    } catch (e) {
+      throw new Error(title + " must be hex string or Uint8Array, cause: " + e);
+    }
+  } else if (isBytes(hex)) {
+    res = Uint8Array.from(hex);
+  } else {
+    throw new Error(title + " must be hex string or Uint8Array");
+  }
+  const len = res.length;
+  if (typeof expectedLength === "number" && len !== expectedLength)
+    throw new Error(title + " of length " + expectedLength + " expected, got " + len);
+  return res;
+}
+var isPosBig = (n) => typeof n === "bigint" && _0n <= n;
+function inRange(n, min, max) {
+  return isPosBig(n) && isPosBig(min) && isPosBig(max) && min <= n && n < max;
+}
+function aInRange(title, n, min, max) {
+  if (!inRange(n, min, max))
+    throw new Error("expected valid " + title + ": " + min + " <= n < " + max + ", got " + n);
+}
+function bitLen(n) {
+  let len;
+  for (len = 0; n > _0n; n >>= _1n, len += 1)
+    ;
+  return len;
+}
+var bitMask = (n) => (_1n << BigInt(n)) - _1n;
+function createHmacDrbg(hashLen, qByteLen, hmacFn) {
+  if (typeof hashLen !== "number" || hashLen < 2)
+    throw new Error("hashLen must be a number");
+  if (typeof qByteLen !== "number" || qByteLen < 2)
+    throw new Error("qByteLen must be a number");
+  if (typeof hmacFn !== "function")
+    throw new Error("hmacFn must be a function");
+  const u8n = (len) => new Uint8Array(len);
+  const u8of = (byte) => Uint8Array.of(byte);
+  let v = u8n(hashLen);
+  let k = u8n(hashLen);
+  let i = 0;
+  const reset = () => {
+    v.fill(1);
+    k.fill(0);
+    i = 0;
+  };
+  const h = (...b) => hmacFn(k, v, ...b);
+  const reseed = (seed = u8n(0)) => {
+    k = h(u8of(0), seed);
+    v = h();
+    if (seed.length === 0)
+      return;
+    k = h(u8of(1), seed);
+    v = h();
+  };
+  const gen = () => {
+    if (i++ >= 1e3)
+      throw new Error("drbg: tried 1000 values");
+    let len = 0;
+    const out = [];
+    while (len < qByteLen) {
+      v = h();
+      const sl = v.slice();
+      out.push(sl);
+      len += v.length;
+    }
+    return concatBytes(...out);
+  };
+  const genUntil = (seed, pred) => {
+    reset();
+    reseed(seed);
+    let res = void 0;
+    while (!(res = pred(gen())))
+      reseed();
+    reset();
+    return res;
+  };
+  return genUntil;
+}
+function _validateObject(object3, fields, optFields = {}) {
+  if (!object3 || typeof object3 !== "object")
+    throw new Error("expected valid options object");
+  function checkField(fieldName, expectedType, isOpt) {
+    const val = object3[fieldName];
+    if (isOpt && val === void 0)
+      return;
+    const current = typeof val;
+    if (current !== expectedType || val === null)
+      throw new Error(`param "${fieldName}" is invalid: expected ${expectedType}, got ${current}`);
+  }
+  Object.entries(fields).forEach(([k, v]) => checkField(k, v, false));
+  Object.entries(optFields).forEach(([k, v]) => checkField(k, v, true));
+}
+function memoized(fn) {
+  const map = /* @__PURE__ */ new WeakMap();
+  return (arg, ...args2) => {
+    const val = map.get(arg);
+    if (val !== void 0)
+      return val;
+    const computed = fn(arg, ...args2);
+    map.set(arg, computed);
+    return computed;
+  };
+}
+
+// node_modules/@noble/curves/esm/abstract/modular.js
+var _0n2 = BigInt(0);
+var _1n2 = BigInt(1);
+var _2n = /* @__PURE__ */ BigInt(2);
+var _3n = /* @__PURE__ */ BigInt(3);
+var _4n = /* @__PURE__ */ BigInt(4);
+var _5n = /* @__PURE__ */ BigInt(5);
+var _8n = /* @__PURE__ */ BigInt(8);
+function mod(a, b) {
+  const result = a % b;
+  return result >= _0n2 ? result : b + result;
+}
+function pow2(x, power, modulo) {
+  let res = x;
+  while (power-- > _0n2) {
+    res *= res;
+    res %= modulo;
+  }
+  return res;
+}
+function invert(number3, modulo) {
+  if (number3 === _0n2)
+    throw new Error("invert: expected non-zero number");
+  if (modulo <= _0n2)
+    throw new Error("invert: expected positive modulus, got " + modulo);
+  let a = mod(number3, modulo);
+  let b = modulo;
+  let x = _0n2, y = _1n2, u = _1n2, v = _0n2;
+  while (a !== _0n2) {
+    const q = b / a;
+    const r = b % a;
+    const m = x - u * q;
+    const n = y - v * q;
+    b = a, a = r, x = u, y = v, u = m, v = n;
+  }
+  const gcd = b;
+  if (gcd !== _1n2)
+    throw new Error("invert: does not exist");
+  return mod(x, modulo);
+}
+function sqrt3mod4(Fp, n) {
+  const p1div4 = (Fp.ORDER + _1n2) / _4n;
+  const root = Fp.pow(n, p1div4);
+  if (!Fp.eql(Fp.sqr(root), n))
+    throw new Error("Cannot find square root");
+  return root;
+}
+function sqrt5mod8(Fp, n) {
+  const p5div8 = (Fp.ORDER - _5n) / _8n;
+  const n2 = Fp.mul(n, _2n);
+  const v = Fp.pow(n2, p5div8);
+  const nv = Fp.mul(n, v);
+  const i = Fp.mul(Fp.mul(nv, _2n), v);
+  const root = Fp.mul(nv, Fp.sub(i, Fp.ONE));
+  if (!Fp.eql(Fp.sqr(root), n))
+    throw new Error("Cannot find square root");
+  return root;
+}
+function tonelliShanks(P) {
+  if (P < BigInt(3))
+    throw new Error("sqrt is not defined for small field");
+  let Q = P - _1n2;
+  let S = 0;
+  while (Q % _2n === _0n2) {
+    Q /= _2n;
+    S++;
+  }
+  let Z = _2n;
+  const _Fp = Field(P);
+  while (FpLegendre(_Fp, Z) === 1) {
+    if (Z++ > 1e3)
+      throw new Error("Cannot find square root: probably non-prime P");
+  }
+  if (S === 1)
+    return sqrt3mod4;
+  let cc = _Fp.pow(Z, Q);
+  const Q1div2 = (Q + _1n2) / _2n;
+  return function tonelliSlow(Fp, n) {
+    if (Fp.is0(n))
+      return n;
+    if (FpLegendre(Fp, n) !== 1)
+      throw new Error("Cannot find square root");
+    let M = S;
+    let c = Fp.mul(Fp.ONE, cc);
+    let t = Fp.pow(n, Q);
+    let R = Fp.pow(n, Q1div2);
+    while (!Fp.eql(t, Fp.ONE)) {
+      if (Fp.is0(t))
+        return Fp.ZERO;
+      let i = 1;
+      let t_tmp = Fp.sqr(t);
+      while (!Fp.eql(t_tmp, Fp.ONE)) {
+        i++;
+        t_tmp = Fp.sqr(t_tmp);
+        if (i === M)
+          throw new Error("Cannot find square root");
+      }
+      const exponent = _1n2 << BigInt(M - i - 1);
+      const b = Fp.pow(c, exponent);
+      M = i;
+      c = Fp.sqr(b);
+      t = Fp.mul(t, c);
+      R = Fp.mul(R, b);
+    }
+    return R;
+  };
+}
+function FpSqrt(P) {
+  if (P % _4n === _3n)
+    return sqrt3mod4;
+  if (P % _8n === _5n)
+    return sqrt5mod8;
+  return tonelliShanks(P);
+}
+var FIELD_FIELDS = [
+  "create",
+  "isValid",
+  "is0",
+  "neg",
+  "inv",
+  "sqrt",
+  "sqr",
+  "eql",
+  "add",
+  "sub",
+  "mul",
+  "pow",
+  "div",
+  "addN",
+  "subN",
+  "mulN",
+  "sqrN"
+];
+function validateField(field) {
+  const initial = {
+    ORDER: "bigint",
+    MASK: "bigint",
+    BYTES: "number",
+    BITS: "number"
+  };
+  const opts = FIELD_FIELDS.reduce((map, val) => {
+    map[val] = "function";
+    return map;
+  }, initial);
+  _validateObject(field, opts);
+  return field;
+}
+function FpPow(Fp, num2, power) {
+  if (power < _0n2)
+    throw new Error("invalid exponent, negatives unsupported");
+  if (power === _0n2)
+    return Fp.ONE;
+  if (power === _1n2)
+    return num2;
+  let p = Fp.ONE;
+  let d = num2;
+  while (power > _0n2) {
+    if (power & _1n2)
+      p = Fp.mul(p, d);
+    d = Fp.sqr(d);
+    power >>= _1n2;
+  }
+  return p;
+}
+function FpInvertBatch(Fp, nums, passZero = false) {
+  const inverted = new Array(nums.length).fill(passZero ? Fp.ZERO : void 0);
+  const multipliedAcc = nums.reduce((acc, num2, i) => {
+    if (Fp.is0(num2))
+      return acc;
+    inverted[i] = acc;
+    return Fp.mul(acc, num2);
+  }, Fp.ONE);
+  const invertedAcc = Fp.inv(multipliedAcc);
+  nums.reduceRight((acc, num2, i) => {
+    if (Fp.is0(num2))
+      return acc;
+    inverted[i] = Fp.mul(acc, inverted[i]);
+    return Fp.mul(acc, num2);
+  }, invertedAcc);
+  return inverted;
+}
+function FpLegendre(Fp, n) {
+  const p1mod2 = (Fp.ORDER - _1n2) / _2n;
+  const powered = Fp.pow(n, p1mod2);
+  const yes = Fp.eql(powered, Fp.ONE);
+  const zero = Fp.eql(powered, Fp.ZERO);
+  const no = Fp.eql(powered, Fp.neg(Fp.ONE));
+  if (!yes && !zero && !no)
+    throw new Error("invalid Legendre symbol result");
+  return yes ? 1 : zero ? 0 : -1;
+}
+function nLength(n, nBitLength) {
+  if (nBitLength !== void 0)
+    anumber(nBitLength);
+  const _nBitLength = nBitLength !== void 0 ? nBitLength : n.toString(2).length;
+  const nByteLength = Math.ceil(_nBitLength / 8);
+  return { nBitLength: _nBitLength, nByteLength };
+}
+function Field(ORDER, bitLenOrOpts, isLE = false, opts = {}) {
+  if (ORDER <= _0n2)
+    throw new Error("invalid field: expected ORDER > 0, got " + ORDER);
+  let _nbitLength = void 0;
+  let _sqrt = void 0;
+  if (typeof bitLenOrOpts === "object" && bitLenOrOpts != null) {
+    if (opts.sqrt || isLE)
+      throw new Error("cannot specify opts in two arguments");
+    const _opts = bitLenOrOpts;
+    if (_opts.BITS)
+      _nbitLength = _opts.BITS;
+    if (_opts.sqrt)
+      _sqrt = _opts.sqrt;
+    if (typeof _opts.isLE === "boolean")
+      isLE = _opts.isLE;
+  } else {
+    if (typeof bitLenOrOpts === "number")
+      _nbitLength = bitLenOrOpts;
+    if (opts.sqrt)
+      _sqrt = opts.sqrt;
+  }
+  const { nBitLength: BITS, nByteLength: BYTES } = nLength(ORDER, _nbitLength);
+  if (BYTES > 2048)
+    throw new Error("invalid field: expected ORDER of <= 2048 bytes");
+  let sqrtP;
+  const f = Object.freeze({
+    ORDER,
+    isLE,
+    BITS,
+    BYTES,
+    MASK: bitMask(BITS),
+    ZERO: _0n2,
+    ONE: _1n2,
+    create: (num2) => mod(num2, ORDER),
+    isValid: (num2) => {
+      if (typeof num2 !== "bigint")
+        throw new Error("invalid field element: expected bigint, got " + typeof num2);
+      return _0n2 <= num2 && num2 < ORDER;
+    },
+    is0: (num2) => num2 === _0n2,
+    // is valid and invertible
+    isValidNot0: (num2) => !f.is0(num2) && f.isValid(num2),
+    isOdd: (num2) => (num2 & _1n2) === _1n2,
+    neg: (num2) => mod(-num2, ORDER),
+    eql: (lhs, rhs) => lhs === rhs,
+    sqr: (num2) => mod(num2 * num2, ORDER),
+    add: (lhs, rhs) => mod(lhs + rhs, ORDER),
+    sub: (lhs, rhs) => mod(lhs - rhs, ORDER),
+    mul: (lhs, rhs) => mod(lhs * rhs, ORDER),
+    pow: (num2, power) => FpPow(f, num2, power),
+    div: (lhs, rhs) => mod(lhs * invert(rhs, ORDER), ORDER),
+    // Same as above, but doesn't normalize
+    sqrN: (num2) => num2 * num2,
+    addN: (lhs, rhs) => lhs + rhs,
+    subN: (lhs, rhs) => lhs - rhs,
+    mulN: (lhs, rhs) => lhs * rhs,
+    inv: (num2) => invert(num2, ORDER),
+    sqrt: _sqrt || ((n) => {
+      if (!sqrtP)
+        sqrtP = FpSqrt(ORDER);
+      return sqrtP(f, n);
+    }),
+    toBytes: (num2) => isLE ? numberToBytesLE(num2, BYTES) : numberToBytesBE(num2, BYTES),
+    fromBytes: (bytes) => {
+      if (bytes.length !== BYTES)
+        throw new Error("Field.fromBytes: expected " + BYTES + " bytes, got " + bytes.length);
+      return isLE ? bytesToNumberLE(bytes) : bytesToNumberBE(bytes);
+    },
+    // TODO: we don't need it here, move out to separate fn
+    invertBatch: (lst) => FpInvertBatch(f, lst),
+    // We can't move this out because Fp6, Fp12 implement it
+    // and it's unclear what to return in there.
+    cmov: (a, b, c) => c ? b : a
+  });
+  return Object.freeze(f);
+}
+function getFieldBytesLength(fieldOrder) {
+  if (typeof fieldOrder !== "bigint")
+    throw new Error("field order must be bigint");
+  const bitLength = fieldOrder.toString(2).length;
+  return Math.ceil(bitLength / 8);
+}
+function getMinHashLength(fieldOrder) {
+  const length = getFieldBytesLength(fieldOrder);
+  return length + Math.ceil(length / 2);
+}
+function mapHashToField(key, fieldOrder, isLE = false) {
+  const len = key.length;
+  const fieldLen = getFieldBytesLength(fieldOrder);
+  const minLen = getMinHashLength(fieldOrder);
+  if (len < 16 || len < minLen || len > 1024)
+    throw new Error("expected " + minLen + "-1024 bytes of input, got " + len);
+  const num2 = isLE ? bytesToNumberLE(key) : bytesToNumberBE(key);
+  const reduced = mod(num2, fieldOrder - _1n2) + _1n2;
+  return isLE ? numberToBytesLE(reduced, fieldLen) : numberToBytesBE(reduced, fieldLen);
+}
+
+// node_modules/@noble/curves/esm/abstract/curve.js
+var _0n3 = BigInt(0);
+var _1n3 = BigInt(1);
+function negateCt(condition, item) {
+  const neg = item.negate();
+  return condition ? neg : item;
+}
+function normalizeZ(c, property, points) {
+  const getz = property === "pz" ? (p) => p.pz : (p) => p.ez;
+  const toInv = FpInvertBatch(c.Fp, points.map(getz));
+  const affined = points.map((p, i) => p.toAffine(toInv[i]));
+  return affined.map(c.fromAffine);
+}
+function validateW(W, bits) {
+  if (!Number.isSafeInteger(W) || W <= 0 || W > bits)
+    throw new Error("invalid window size, expected [1.." + bits + "], got W=" + W);
+}
+function calcWOpts(W, scalarBits) {
+  validateW(W, scalarBits);
+  const windows = Math.ceil(scalarBits / W) + 1;
+  const windowSize = 2 ** (W - 1);
+  const maxNumber = 2 ** W;
+  const mask = bitMask(W);
+  const shiftBy = BigInt(W);
+  return { windows, windowSize, mask, maxNumber, shiftBy };
+}
+function calcOffsets(n, window, wOpts) {
+  const { windowSize, mask, maxNumber, shiftBy } = wOpts;
+  let wbits = Number(n & mask);
+  let nextN = n >> shiftBy;
+  if (wbits > windowSize) {
+    wbits -= maxNumber;
+    nextN += _1n3;
+  }
+  const offsetStart = window * windowSize;
+  const offset = offsetStart + Math.abs(wbits) - 1;
+  const isZero = wbits === 0;
+  const isNeg = wbits < 0;
+  const isNegF = window % 2 !== 0;
+  const offsetF = offsetStart;
+  return { nextN, offset, isZero, isNeg, isNegF, offsetF };
+}
+function validateMSMPoints(points, c) {
+  if (!Array.isArray(points))
+    throw new Error("array expected");
+  points.forEach((p, i) => {
+    if (!(p instanceof c))
+      throw new Error("invalid point at index " + i);
+  });
+}
+function validateMSMScalars(scalars, field) {
+  if (!Array.isArray(scalars))
+    throw new Error("array of scalars expected");
+  scalars.forEach((s, i) => {
+    if (!field.isValid(s))
+      throw new Error("invalid scalar at index " + i);
+  });
+}
+var pointPrecomputes = /* @__PURE__ */ new WeakMap();
+var pointWindowSizes = /* @__PURE__ */ new WeakMap();
+function getW(P) {
+  return pointWindowSizes.get(P) || 1;
+}
+function assert0(n) {
+  if (n !== _0n3)
+    throw new Error("invalid wNAF");
+}
+function wNAF(c, bits) {
+  return {
+    constTimeNegate: negateCt,
+    hasPrecomputes(elm) {
+      return getW(elm) !== 1;
+    },
+    // non-const time multiplication ladder
+    unsafeLadder(elm, n, p = c.ZERO) {
+      let d = elm;
+      while (n > _0n3) {
+        if (n & _1n3)
+          p = p.add(d);
+        d = d.double();
+        n >>= _1n3;
+      }
+      return p;
+    },
+    /**
+     * Creates a wNAF precomputation window. Used for caching.
+     * Default window size is set by `utils.precompute()` and is equal to 8.
+     * Number of precomputed points depends on the curve size:
+     * 2^(𝑊−1) * (Math.ceil(𝑛 / 𝑊) + 1), where:
+     * - 𝑊 is the window size
+     * - 𝑛 is the bitlength of the curve order.
+     * For a 256-bit curve and window size 8, the number of precomputed points is 128 * 33 = 4224.
+     * @param elm Point instance
+     * @param W window size
+     * @returns precomputed point tables flattened to a single array
+     */
+    precomputeWindow(elm, W) {
+      const { windows, windowSize } = calcWOpts(W, bits);
+      const points = [];
+      let p = elm;
+      let base = p;
+      for (let window = 0; window < windows; window++) {
+        base = p;
+        points.push(base);
+        for (let i = 1; i < windowSize; i++) {
+          base = base.add(p);
+          points.push(base);
+        }
+        p = base.double();
+      }
+      return points;
+    },
+    /**
+     * Implements ec multiplication using precomputed tables and w-ary non-adjacent form.
+     * @param W window size
+     * @param precomputes precomputed tables
+     * @param n scalar (we don't check here, but should be less than curve order)
+     * @returns real and fake (for const-time) points
+     */
+    wNAF(W, precomputes, n) {
+      let p = c.ZERO;
+      let f = c.BASE;
+      const wo = calcWOpts(W, bits);
+      for (let window = 0; window < wo.windows; window++) {
+        const { nextN, offset, isZero, isNeg, isNegF, offsetF } = calcOffsets(n, window, wo);
+        n = nextN;
+        if (isZero) {
+          f = f.add(negateCt(isNegF, precomputes[offsetF]));
+        } else {
+          p = p.add(negateCt(isNeg, precomputes[offset]));
+        }
+      }
+      assert0(n);
+      return { p, f };
+    },
+    /**
+     * Implements ec unsafe (non const-time) multiplication using precomputed tables and w-ary non-adjacent form.
+     * @param W window size
+     * @param precomputes precomputed tables
+     * @param n scalar (we don't check here, but should be less than curve order)
+     * @param acc accumulator point to add result of multiplication
+     * @returns point
+     */
+    wNAFUnsafe(W, precomputes, n, acc = c.ZERO) {
+      const wo = calcWOpts(W, bits);
+      for (let window = 0; window < wo.windows; window++) {
+        if (n === _0n3)
+          break;
+        const { nextN, offset, isZero, isNeg } = calcOffsets(n, window, wo);
+        n = nextN;
+        if (isZero) {
+          continue;
+        } else {
+          const item = precomputes[offset];
+          acc = acc.add(isNeg ? item.negate() : item);
+        }
+      }
+      assert0(n);
+      return acc;
+    },
+    getPrecomputes(W, P, transform2) {
+      let comp = pointPrecomputes.get(P);
+      if (!comp) {
+        comp = this.precomputeWindow(P, W);
+        if (W !== 1) {
+          if (typeof transform2 === "function")
+            comp = transform2(comp);
+          pointPrecomputes.set(P, comp);
+        }
+      }
+      return comp;
+    },
+    wNAFCached(P, n, transform2) {
+      const W = getW(P);
+      return this.wNAF(W, this.getPrecomputes(W, P, transform2), n);
+    },
+    wNAFCachedUnsafe(P, n, transform2, prev) {
+      const W = getW(P);
+      if (W === 1)
+        return this.unsafeLadder(P, n, prev);
+      return this.wNAFUnsafe(W, this.getPrecomputes(W, P, transform2), n, prev);
+    },
+    // We calculate precomputes for elliptic curve point multiplication
+    // using windowed method. This specifies window size and
+    // stores precomputed values. Usually only base point would be precomputed.
+    setWindowSize(P, W) {
+      validateW(W, bits);
+      pointWindowSizes.set(P, W);
+      pointPrecomputes.delete(P);
+    }
+  };
+}
+function mulEndoUnsafe(c, point, k1, k2) {
+  let acc = point;
+  let p1 = c.ZERO;
+  let p2 = c.ZERO;
+  while (k1 > _0n3 || k2 > _0n3) {
+    if (k1 & _1n3)
+      p1 = p1.add(acc);
+    if (k2 & _1n3)
+      p2 = p2.add(acc);
+    acc = acc.double();
+    k1 >>= _1n3;
+    k2 >>= _1n3;
+  }
+  return { p1, p2 };
+}
+function pippenger(c, fieldN, points, scalars) {
+  validateMSMPoints(points, c);
+  validateMSMScalars(scalars, fieldN);
+  const plength = points.length;
+  const slength = scalars.length;
+  if (plength !== slength)
+    throw new Error("arrays of points and scalars must have equal length");
+  const zero = c.ZERO;
+  const wbits = bitLen(BigInt(plength));
+  let windowSize = 1;
+  if (wbits > 12)
+    windowSize = wbits - 3;
+  else if (wbits > 4)
+    windowSize = wbits - 2;
+  else if (wbits > 0)
+    windowSize = 2;
+  const MASK = bitMask(windowSize);
+  const buckets = new Array(Number(MASK) + 1).fill(zero);
+  const lastBits = Math.floor((fieldN.BITS - 1) / windowSize) * windowSize;
+  let sum = zero;
+  for (let i = lastBits; i >= 0; i -= windowSize) {
+    buckets.fill(zero);
+    for (let j = 0; j < slength; j++) {
+      const scalar = scalars[j];
+      const wbits2 = Number(scalar >> BigInt(i) & MASK);
+      buckets[wbits2] = buckets[wbits2].add(points[j]);
+    }
+    let resI = zero;
+    for (let j = buckets.length - 1, sumI = zero; j > 0; j--) {
+      sumI = sumI.add(buckets[j]);
+      resI = resI.add(sumI);
+    }
+    sum = sum.add(resI);
+    if (i !== 0)
+      for (let j = 0; j < windowSize; j++)
+        sum = sum.double();
+  }
+  return sum;
+}
+function createField(order, field) {
+  if (field) {
+    if (field.ORDER !== order)
+      throw new Error("Field.ORDER must match order: Fp == p, Fn == n");
+    validateField(field);
+    return field;
+  } else {
+    return Field(order);
+  }
+}
+function _createCurveFields(type, CURVE, curveOpts = {}) {
+  if (!CURVE || typeof CURVE !== "object")
+    throw new Error(`expected valid ${type} CURVE object`);
+  for (const p of ["p", "n", "h"]) {
+    const val = CURVE[p];
+    if (!(typeof val === "bigint" && val > _0n3))
+      throw new Error(`CURVE.${p} must be positive bigint`);
+  }
+  const Fp = createField(CURVE.p, curveOpts.Fp);
+  const Fn = createField(CURVE.n, curveOpts.Fn);
+  const _b = type === "weierstrass" ? "b" : "d";
+  const params = ["Gx", "Gy", "a", _b];
+  for (const p of params) {
+    if (!Fp.isValid(CURVE[p]))
+      throw new Error(`CURVE.${p} must be valid field element of CURVE.Fp`);
+  }
+  return { Fp, Fn };
+}
+
+// node_modules/@noble/curves/esm/abstract/weierstrass.js
+function validateSigVerOpts(opts) {
+  if (opts.lowS !== void 0)
+    abool("lowS", opts.lowS);
+  if (opts.prehash !== void 0)
+    abool("prehash", opts.prehash);
+}
+var DERErr = class extends Error {
+  constructor(m = "") {
+    super(m);
+  }
+};
+var DER = {
+  // asn.1 DER encoding utils
+  Err: DERErr,
+  // Basic building block is TLV (Tag-Length-Value)
+  _tlv: {
+    encode: (tag, data) => {
+      const { Err: E } = DER;
+      if (tag < 0 || tag > 256)
+        throw new E("tlv.encode: wrong tag");
+      if (data.length & 1)
+        throw new E("tlv.encode: unpadded data");
+      const dataLen = data.length / 2;
+      const len = numberToHexUnpadded(dataLen);
+      if (len.length / 2 & 128)
+        throw new E("tlv.encode: long form length too big");
+      const lenLen = dataLen > 127 ? numberToHexUnpadded(len.length / 2 | 128) : "";
+      const t = numberToHexUnpadded(tag);
+      return t + lenLen + len + data;
+    },
+    // v - value, l - left bytes (unparsed)
+    decode(tag, data) {
+      const { Err: E } = DER;
+      let pos = 0;
+      if (tag < 0 || tag > 256)
+        throw new E("tlv.encode: wrong tag");
+      if (data.length < 2 || data[pos++] !== tag)
+        throw new E("tlv.decode: wrong tlv");
+      const first = data[pos++];
+      const isLong = !!(first & 128);
+      let length = 0;
+      if (!isLong)
+        length = first;
+      else {
+        const lenLen = first & 127;
+        if (!lenLen)
+          throw new E("tlv.decode(long): indefinite length not supported");
+        if (lenLen > 4)
+          throw new E("tlv.decode(long): byte length is too big");
+        const lengthBytes = data.subarray(pos, pos + lenLen);
+        if (lengthBytes.length !== lenLen)
+          throw new E("tlv.decode: length bytes not complete");
+        if (lengthBytes[0] === 0)
+          throw new E("tlv.decode(long): zero leftmost byte");
+        for (const b of lengthBytes)
+          length = length << 8 | b;
+        pos += lenLen;
+        if (length < 128)
+          throw new E("tlv.decode(long): not minimal encoding");
+      }
+      const v = data.subarray(pos, pos + length);
+      if (v.length !== length)
+        throw new E("tlv.decode: wrong value length");
+      return { v, l: data.subarray(pos + length) };
+    }
+  },
+  // https://crypto.stackexchange.com/a/57734 Leftmost bit of first byte is 'negative' flag,
+  // since we always use positive integers here. It must always be empty:
+  // - add zero byte if exists
+  // - if next byte doesn't have a flag, leading zero is not allowed (minimal encoding)
+  _int: {
+    encode(num2) {
+      const { Err: E } = DER;
+      if (num2 < _0n4)
+        throw new E("integer: negative integers are not allowed");
+      let hex = numberToHexUnpadded(num2);
+      if (Number.parseInt(hex[0], 16) & 8)
+        hex = "00" + hex;
+      if (hex.length & 1)
+        throw new E("unexpected DER parsing assertion: unpadded hex");
+      return hex;
+    },
+    decode(data) {
+      const { Err: E } = DER;
+      if (data[0] & 128)
+        throw new E("invalid signature integer: negative");
+      if (data[0] === 0 && !(data[1] & 128))
+        throw new E("invalid signature integer: unnecessary leading zero");
+      return bytesToNumberBE(data);
+    }
+  },
+  toSig(hex) {
+    const { Err: E, _int: int2, _tlv: tlv } = DER;
+    const data = ensureBytes("signature", hex);
+    const { v: seqBytes, l: seqLeftBytes } = tlv.decode(48, data);
+    if (seqLeftBytes.length)
+      throw new E("invalid signature: left bytes after parsing");
+    const { v: rBytes, l: rLeftBytes } = tlv.decode(2, seqBytes);
+    const { v: sBytes, l: sLeftBytes } = tlv.decode(2, rLeftBytes);
+    if (sLeftBytes.length)
+      throw new E("invalid signature: left bytes after parsing");
+    return { r: int2.decode(rBytes), s: int2.decode(sBytes) };
+  },
+  hexFromSig(sig) {
+    const { _tlv: tlv, _int: int2 } = DER;
+    const rs = tlv.encode(2, int2.encode(sig.r));
+    const ss = tlv.encode(2, int2.encode(sig.s));
+    const seq = rs + ss;
+    return tlv.encode(48, seq);
+  }
+};
+var _0n4 = BigInt(0);
+var _1n4 = BigInt(1);
+var _2n2 = BigInt(2);
+var _3n2 = BigInt(3);
+var _4n2 = BigInt(4);
+function _legacyHelperEquat(Fp, a, b) {
+  function weierstrassEquation(x) {
+    const x2 = Fp.sqr(x);
+    const x3 = Fp.mul(x2, x);
+    return Fp.add(Fp.add(x3, Fp.mul(x, a)), b);
+  }
+  return weierstrassEquation;
+}
+function _legacyHelperNormPriv(Fn, allowedPrivateKeyLengths, wrapPrivateKey) {
+  const { BYTES: expected } = Fn;
+  function normPrivateKeyToScalar(key) {
+    let num2;
+    if (typeof key === "bigint") {
+      num2 = key;
+    } else {
+      let bytes = ensureBytes("private key", key);
+      if (allowedPrivateKeyLengths) {
+        if (!allowedPrivateKeyLengths.includes(bytes.length * 2))
+          throw new Error("invalid private key");
+        const padded = new Uint8Array(expected);
+        padded.set(bytes, padded.length - bytes.length);
+        bytes = padded;
+      }
+      try {
+        num2 = Fn.fromBytes(bytes);
+      } catch (error2) {
+        throw new Error(`invalid private key: expected ui8a of size ${expected}, got ${typeof key}`);
+      }
+    }
+    if (wrapPrivateKey)
+      num2 = Fn.create(num2);
+    if (!Fn.isValidNot0(num2))
+      throw new Error("invalid private key: out of range [1..N-1]");
+    return num2;
+  }
+  return normPrivateKeyToScalar;
+}
+function weierstrassN(CURVE, curveOpts = {}) {
+  const { Fp, Fn } = _createCurveFields("weierstrass", CURVE, curveOpts);
+  const { h: cofactor, n: CURVE_ORDER } = CURVE;
+  _validateObject(curveOpts, {}, {
+    allowInfinityPoint: "boolean",
+    clearCofactor: "function",
+    isTorsionFree: "function",
+    fromBytes: "function",
+    toBytes: "function",
+    endo: "object",
+    wrapPrivateKey: "boolean"
+  });
+  const { endo } = curveOpts;
+  if (endo) {
+    if (!Fp.is0(CURVE.a) || typeof endo.beta !== "bigint" || typeof endo.splitScalar !== "function") {
+      throw new Error('invalid endo: expected "beta": bigint and "splitScalar": function');
+    }
+  }
+  function assertCompressionIsSupported() {
+    if (!Fp.isOdd)
+      throw new Error("compression is not supported: Field does not have .isOdd()");
+  }
+  function pointToBytes2(_c, point, isCompressed) {
+    const { x, y } = point.toAffine();
+    const bx = Fp.toBytes(x);
+    abool("isCompressed", isCompressed);
+    if (isCompressed) {
+      assertCompressionIsSupported();
+      const hasEvenY = !Fp.isOdd(y);
+      return concatBytes(pprefix(hasEvenY), bx);
+    } else {
+      return concatBytes(Uint8Array.of(4), bx, Fp.toBytes(y));
+    }
+  }
+  function pointFromBytes(bytes) {
+    abytes(bytes);
+    const L = Fp.BYTES;
+    const LC = L + 1;
+    const LU = 2 * L + 1;
+    const length = bytes.length;
+    const head = bytes[0];
+    const tail = bytes.subarray(1);
+    if (length === LC && (head === 2 || head === 3)) {
+      const x = Fp.fromBytes(tail);
+      if (!Fp.isValid(x))
+        throw new Error("bad point: is not on curve, wrong x");
+      const y2 = weierstrassEquation(x);
+      let y;
+      try {
+        y = Fp.sqrt(y2);
+      } catch (sqrtError) {
+        const err = sqrtError instanceof Error ? ": " + sqrtError.message : "";
+        throw new Error("bad point: is not on curve, sqrt error" + err);
+      }
+      assertCompressionIsSupported();
+      const isYOdd = Fp.isOdd(y);
+      const isHeadOdd = (head & 1) === 1;
+      if (isHeadOdd !== isYOdd)
+        y = Fp.neg(y);
+      return { x, y };
+    } else if (length === LU && head === 4) {
+      const x = Fp.fromBytes(tail.subarray(L * 0, L * 1));
+      const y = Fp.fromBytes(tail.subarray(L * 1, L * 2));
+      if (!isValidXY(x, y))
+        throw new Error("bad point: is not on curve");
+      return { x, y };
+    } else {
+      throw new Error(`bad point: got length ${length}, expected compressed=${LC} or uncompressed=${LU}`);
+    }
+  }
+  const toBytes2 = curveOpts.toBytes || pointToBytes2;
+  const fromBytes = curveOpts.fromBytes || pointFromBytes;
+  const weierstrassEquation = _legacyHelperEquat(Fp, CURVE.a, CURVE.b);
+  function isValidXY(x, y) {
+    const left = Fp.sqr(y);
+    const right = weierstrassEquation(x);
+    return Fp.eql(left, right);
+  }
+  if (!isValidXY(CURVE.Gx, CURVE.Gy))
+    throw new Error("bad curve params: generator point");
+  const _4a3 = Fp.mul(Fp.pow(CURVE.a, _3n2), _4n2);
+  const _27b2 = Fp.mul(Fp.sqr(CURVE.b), BigInt(27));
+  if (Fp.is0(Fp.add(_4a3, _27b2)))
+    throw new Error("bad curve params: a or b");
+  function acoord(title, n, banZero = false) {
+    if (!Fp.isValid(n) || banZero && Fp.is0(n))
+      throw new Error(`bad point coordinate ${title}`);
+    return n;
+  }
+  function aprjpoint(other) {
+    if (!(other instanceof Point2))
+      throw new Error("ProjectivePoint expected");
+  }
+  const toAffineMemo = memoized((p, iz) => {
+    const { px: x, py: y, pz: z } = p;
+    if (Fp.eql(z, Fp.ONE))
+      return { x, y };
+    const is0 = p.is0();
+    if (iz == null)
+      iz = is0 ? Fp.ONE : Fp.inv(z);
+    const ax = Fp.mul(x, iz);
+    const ay = Fp.mul(y, iz);
+    const zz = Fp.mul(z, iz);
+    if (is0)
+      return { x: Fp.ZERO, y: Fp.ZERO };
+    if (!Fp.eql(zz, Fp.ONE))
+      throw new Error("invZ was invalid");
+    return { x: ax, y: ay };
+  });
+  const assertValidMemo = memoized((p) => {
+    if (p.is0()) {
+      if (curveOpts.allowInfinityPoint && !Fp.is0(p.py))
+        return;
+      throw new Error("bad point: ZERO");
+    }
+    const { x, y } = p.toAffine();
+    if (!Fp.isValid(x) || !Fp.isValid(y))
+      throw new Error("bad point: x or y not field elements");
+    if (!isValidXY(x, y))
+      throw new Error("bad point: equation left != right");
+    if (!p.isTorsionFree())
+      throw new Error("bad point: not in prime-order subgroup");
+    return true;
+  });
+  function finishEndo(endoBeta, k1p, k2p, k1neg, k2neg) {
+    k2p = new Point2(Fp.mul(k2p.px, endoBeta), k2p.py, k2p.pz);
+    k1p = negateCt(k1neg, k1p);
+    k2p = negateCt(k2neg, k2p);
+    return k1p.add(k2p);
+  }
+  class Point2 {
+    /** Does NOT validate if the point is valid. Use `.assertValidity()`. */
+    constructor(px, py, pz) {
+      this.px = acoord("x", px);
+      this.py = acoord("y", py, true);
+      this.pz = acoord("z", pz);
+      Object.freeze(this);
+    }
+    /** Does NOT validate if the point is valid. Use `.assertValidity()`. */
+    static fromAffine(p) {
+      const { x, y } = p || {};
+      if (!p || !Fp.isValid(x) || !Fp.isValid(y))
+        throw new Error("invalid affine point");
+      if (p instanceof Point2)
+        throw new Error("projective point not allowed");
+      if (Fp.is0(x) && Fp.is0(y))
+        return Point2.ZERO;
+      return new Point2(x, y, Fp.ONE);
+    }
+    get x() {
+      return this.toAffine().x;
+    }
+    get y() {
+      return this.toAffine().y;
+    }
+    static normalizeZ(points) {
+      return normalizeZ(Point2, "pz", points);
+    }
+    static fromBytes(bytes) {
+      abytes(bytes);
+      return Point2.fromHex(bytes);
+    }
+    /** Converts hash string or Uint8Array to Point. */
+    static fromHex(hex) {
+      const P = Point2.fromAffine(fromBytes(ensureBytes("pointHex", hex)));
+      P.assertValidity();
+      return P;
+    }
+    /** Multiplies generator point by privateKey. */
+    static fromPrivateKey(privateKey) {
+      const normPrivateKeyToScalar = _legacyHelperNormPriv(Fn, curveOpts.allowedPrivateKeyLengths, curveOpts.wrapPrivateKey);
+      return Point2.BASE.multiply(normPrivateKeyToScalar(privateKey));
+    }
+    /** Multiscalar Multiplication */
+    static msm(points, scalars) {
+      return pippenger(Point2, Fn, points, scalars);
+    }
+    /**
+     *
+     * @param windowSize
+     * @param isLazy true will defer table computation until the first multiplication
+     * @returns
+     */
+    precompute(windowSize = 8, isLazy = true) {
+      wnaf.setWindowSize(this, windowSize);
+      if (!isLazy)
+        this.multiply(_3n2);
+      return this;
+    }
+    /** "Private method", don't use it directly */
+    _setWindowSize(windowSize) {
+      this.precompute(windowSize);
+    }
+    // TODO: return `this`
+    /** A point on curve is valid if it conforms to equation. */
+    assertValidity() {
+      assertValidMemo(this);
+    }
+    hasEvenY() {
+      const { y } = this.toAffine();
+      if (!Fp.isOdd)
+        throw new Error("Field doesn't support isOdd");
+      return !Fp.isOdd(y);
+    }
+    /** Compare one point to another. */
+    equals(other) {
+      aprjpoint(other);
+      const { px: X1, py: Y1, pz: Z1 } = this;
+      const { px: X2, py: Y2, pz: Z2 } = other;
+      const U1 = Fp.eql(Fp.mul(X1, Z2), Fp.mul(X2, Z1));
+      const U2 = Fp.eql(Fp.mul(Y1, Z2), Fp.mul(Y2, Z1));
+      return U1 && U2;
+    }
+    /** Flips point to one corresponding to (x, -y) in Affine coordinates. */
+    negate() {
+      return new Point2(this.px, Fp.neg(this.py), this.pz);
+    }
+    // Renes-Costello-Batina exception-free doubling formula.
+    // There is 30% faster Jacobian formula, but it is not complete.
+    // https://eprint.iacr.org/2015/1060, algorithm 3
+    // Cost: 8M + 3S + 3*a + 2*b3 + 15add.
+    double() {
+      const { a, b } = CURVE;
+      const b3 = Fp.mul(b, _3n2);
+      const { px: X1, py: Y1, pz: Z1 } = this;
+      let X3 = Fp.ZERO, Y3 = Fp.ZERO, Z3 = Fp.ZERO;
+      let t0 = Fp.mul(X1, X1);
+      let t1 = Fp.mul(Y1, Y1);
+      let t2 = Fp.mul(Z1, Z1);
+      let t3 = Fp.mul(X1, Y1);
+      t3 = Fp.add(t3, t3);
+      Z3 = Fp.mul(X1, Z1);
+      Z3 = Fp.add(Z3, Z3);
+      X3 = Fp.mul(a, Z3);
+      Y3 = Fp.mul(b3, t2);
+      Y3 = Fp.add(X3, Y3);
+      X3 = Fp.sub(t1, Y3);
+      Y3 = Fp.add(t1, Y3);
+      Y3 = Fp.mul(X3, Y3);
+      X3 = Fp.mul(t3, X3);
+      Z3 = Fp.mul(b3, Z3);
+      t2 = Fp.mul(a, t2);
+      t3 = Fp.sub(t0, t2);
+      t3 = Fp.mul(a, t3);
+      t3 = Fp.add(t3, Z3);
+      Z3 = Fp.add(t0, t0);
+      t0 = Fp.add(Z3, t0);
+      t0 = Fp.add(t0, t2);
+      t0 = Fp.mul(t0, t3);
+      Y3 = Fp.add(Y3, t0);
+      t2 = Fp.mul(Y1, Z1);
+      t2 = Fp.add(t2, t2);
+      t0 = Fp.mul(t2, t3);
+      X3 = Fp.sub(X3, t0);
+      Z3 = Fp.mul(t2, t1);
+      Z3 = Fp.add(Z3, Z3);
+      Z3 = Fp.add(Z3, Z3);
+      return new Point2(X3, Y3, Z3);
+    }
+    // Renes-Costello-Batina exception-free addition formula.
+    // There is 30% faster Jacobian formula, but it is not complete.
+    // https://eprint.iacr.org/2015/1060, algorithm 1
+    // Cost: 12M + 0S + 3*a + 3*b3 + 23add.
+    add(other) {
+      aprjpoint(other);
+      const { px: X1, py: Y1, pz: Z1 } = this;
+      const { px: X2, py: Y2, pz: Z2 } = other;
+      let X3 = Fp.ZERO, Y3 = Fp.ZERO, Z3 = Fp.ZERO;
+      const a = CURVE.a;
+      const b3 = Fp.mul(CURVE.b, _3n2);
+      let t0 = Fp.mul(X1, X2);
+      let t1 = Fp.mul(Y1, Y2);
+      let t2 = Fp.mul(Z1, Z2);
+      let t3 = Fp.add(X1, Y1);
+      let t4 = Fp.add(X2, Y2);
+      t3 = Fp.mul(t3, t4);
+      t4 = Fp.add(t0, t1);
+      t3 = Fp.sub(t3, t4);
+      t4 = Fp.add(X1, Z1);
+      let t5 = Fp.add(X2, Z2);
+      t4 = Fp.mul(t4, t5);
+      t5 = Fp.add(t0, t2);
+      t4 = Fp.sub(t4, t5);
+      t5 = Fp.add(Y1, Z1);
+      X3 = Fp.add(Y2, Z2);
+      t5 = Fp.mul(t5, X3);
+      X3 = Fp.add(t1, t2);
+      t5 = Fp.sub(t5, X3);
+      Z3 = Fp.mul(a, t4);
+      X3 = Fp.mul(b3, t2);
+      Z3 = Fp.add(X3, Z3);
+      X3 = Fp.sub(t1, Z3);
+      Z3 = Fp.add(t1, Z3);
+      Y3 = Fp.mul(X3, Z3);
+      t1 = Fp.add(t0, t0);
+      t1 = Fp.add(t1, t0);
+      t2 = Fp.mul(a, t2);
+      t4 = Fp.mul(b3, t4);
+      t1 = Fp.add(t1, t2);
+      t2 = Fp.sub(t0, t2);
+      t2 = Fp.mul(a, t2);
+      t4 = Fp.add(t4, t2);
+      t0 = Fp.mul(t1, t4);
+      Y3 = Fp.add(Y3, t0);
+      t0 = Fp.mul(t5, t4);
+      X3 = Fp.mul(t3, X3);
+      X3 = Fp.sub(X3, t0);
+      t0 = Fp.mul(t3, t1);
+      Z3 = Fp.mul(t5, Z3);
+      Z3 = Fp.add(Z3, t0);
+      return new Point2(X3, Y3, Z3);
+    }
+    subtract(other) {
+      return this.add(other.negate());
+    }
+    is0() {
+      return this.equals(Point2.ZERO);
+    }
+    /**
+     * Constant time multiplication.
+     * Uses wNAF method. Windowed method may be 10% faster,
+     * but takes 2x longer to generate and consumes 2x memory.
+     * Uses precomputes when available.
+     * Uses endomorphism for Koblitz curves.
+     * @param scalar by which the point would be multiplied
+     * @returns New point
+     */
+    multiply(scalar) {
+      const { endo: endo2 } = curveOpts;
+      if (!Fn.isValidNot0(scalar))
+        throw new Error("invalid scalar: out of range");
+      let point, fake;
+      const mul = (n) => wnaf.wNAFCached(this, n, Point2.normalizeZ);
+      if (endo2) {
+        const { k1neg, k1, k2neg, k2 } = endo2.splitScalar(scalar);
+        const { p: k1p, f: k1f } = mul(k1);
+        const { p: k2p, f: k2f } = mul(k2);
+        fake = k1f.add(k2f);
+        point = finishEndo(endo2.beta, k1p, k2p, k1neg, k2neg);
+      } else {
+        const { p, f } = mul(scalar);
+        point = p;
+        fake = f;
+      }
+      return Point2.normalizeZ([point, fake])[0];
+    }
+    /**
+     * Non-constant-time multiplication. Uses double-and-add algorithm.
+     * It's faster, but should only be used when you don't care about
+     * an exposed private key e.g. sig verification, which works over *public* keys.
+     */
+    multiplyUnsafe(sc) {
+      const { endo: endo2 } = curveOpts;
+      const p = this;
+      if (!Fn.isValid(sc))
+        throw new Error("invalid scalar: out of range");
+      if (sc === _0n4 || p.is0())
+        return Point2.ZERO;
+      if (sc === _1n4)
+        return p;
+      if (wnaf.hasPrecomputes(this))
+        return this.multiply(sc);
+      if (endo2) {
+        const { k1neg, k1, k2neg, k2 } = endo2.splitScalar(sc);
+        const { p1, p2 } = mulEndoUnsafe(Point2, p, k1, k2);
+        return finishEndo(endo2.beta, p1, p2, k1neg, k2neg);
+      } else {
+        return wnaf.wNAFCachedUnsafe(p, sc);
+      }
+    }
+    multiplyAndAddUnsafe(Q, a, b) {
+      const sum = this.multiplyUnsafe(a).add(Q.multiplyUnsafe(b));
+      return sum.is0() ? void 0 : sum;
+    }
+    /**
+     * Converts Projective point to affine (x, y) coordinates.
+     * @param invertedZ Z^-1 (inverted zero) - optional, precomputation is useful for invertBatch
+     */
+    toAffine(invertedZ) {
+      return toAffineMemo(this, invertedZ);
+    }
+    /**
+     * Checks whether Point is free of torsion elements (is in prime subgroup).
+     * Always torsion-free for cofactor=1 curves.
+     */
+    isTorsionFree() {
+      const { isTorsionFree } = curveOpts;
+      if (cofactor === _1n4)
+        return true;
+      if (isTorsionFree)
+        return isTorsionFree(Point2, this);
+      return wnaf.wNAFCachedUnsafe(this, CURVE_ORDER).is0();
+    }
+    clearCofactor() {
+      const { clearCofactor } = curveOpts;
+      if (cofactor === _1n4)
+        return this;
+      if (clearCofactor)
+        return clearCofactor(Point2, this);
+      return this.multiplyUnsafe(cofactor);
+    }
+    toBytes(isCompressed = true) {
+      abool("isCompressed", isCompressed);
+      this.assertValidity();
+      return toBytes2(Point2, this, isCompressed);
+    }
+    /** @deprecated use `toBytes` */
+    toRawBytes(isCompressed = true) {
+      return this.toBytes(isCompressed);
+    }
+    toHex(isCompressed = true) {
+      return bytesToHex(this.toBytes(isCompressed));
+    }
+    toString() {
+      return `<Point ${this.is0() ? "ZERO" : this.toHex()}>`;
+    }
+  }
+  Point2.BASE = new Point2(CURVE.Gx, CURVE.Gy, Fp.ONE);
+  Point2.ZERO = new Point2(Fp.ZERO, Fp.ONE, Fp.ZERO);
+  Point2.Fp = Fp;
+  Point2.Fn = Fn;
+  const bits = Fn.BITS;
+  const wnaf = wNAF(Point2, curveOpts.endo ? Math.ceil(bits / 2) : bits);
+  return Point2;
+}
+function pprefix(hasEvenY) {
+  return Uint8Array.of(hasEvenY ? 2 : 3);
+}
+function ecdsa(Point2, ecdsaOpts, curveOpts = {}) {
+  _validateObject(ecdsaOpts, { hash: "function" }, {
+    hmac: "function",
+    lowS: "boolean",
+    randomBytes: "function",
+    bits2int: "function",
+    bits2int_modN: "function"
+  });
+  const randomBytes_ = ecdsaOpts.randomBytes || randomBytes;
+  const hmac_ = ecdsaOpts.hmac || ((key, ...msgs) => hmac(ecdsaOpts.hash, key, concatBytes(...msgs)));
+  const { Fp, Fn } = Point2;
+  const { ORDER: CURVE_ORDER, BITS: fnBits } = Fn;
+  function isBiggerThanHalfOrder(number3) {
+    const HALF = CURVE_ORDER >> _1n4;
+    return number3 > HALF;
+  }
+  function normalizeS(s) {
+    return isBiggerThanHalfOrder(s) ? Fn.neg(s) : s;
+  }
+  function aValidRS(title, num2) {
+    if (!Fn.isValidNot0(num2))
+      throw new Error(`invalid signature ${title}: out of range 1..CURVE.n`);
+  }
+  class Signature {
+    constructor(r, s, recovery) {
+      aValidRS("r", r);
+      aValidRS("s", s);
+      this.r = r;
+      this.s = s;
+      if (recovery != null)
+        this.recovery = recovery;
+      Object.freeze(this);
+    }
+    // pair (bytes of r, bytes of s)
+    static fromCompact(hex) {
+      const L = Fn.BYTES;
+      const b = ensureBytes("compactSignature", hex, L * 2);
+      return new Signature(Fn.fromBytes(b.subarray(0, L)), Fn.fromBytes(b.subarray(L, L * 2)));
+    }
+    // DER encoded ECDSA signature
+    // https://bitcoin.stackexchange.com/questions/57644/what-are-the-parts-of-a-bitcoin-transaction-input-script
+    static fromDER(hex) {
+      const { r, s } = DER.toSig(ensureBytes("DER", hex));
+      return new Signature(r, s);
+    }
+    /**
+     * @todo remove
+     * @deprecated
+     */
+    assertValidity() {
+    }
+    addRecoveryBit(recovery) {
+      return new Signature(this.r, this.s, recovery);
+    }
+    // ProjPointType<bigint>
+    recoverPublicKey(msgHash) {
+      const FIELD_ORDER = Fp.ORDER;
+      const { r, s, recovery: rec } = this;
+      if (rec == null || ![0, 1, 2, 3].includes(rec))
+        throw new Error("recovery id invalid");
+      const hasCofactor = CURVE_ORDER * _2n2 < FIELD_ORDER;
+      if (hasCofactor && rec > 1)
+        throw new Error("recovery id is ambiguous for h>1 curve");
+      const radj = rec === 2 || rec === 3 ? r + CURVE_ORDER : r;
+      if (!Fp.isValid(radj))
+        throw new Error("recovery id 2 or 3 invalid");
+      const x = Fp.toBytes(radj);
+      const R = Point2.fromHex(concatBytes(pprefix((rec & 1) === 0), x));
+      const ir = Fn.inv(radj);
+      const h = bits2int_modN(ensureBytes("msgHash", msgHash));
+      const u1 = Fn.create(-h * ir);
+      const u2 = Fn.create(s * ir);
+      const Q = Point2.BASE.multiplyUnsafe(u1).add(R.multiplyUnsafe(u2));
+      if (Q.is0())
+        throw new Error("point at infinify");
+      Q.assertValidity();
+      return Q;
+    }
+    // Signatures should be low-s, to prevent malleability.
+    hasHighS() {
+      return isBiggerThanHalfOrder(this.s);
+    }
+    normalizeS() {
+      return this.hasHighS() ? new Signature(this.r, Fn.neg(this.s), this.recovery) : this;
+    }
+    toBytes(format) {
+      if (format === "compact")
+        return concatBytes(Fn.toBytes(this.r), Fn.toBytes(this.s));
+      if (format === "der")
+        return hexToBytes(DER.hexFromSig(this));
+      throw new Error("invalid format");
+    }
+    // DER-encoded
+    toDERRawBytes() {
+      return this.toBytes("der");
+    }
+    toDERHex() {
+      return bytesToHex(this.toBytes("der"));
+    }
+    // padded bytes of r, then padded bytes of s
+    toCompactRawBytes() {
+      return this.toBytes("compact");
+    }
+    toCompactHex() {
+      return bytesToHex(this.toBytes("compact"));
+    }
+  }
+  const normPrivateKeyToScalar = _legacyHelperNormPriv(Fn, curveOpts.allowedPrivateKeyLengths, curveOpts.wrapPrivateKey);
+  const utils = {
+    isValidPrivateKey(privateKey) {
+      try {
+        normPrivateKeyToScalar(privateKey);
+        return true;
+      } catch (error2) {
+        return false;
+      }
+    },
+    normPrivateKeyToScalar,
+    /**
+     * Produces cryptographically secure private key from random of size
+     * (groupLen + ceil(groupLen / 2)) with modulo bias being negligible.
+     */
+    randomPrivateKey: () => {
+      const n = CURVE_ORDER;
+      return mapHashToField(randomBytes_(getMinHashLength(n)), n);
+    },
+    precompute(windowSize = 8, point = Point2.BASE) {
+      return point.precompute(windowSize, false);
+    }
+  };
+  function getPublicKey(privateKey, isCompressed = true) {
+    return Point2.fromPrivateKey(privateKey).toBytes(isCompressed);
+  }
+  function isProbPub(item) {
+    if (typeof item === "bigint")
+      return false;
+    if (item instanceof Point2)
+      return true;
+    const arr = ensureBytes("key", item);
+    const length = arr.length;
+    const L = Fp.BYTES;
+    const LC = L + 1;
+    const LU = 2 * L + 1;
+    if (curveOpts.allowedPrivateKeyLengths || Fn.BYTES === LC) {
+      return void 0;
+    } else {
+      return length === LC || length === LU;
+    }
+  }
+  function getSharedSecret(privateA, publicB, isCompressed = true) {
+    if (isProbPub(privateA) === true)
+      throw new Error("first arg must be private key");
+    if (isProbPub(publicB) === false)
+      throw new Error("second arg must be public key");
+    const b = Point2.fromHex(publicB);
+    return b.multiply(normPrivateKeyToScalar(privateA)).toBytes(isCompressed);
+  }
+  const bits2int = ecdsaOpts.bits2int || function(bytes) {
+    if (bytes.length > 8192)
+      throw new Error("input is too large");
+    const num2 = bytesToNumberBE(bytes);
+    const delta = bytes.length * 8 - fnBits;
+    return delta > 0 ? num2 >> BigInt(delta) : num2;
+  };
+  const bits2int_modN = ecdsaOpts.bits2int_modN || function(bytes) {
+    return Fn.create(bits2int(bytes));
+  };
+  const ORDER_MASK = bitMask(fnBits);
+  function int2octets(num2) {
+    aInRange("num < 2^" + fnBits, num2, _0n4, ORDER_MASK);
+    return Fn.toBytes(num2);
+  }
+  function prepSig(msgHash, privateKey, opts = defaultSigOpts) {
+    if (["recovered", "canonical"].some((k) => k in opts))
+      throw new Error("sign() legacy options not supported");
+    const { hash } = ecdsaOpts;
+    let { lowS, prehash, extraEntropy: ent } = opts;
+    if (lowS == null)
+      lowS = true;
+    msgHash = ensureBytes("msgHash", msgHash);
+    validateSigVerOpts(opts);
+    if (prehash)
+      msgHash = ensureBytes("prehashed msgHash", hash(msgHash));
+    const h1int = bits2int_modN(msgHash);
+    const d = normPrivateKeyToScalar(privateKey);
+    const seedArgs = [int2octets(d), int2octets(h1int)];
+    if (ent != null && ent !== false) {
+      const e = ent === true ? randomBytes_(Fp.BYTES) : ent;
+      seedArgs.push(ensureBytes("extraEntropy", e));
+    }
+    const seed = concatBytes(...seedArgs);
+    const m = h1int;
+    function k2sig(kBytes) {
+      const k = bits2int(kBytes);
+      if (!Fn.isValidNot0(k))
+        return;
+      const ik = Fn.inv(k);
+      const q = Point2.BASE.multiply(k).toAffine();
+      const r = Fn.create(q.x);
+      if (r === _0n4)
+        return;
+      const s = Fn.create(ik * Fn.create(m + r * d));
+      if (s === _0n4)
+        return;
+      let recovery = (q.x === r ? 0 : 2) | Number(q.y & _1n4);
+      let normS = s;
+      if (lowS && isBiggerThanHalfOrder(s)) {
+        normS = normalizeS(s);
+        recovery ^= 1;
+      }
+      return new Signature(r, normS, recovery);
+    }
+    return { seed, k2sig };
+  }
+  const defaultSigOpts = { lowS: ecdsaOpts.lowS, prehash: false };
+  const defaultVerOpts = { lowS: ecdsaOpts.lowS, prehash: false };
+  function sign(msgHash, privKey, opts = defaultSigOpts) {
+    const { seed, k2sig } = prepSig(msgHash, privKey, opts);
+    const drbg = createHmacDrbg(ecdsaOpts.hash.outputLen, Fn.BYTES, hmac_);
+    return drbg(seed, k2sig);
+  }
+  Point2.BASE.precompute(8);
+  function verify(signature, msgHash, publicKey, opts = defaultVerOpts) {
+    const sg = signature;
+    msgHash = ensureBytes("msgHash", msgHash);
+    publicKey = ensureBytes("publicKey", publicKey);
+    validateSigVerOpts(opts);
+    const { lowS, prehash, format } = opts;
+    if ("strict" in opts)
+      throw new Error("options.strict was renamed to lowS");
+    if (format !== void 0 && !["compact", "der", "js"].includes(format))
+      throw new Error('format must be "compact", "der" or "js"');
+    const isHex = typeof sg === "string" || isBytes(sg);
+    const isObj = !isHex && !format && typeof sg === "object" && sg !== null && typeof sg.r === "bigint" && typeof sg.s === "bigint";
+    if (!isHex && !isObj)
+      throw new Error("invalid signature, expected Uint8Array, hex string or Signature instance");
+    let _sig = void 0;
+    let P;
+    try {
+      if (isObj) {
+        if (format === void 0 || format === "js") {
+          _sig = new Signature(sg.r, sg.s);
+        } else {
+          throw new Error("invalid format");
+        }
+      }
+      if (isHex) {
+        try {
+          if (format !== "compact")
+            _sig = Signature.fromDER(sg);
+        } catch (derError) {
+          if (!(derError instanceof DER.Err))
+            throw derError;
+        }
+        if (!_sig && format !== "der")
+          _sig = Signature.fromCompact(sg);
+      }
+      P = Point2.fromHex(publicKey);
+    } catch (error2) {
+      return false;
+    }
+    if (!_sig)
+      return false;
+    if (lowS && _sig.hasHighS())
+      return false;
+    if (prehash)
+      msgHash = ecdsaOpts.hash(msgHash);
+    const { r, s } = _sig;
+    const h = bits2int_modN(msgHash);
+    const is = Fn.inv(s);
+    const u1 = Fn.create(h * is);
+    const u2 = Fn.create(r * is);
+    const R = Point2.BASE.multiplyUnsafe(u1).add(P.multiplyUnsafe(u2));
+    if (R.is0())
+      return false;
+    const v = Fn.create(R.x);
+    return v === r;
+  }
+  return Object.freeze({
+    getPublicKey,
+    getSharedSecret,
+    sign,
+    verify,
+    utils,
+    Point: Point2,
+    Signature
+  });
+}
+function _weierstrass_legacy_opts_to_new(c) {
+  const CURVE = {
+    a: c.a,
+    b: c.b,
+    p: c.Fp.ORDER,
+    n: c.n,
+    h: c.h,
+    Gx: c.Gx,
+    Gy: c.Gy
+  };
+  const Fp = c.Fp;
+  const Fn = Field(CURVE.n, c.nBitLength);
+  const curveOpts = {
+    Fp,
+    Fn,
+    allowedPrivateKeyLengths: c.allowedPrivateKeyLengths,
+    allowInfinityPoint: c.allowInfinityPoint,
+    endo: c.endo,
+    wrapPrivateKey: c.wrapPrivateKey,
+    isTorsionFree: c.isTorsionFree,
+    clearCofactor: c.clearCofactor,
+    fromBytes: c.fromBytes,
+    toBytes: c.toBytes
+  };
+  return { CURVE, curveOpts };
+}
+function _ecdsa_legacy_opts_to_new(c) {
+  const { CURVE, curveOpts } = _weierstrass_legacy_opts_to_new(c);
+  const ecdsaOpts = {
+    hash: c.hash,
+    hmac: c.hmac,
+    randomBytes: c.randomBytes,
+    lowS: c.lowS,
+    bits2int: c.bits2int,
+    bits2int_modN: c.bits2int_modN
+  };
+  return { CURVE, curveOpts, ecdsaOpts };
+}
+function _ecdsa_new_output_to_legacy(c, ecdsa2) {
+  return Object.assign({}, ecdsa2, {
+    ProjectivePoint: ecdsa2.Point,
+    CURVE: c
+  });
+}
+function weierstrass(c) {
+  const { CURVE, curveOpts, ecdsaOpts } = _ecdsa_legacy_opts_to_new(c);
+  const Point2 = weierstrassN(CURVE, curveOpts);
+  const signs = ecdsa(Point2, ecdsaOpts, curveOpts);
+  return _ecdsa_new_output_to_legacy(c, signs);
+}
+
+// node_modules/@noble/curves/esm/_shortw_utils.js
+function createCurve(curveDef, defHash) {
+  const create = (hash) => weierstrass({ ...curveDef, hash });
+  return { ...create(defHash), create };
+}
+
+// node_modules/@noble/curves/esm/secp256k1.js
+var secp256k1_CURVE = {
+  p: BigInt("0xfffffffffffffffffffffffffffffffffffffffffffffffffffffffefffffc2f"),
+  n: BigInt("0xfffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141"),
+  h: BigInt(1),
+  a: BigInt(0),
+  b: BigInt(7),
+  Gx: BigInt("0x79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798"),
+  Gy: BigInt("0x483ada7726a3c4655da4fbfc0e1108a8fd17b448a68554199c47d08ffb10d4b8")
+};
+var _0n5 = BigInt(0);
+var _1n5 = BigInt(1);
+var _2n3 = BigInt(2);
+var divNearest = (a, b) => (a + b / _2n3) / b;
+function sqrtMod(y) {
+  const P = secp256k1_CURVE.p;
+  const _3n3 = BigInt(3), _6n = BigInt(6), _11n = BigInt(11), _22n = BigInt(22);
+  const _23n = BigInt(23), _44n = BigInt(44), _88n = BigInt(88);
+  const b2 = y * y * y % P;
+  const b3 = b2 * b2 * y % P;
+  const b6 = pow2(b3, _3n3, P) * b3 % P;
+  const b9 = pow2(b6, _3n3, P) * b3 % P;
+  const b11 = pow2(b9, _2n3, P) * b2 % P;
+  const b22 = pow2(b11, _11n, P) * b11 % P;
+  const b44 = pow2(b22, _22n, P) * b22 % P;
+  const b88 = pow2(b44, _44n, P) * b44 % P;
+  const b176 = pow2(b88, _88n, P) * b88 % P;
+  const b220 = pow2(b176, _44n, P) * b44 % P;
+  const b223 = pow2(b220, _3n3, P) * b3 % P;
+  const t1 = pow2(b223, _23n, P) * b22 % P;
+  const t2 = pow2(t1, _6n, P) * b2 % P;
+  const root = pow2(t2, _2n3, P);
+  if (!Fpk1.eql(Fpk1.sqr(root), y))
+    throw new Error("Cannot find square root");
+  return root;
+}
+var Fpk1 = Field(secp256k1_CURVE.p, void 0, void 0, { sqrt: sqrtMod });
+var secp256k1 = createCurve({
+  ...secp256k1_CURVE,
+  Fp: Fpk1,
+  lowS: true,
+  // Allow only low-S signatures by default in sign() and verify()
+  endo: {
+    // Endomorphism, see above
+    beta: BigInt("0x7ae96a2b657c07106e64479eac3434e99cf0497512f58995c1396c28719501ee"),
+    splitScalar: (k) => {
+      const n = secp256k1_CURVE.n;
+      const a1 = BigInt("0x3086d221a7d46bcde86c90e49284eb15");
+      const b1 = -_1n5 * BigInt("0xe4437ed6010e88286f547fa90abfe4c3");
+      const a2 = BigInt("0x114ca50f7a8e2f3f657c1108d9d44cfd8");
+      const b2 = a1;
+      const POW_2_128 = BigInt("0x100000000000000000000000000000000");
+      const c1 = divNearest(b2 * k, n);
+      const c2 = divNearest(-b1 * k, n);
+      let k1 = mod(k - c1 * a1 - c2 * a2, n);
+      let k2 = mod(-c1 * b1 - c2 * b2, n);
+      const k1neg = k1 > POW_2_128;
+      const k2neg = k2 > POW_2_128;
+      if (k1neg)
+        k1 = n - k1;
+      if (k2neg)
+        k2 = n - k2;
+      if (k1 > POW_2_128 || k2 > POW_2_128) {
+        throw new Error("splitScalar: Endomorphism failed, k=" + k);
+      }
+      return { k1neg, k1, k2neg, k2 };
+    }
+  }
+}, sha256);
+var TAGGED_HASH_PREFIXES = {};
+function taggedHash(tag, ...messages) {
+  let tagP = TAGGED_HASH_PREFIXES[tag];
+  if (tagP === void 0) {
+    const tagH = sha256(Uint8Array.from(tag, (c) => c.charCodeAt(0)));
+    tagP = concatBytes(tagH, tagH);
+    TAGGED_HASH_PREFIXES[tag] = tagP;
+  }
+  return sha256(concatBytes(tagP, ...messages));
+}
+var pointToBytes = (point) => point.toBytes(true).slice(1);
+var numTo32b = (n) => numberToBytesBE(n, 32);
+var modP = (x) => mod(x, secp256k1_CURVE.p);
+var modN = (x) => mod(x, secp256k1_CURVE.n);
+var Point = /* @__PURE__ */ (() => secp256k1.Point)();
+var hasEven = (y) => y % _2n3 === _0n5;
+function schnorrGetExtPubKey(priv) {
+  let d_ = secp256k1.utils.normPrivateKeyToScalar(priv);
+  let p = Point.fromPrivateKey(d_);
+  const scalar = hasEven(p.y) ? d_ : modN(-d_);
+  return { scalar, bytes: pointToBytes(p) };
+}
+function lift_x(x) {
+  aInRange("x", x, _1n5, secp256k1_CURVE.p);
+  const xx = modP(x * x);
+  const c = modP(xx * x + BigInt(7));
+  let y = sqrtMod(c);
+  if (!hasEven(y))
+    y = modP(-y);
+  const p = Point.fromAffine({ x, y });
+  p.assertValidity();
+  return p;
+}
+var num = bytesToNumberBE;
+function challenge(...args2) {
+  return modN(num(taggedHash("BIP0340/challenge", ...args2)));
+}
+function schnorrGetPublicKey(privateKey) {
+  return schnorrGetExtPubKey(privateKey).bytes;
+}
+function schnorrSign(message, privateKey, auxRand = randomBytes(32)) {
+  const m = ensureBytes("message", message);
+  const { bytes: px, scalar: d } = schnorrGetExtPubKey(privateKey);
+  const a = ensureBytes("auxRand", auxRand, 32);
+  const t = numTo32b(d ^ num(taggedHash("BIP0340/aux", a)));
+  const rand = taggedHash("BIP0340/nonce", t, px, m);
+  const k_ = modN(num(rand));
+  if (k_ === _0n5)
+    throw new Error("sign failed: k is zero");
+  const { bytes: rx, scalar: k } = schnorrGetExtPubKey(k_);
+  const e = challenge(rx, px, m);
+  const sig = new Uint8Array(64);
+  sig.set(rx, 0);
+  sig.set(numTo32b(modN(k + e * d)), 32);
+  if (!schnorrVerify(sig, m, px))
+    throw new Error("sign: Invalid signature produced");
+  return sig;
+}
+function schnorrVerify(signature, message, publicKey) {
+  const sig = ensureBytes("signature", signature, 64);
+  const m = ensureBytes("message", message);
+  const pub = ensureBytes("publicKey", publicKey, 32);
+  try {
+    const P = lift_x(num(pub));
+    const r = num(sig.subarray(0, 32));
+    if (!inRange(r, _1n5, secp256k1_CURVE.p))
+      return false;
+    const s = num(sig.subarray(32, 64));
+    if (!inRange(s, _1n5, secp256k1_CURVE.n))
+      return false;
+    const e = challenge(numTo32b(r), pointToBytes(P), m);
+    const R = Point.BASE.multiplyUnsafe(s).add(P.multiplyUnsafe(modN(-e)));
+    const { x, y } = R.toAffine();
+    if (R.is0() || !hasEven(y) || x !== r)
+      return false;
+    return true;
+  } catch (error2) {
+    return false;
+  }
+}
+var schnorr = /* @__PURE__ */ (() => ({
+  getPublicKey: schnorrGetPublicKey,
+  sign: schnorrSign,
+  verify: schnorrVerify,
+  utils: {
+    randomPrivateKey: secp256k1.utils.randomPrivateKey,
+    lift_x,
+    pointToBytes,
+    numberToBytesBE,
+    bytesToNumberBE,
+    taggedHash,
+    mod
+  }
+}))();
+
+// node_modules/@estiva-app/protocol/dist/owner.js
+var HEX64 = /^[0-9a-f]{64}$/;
+var HEX128 = /^[0-9a-f]{128}$/;
+function ownerOf(event) {
+  const agent = event.pubkey;
+  if (!agent || !HEX64.test(agent))
+    return void 0;
+  for (const tag of event.tags ?? []) {
+    if (tag[0] !== "auth")
+      continue;
+    const [, owner, conditions, sig] = tag;
+    if (!owner || !HEX64.test(owner) || owner === agent || conditions !== "" || !sig || !HEX128.test(sig))
+      continue;
+    if (verified(agent, owner, sig))
+      return owner;
+  }
+  return void 0;
+}
+var checked = /* @__PURE__ */ new Map();
+var CHECKED_MAX = 1024;
+function verified(agent, owner, sig) {
+  const key = `${agent}:${owner}:${sig}`;
+  const known = checked.get(key);
+  if (known !== void 0)
+    return known;
+  let ok = false;
+  try {
+    ok = schnorr.verify(hexToBytes(sig), sha2562(utf8ToBytes(`nostr:agent-auth:${agent}:`)), hexToBytes(owner));
+  } catch {
+  }
+  if (checked.size >= CHECKED_MAX)
+    checked.clear();
+  checked.set(key, ok);
+  return ok;
+}
+
 // node_modules/@estiva-app/protocol/dist/events.js
 var KIND = {
   PROFILE: 0,
@@ -17163,7 +19091,13 @@ function parseProfile(event) {
   try {
     const meta2 = JSON.parse(event.content);
     const str2 = (value) => typeof value === "string" && value ? value : void 0;
-    return { displayName: str2(meta2.display_name) ?? str2(meta2.name), picture: str2(meta2.picture), ...meta2.bot === true ? { bot: true } : {} };
+    const owner = meta2.bot === true ? ownerOf(event) : void 0;
+    return {
+      displayName: str2(meta2.display_name) ?? str2(meta2.name),
+      picture: str2(meta2.picture),
+      ...meta2.bot === true ? { bot: true } : {},
+      ...owner ? { owner } : {}
+    };
   } catch {
     return {};
   }
@@ -17394,6 +19328,12 @@ function isRelayBusyResponse(status2, text2) {
     return false;
   return error2 !== "query timed out";
 }
+function isRateLimitedRefusal(result) {
+  return !result.ok && (result.reason ?? "").trim().startsWith("rate-limited:");
+}
+function isReplayRefusal(status2, text2) {
+  return status2 === 401 && /nip-98: replay detected/i.test(text2);
+}
 function retryAfterMsOf(header) {
   if (!header || !/^\d+$/.test(header.trim()))
     return void 0;
@@ -17411,8 +19351,16 @@ var BUSY_RETRY_DELAYS_MS = [1e3, 2e3, 4e3];
 async function retryWhileBusy(send, delaysMs = BUSY_RETRY_DELAYS_MS) {
   const budget = delaysMs.reduce((sum, delay) => sum + delay, 0);
   let waited = 0;
-  for (const delay of delaysMs) {
+  let resent = false;
+  const ask = async () => {
     const answer = await send();
+    if (resent || !isReplayRefusal(answer.status, answer.text))
+      return answer;
+    resent = true;
+    return send();
+  };
+  for (const delay of delaysMs) {
+    const answer = await ask();
     if (!isRelayBusyResponse(answer.status, answer.text))
       return answer;
     const floor = answer.retryAfterMs ?? delay / 2;
@@ -17423,8 +19371,13 @@ async function retryWhileBusy(send, delaysMs = BUSY_RETRY_DELAYS_MS) {
     waited += wait;
     await new Promise((resolve3) => setTimeout(resolve3, wait));
   }
-  return send();
+  return ask();
 }
+function rateLimitHintMs(reason) {
+  const named = /retry in (\d+)\s*s/i.exec(reason);
+  return named ? Number(named[1]) * 1e3 : void 0;
+}
+var RATE_LIMITED_WRITE_STEP_MS = 5e3;
 var MERGE_WINDOW_LOST_MS = 1e3;
 var mergeable = (filter) => !("#h" in filter) && matcherOf(filter) !== null;
 function byFolder(filters) {
@@ -17643,6 +19596,46 @@ var Relay = class {
     this.busyRetryDelaysMs = opts.busyRetryDelaysMs ?? BUSY_RETRY_DELAYS_MS;
     this.onRefused = opts.onRefused;
     this.mergeReadsMs = opts.mergeReadsMs ?? 0;
+    this.writeWaitMs = opts.writeWaitMs ?? 0;
+    this.onWriteWaiting = opts.onWriteWaiting;
+  }
+  writeWaitMs;
+  onWriteWaiting;
+  /** One publish, busy retries included, as the relay last answered it. */
+  async publishOnce(event) {
+    const { status: status2, text: text2 } = await this.post("/events", event);
+    return isRelayBusyResponse(status2, text2) ? { ok: false, reason: RELAY_BUSY_MESSAGE, httpStatus: status2 } : parsePublishResponse(status2, text2);
+  }
+  /**
+   * A publish refused for the rate limit, sent again after the wait the relay
+   * names (else {@link RATE_LIMITED_WRITE_STEP_MS}), jittered, until it is
+   * taken, refused for another reason, or {@link RelayOptions.writeWaitMs} has
+   * passed (SHI-69). The last answer is returned as it came.
+   */
+  waitedOut(event, refused2) {
+    const done = (async () => {
+      let result = refused2;
+      let waited = 0;
+      while (isRateLimitedRefusal(result)) {
+        const room = this.writeWaitMs - waited;
+        if (room <= 0)
+          break;
+        const named = rateLimitHintMs(result.reason ?? "") ?? RATE_LIMITED_WRITE_STEP_MS;
+        if (waited > 0 && named > room)
+          break;
+        const wait = Math.min(named + Math.random() * 1e3, room);
+        waited += wait;
+        await new Promise((resolve3) => setTimeout(resolve3, wait));
+        result = await this.publishOnce(event);
+      }
+      return result;
+    })();
+    this.holdLane(done);
+    try {
+      this.onWriteWaiting?.(event, done);
+    } catch {
+    }
+    return done;
   }
   busyRetryDelaysMs;
   onRefused;
@@ -17679,9 +19672,33 @@ var Relay = class {
     });
     return { status: res.status, text: await res.text(), retryAfterMs: retryAfterMsOf(res.headers?.get("retry-after")) };
   }
-  async publish(event) {
-    const { status: status2, text: text2 } = await this.post("/events", event);
-    const result = isRelayBusyResponse(status2, text2) ? { ok: false, reason: RELAY_BUSY_MESSAGE, httpStatus: status2 } : parsePublishResponse(status2, text2);
+  /**
+   * Set while a write waits out the rate limit ({@link RelayOptions.writeWaitMs}): a publish made then goes after it,
+   * and after every write queued before it, so the writes reach the relay in the order they were made (SHI-69). A
+   * member added and then removed must not land as added, and the relay applies a roster in the order it receives it.
+   */
+  lane;
+  publish(event) {
+    const lane = this.lane;
+    if (!lane)
+      return this.publishNow(event);
+    const run = lane.then(() => this.publishNow(event));
+    this.holdLane(run);
+    return run;
+  }
+  /** Later publishes wait for `run` too, until it settles. */
+  holdLane(run) {
+    const held = Promise.allSettled([this.lane, run]).then(() => {
+    });
+    this.lane = held;
+    void held.then(() => {
+      if (this.lane === held)
+        this.lane = void 0;
+    });
+  }
+  async publishNow(event) {
+    const first = await this.publishOnce(event);
+    const result = isRateLimitedRefusal(first) && this.writeWaitMs > 0 ? await this.waitedOut(event, first) : first;
     if (!result.ok && this.onRefused) {
       try {
         this.onRefused(refusalCodeOf(result));
@@ -18352,9 +20369,9 @@ function blockFromDocument(block) {
   const start = block.attrs?.start;
   if (block.type === "orderedList" && typeof start === "number" && start > 1)
     out.start = start;
-  const checked = block.type === "listItem" ? listItemChecked(block) : void 0;
-  if (checked !== void 0)
-    out.checked = checked;
+  const checked2 = block.type === "listItem" ? listItemChecked(block) : void 0;
+  if (checked2 !== void 0)
+    out.checked = checked2;
   const tone = block.type === "blockquote" ? calloutTone(block) : void 0;
   if (tone)
     out.tone = tone;
@@ -18586,9 +20603,9 @@ function blockDocumentToMarkerText(doc3, options = {}) {
           next.length = depth + 1;
           next[depth] ??= depth === 0 ? start : 1;
           const marker = block.type === "bulletList" ? "-" : `${next[depth]++}.`;
-          const checked = description ? listItemChecked(item) : void 0;
-          const task = checked === void 0 ? "" : checked ? "[x] " : "[ ] ";
-          const text2 = description && checked === void 0 ? escaped(itemText(item, description), ESCAPED_TASK) : itemText(item, description);
+          const checked2 = description ? listItemChecked(item) : void 0;
+          const task = checked2 === void 0 ? "" : checked2 ? "[x] " : "[ ] ";
+          const text2 = description && checked2 === void 0 ? escaped(itemText(item, description), ESCAPED_TASK) : itemText(item, description);
           lines.push(`${"  ".repeat(depth)}${marker} ${task}${text2}`);
         });
         break;
@@ -19144,7 +21161,7 @@ function canonicalizePng(bytes) {
   }
   if (!sawIend)
     throw new Error("malformed PNG: no IEND");
-  return concatBytes(kept);
+  return concatBytes2(kept);
 }
 function keepJpegSegment(marker, payload) {
   if (marker === 224) {
@@ -19185,7 +21202,7 @@ function canonicalizeJpeg(bytes) {
     }
     if (marker === 217) {
       kept.push(new Uint8Array([255, 217]));
-      return concatBytes(kept);
+      return concatBytes2(kept);
     }
     if (marker === 216)
       throw new Error("malformed JPEG: a second SOI");
@@ -19205,7 +21222,7 @@ function canonicalizeJpeg(bytes) {
   }
   throw new Error("malformed JPEG: no EOI");
 }
-function concatBytes(parts) {
+function concatBytes2(parts) {
   let size = 0;
   for (const part of parts)
     size += part.length;
@@ -19328,6 +21345,9 @@ function estivaIdSigner({ base, pubkey, token, renew, fetch: send }) {
 }
 
 // lib/agent/credentials.ts
+function mayPublish(allowedKinds, kind) {
+  return allowedKinds === void 0 || allowedKinds.includes(kind);
+}
 var DEFAULT_ID_BASE = "https://id.estiva.app";
 var trimSlashes = (url) => url.replace(/\/+$/, "");
 async function clientCredentialsToken({
@@ -19475,7 +21495,7 @@ import { dirname, join as join2 } from "node:path";
 var plugin_default = {
   name: "estiva",
   description: "Read and act on the Estiva workspace \u2014 Ship issues and Peek topics \u2014 as your own service identity.",
-  version: "0.45.0",
+  version: "0.46.0",
   author: {
     name: "Estiva",
     url: "https://github.com/estiva-app"
@@ -19824,13 +21844,15 @@ function crossed(event) {
   const [id] = ids;
   return [...roots.size > 0 ? roots : values(event, "a")].some((address) => !FILE_KINDS.includes(Number(address.split(":")[0])) || fileIdOf(address) !== id);
 }
+var formsOf = (address) => typeof address === "string" ? [address] : address;
 function isAbout(event, address) {
   const roots = anchorsOf(event);
+  const forms = formsOf(address);
   if (roots.length > 0)
-    return roots.includes(address);
-  return anchorIdsOf(event).some((id) => namesById(id, address));
+    return roots.some((root) => forms.includes(root));
+  return anchorIdsOf(event).some((id) => namesById(id, forms[0]));
 }
-var namesById = (id, address) => fileIdOf(address) === id;
+var namesById = (id, address) => address !== void 0 && fileIdOf(address) === id;
 function isCommentOn(event, address, declaredKinds = [KIND_COMMENT]) {
   if (isReply(event))
     return false;
@@ -19838,7 +21860,8 @@ function isCommentOn(event, address, declaredKinds = [KIND_COMMENT]) {
     return isAbout(event, address);
   if (!declaredKinds.includes(event.kind))
     return false;
-  return event.tags.some((t) => t[0] === "a" && t[1] === address) && !namedInBody(event.content).has(address);
+  const named = namedInBody(event.content);
+  return formsOf(address).some((form) => event.tags.some((t) => t[0] === "a" && t[1] === form) && !named.has(form));
 }
 var MAX_MENTIONED_PEOPLE = 50;
 function peopleNamedInBody(body) {
@@ -21703,9 +23726,10 @@ function settingsOf(change, rule) {
   const value = tagValue3(change, rule.valueTag);
   return field && value !== void 0 ? [{ field, value }] : [];
 }
-function foldOf(events, address, manifest, root) {
+function foldOf(events, address, manifest, root, forms) {
   const records = foldRuleOf(manifest);
-  return foldChanges(manifest.records ? events.filter((e) => e.kind === records.changeKind && tagValue3(e, records.targetTag) === address) : [], records, root);
+  const targets = new Set(forms ?? [address]);
+  return foldChanges(manifest.records ? events.filter((e) => e.kind === records.changeKind && targets.has(tagValue3(e, records.targetTag) ?? "")) : [], records, root);
 }
 var ARCHIVE_RULE = {
   changeKind: 1851,
@@ -21979,14 +24003,14 @@ function actionsOfFile(manifest, projection, root, folded) {
   }
   return resolveActions(manifest, root.kind, folded).map((action) => action.current === void 0 && action.field ? { ...action, current: held[action.field] } : action);
 }
-async function resolveForeignObject(naddr, query, lookupPeople, depth = 0, cache, options = {}) {
+async function resolveForeignObject(naddr, query, lookupPeople, depth = 0, cache, options = {}, forms) {
   const pointer = addressPointerOf(naddr);
   if (!pointer)
     return null;
   const resolved = await resolveManifest(pointer, query, cache);
   if (!resolved)
     return null;
-  const plan = planObject(naddr, pointer, resolved, depth);
+  const plan = planObject(naddr, pointer, resolved, depth, forms);
   if (!plan)
     return null;
   const [read, opened, creators, files] = await Promise.all([
@@ -21995,6 +24019,12 @@ async function resolveForeignObject(naddr, query, lookupPeople, depth = 0, cache
     creatorsOrNone(pointer.kind, query, cache),
     options.folderFiles && pointer.kind === KIND_CHANNEL_METADATA ? folderFilesOf(pointer.identifier, query, lookupPeople, cache) : void 0
   ]);
+  const converted = forms ? void 0 : formsOfOpened(plan.address, opened);
+  if (converted) {
+    const [kind, pubkey, ...d] = converted[0].split(":");
+    const current = encodeNaddr({ kind: Number(kind), pubkey, identifier: d.join(":"), relays: pointer.relays ?? [] });
+    return resolveForeignObject(current, query, lookupPeople, depth, cache, options, converted);
+  }
   const answered = [...read, ...opened];
   const followUp = childChangeFilters(plan, answered);
   const childChanges = followUp.length ? await readChildChanges(followUp, query) : [];
@@ -22019,24 +24049,43 @@ function withBorrowed(object3, borrowed) {
 function projectEvents(events, manifestFor, options = {}) {
   const roots = /* @__PURE__ */ new Map();
   const about = [];
+  const otherForms = /* @__PURE__ */ new Map();
+  const named = /* @__PURE__ */ new Set();
   for (const event of events) {
     const one = sayOf(event, COMMON_RULE.targetTag, COMMON_RULE.fieldTag, COMMON_RULE.valueTag);
     if (one.target !== void 0)
       about.push(one);
+    const form = event.kind === KIND_FILE_CHANGE ? event.tags.find((t) => t[0] === "set" && t[1] === "form")?.[2] : void 0;
+    if (form) {
+      named.add(form);
+      if (one.target)
+        named.add(one.target);
+    }
     const identifier = one.d;
     if (identifier === void 0)
       continue;
     const pointer = { kind: event.kind, pubkey: event.pubkey, identifier, relays: [] };
     const resolved = manifestFor(pointer);
-    if (!resolved?.manifest.projections?.[String(event.kind)])
-      continue;
     const address = `${event.kind}:${event.pubkey}:${identifier}`;
+    if (!resolved?.manifest.projections?.[String(event.kind)]) {
+      const other = otherForms.get(address);
+      const newer3 = !other || event.created_at > other.created_at || event.created_at === other.created_at && event.id < other.id;
+      if (FORM_KINDS_OF_FILES.includes(event.kind) && isFileId(identifier) && newer3)
+        otherForms.set(address, event);
+      continue;
+    }
     const held = roots.get(address)?.root;
     if (!held || event.created_at > held.created_at || event.created_at === held.created_at && event.id < held.id) {
       roots.set(address, { root: event, pointer, resolved });
     }
   }
-  const forms = formsIn(new Map([...roots].map(([address, { root }]) => [address, root])), events);
+  const namedOthers = [...otherForms].filter(([address]) => named.has(address));
+  const forms = formsIn(new Map([...namedOthers, ...[...roots].map(([address, { root }]) => [address, root])]), events);
+  const formsOfObject = (address) => {
+    const id = address.split(":").slice(2).join(":");
+    const others = forms.formsOf(address).map((form) => `${form.kind}:${form.pubkey}:${id}`).filter((form) => form !== address && named.has(form));
+    return others.length > 0 ? [address, ...others] : void 0;
+  };
   for (const address of [...roots.keys()])
     if (forms.fileOf(address) !== address)
       roots.delete(address);
@@ -22054,8 +24103,8 @@ function projectEvents(events, manifestFor, options = {}) {
       return byAddress;
     byAddress = /* @__PURE__ */ new Map();
     for (const event of events) {
-      const named = tagValue3(event, targetTag);
-      const target = named === void 0 ? void 0 : targetTag === COMMON_RULE.targetTag ? targetOf(event, named) : named;
+      const named2 = tagValue3(event, targetTag);
+      const target = named2 === void 0 ? void 0 : targetTag === COMMON_RULE.targetTag ? targetOf(event, named2) : named2;
       if (target === void 0 || !roots.has(target))
         continue;
       const list = byAddress.get(target);
@@ -22085,7 +24134,8 @@ function projectEvents(events, manifestFor, options = {}) {
     const archiveChanges = records ? NO_EVENTS : byTarget(archiveRule.targetTag).get(address) ?? NO_EVENTS;
     const mine = !records ? NO_SAID : records.targetTag === COMMON_RULE.targetTag && records.fieldTag === COMMON_RULE.fieldTag && records.valueTag === COMMON_RULE.valueTag ? said ?? NO_SAID : (byTarget(records.targetTag).get(address) ?? NO_EVENTS).map((event) => sayOf(event, records.targetTag, records.fieldTag, records.valueTag));
     const held = options.remember ? builtFrom.get(root) : void 0;
-    if (held && held.manifest === manifest && held.viaRecommendation === resolved.viaRecommendation && held.webTemplate === resolved.webTemplate && !held.bare === !options.bare && !held.fields === !options.fields && !held.lines === !options.changes && sameSaid(held.said, mine) && sameEvents(held.changes, changes) && sameEvents(held.archiveChanges, archiveChanges)) {
+    const objectForms = formsOfObject(address);
+    if (held && held.forms === (objectForms?.join(" ") ?? "") && held.manifest === manifest && held.viaRecommendation === resolved.viaRecommendation && held.webTemplate === resolved.webTemplate && !held.bare === !options.bare && !held.fields === !options.fields && !held.lines === !options.changes && sameSaid(held.said, mine) && sameEvents(held.changes, changes) && sameEvents(held.archiveChanges, archiveChanges)) {
       return held.object;
     }
     const archive = { ms: 0 };
@@ -22104,6 +24154,8 @@ function projectEvents(events, manifestFor, options = {}) {
       address,
       changes: lines
     });
+    if (objectForms)
+      object3.forms = objectForms;
     if (!options.remember)
       return object3;
     Object.freeze(object3);
@@ -22118,6 +24170,7 @@ function projectEvents(events, manifestFor, options = {}) {
       said: mine.map((one) => one.event),
       changes,
       archiveChanges,
+      forms: objectForms?.join(" ") ?? "",
       object: object3
     });
     return object3;
@@ -22317,7 +24370,44 @@ function addressPointerOf(reference) {
     return null;
   }
 }
-function planObject(naddr, pointer, resolved, depth) {
+var KIND_PROJECT_FILE = 30850;
+var FORM_KINDS_OF_FILES = FILE_KINDS.filter((kind) => kind !== KIND_PROJECT_FILE);
+function formsOfOpened(address, opened) {
+  const id = FORM_KINDS_OF_FILES.includes(Number(address.split(":", 1)[0])) ? fileIdOf(address) : void 0;
+  if (!id || !isFileId(id))
+    return void 0;
+  const named = /* @__PURE__ */ new Set();
+  for (const e of opened) {
+    const form = e.kind === 1851 ? e.tags.find((t) => t[0] === "set" && t[1] === "form")?.[2] : void 0;
+    if (form === void 0 || fileIdOf(form) !== id)
+      continue;
+    named.add(form);
+    const left = tagValue3(e, "a");
+    if (left)
+      named.add(left);
+  }
+  if (named.size === 0)
+    return void 0;
+  const roots = /* @__PURE__ */ new Map();
+  for (const e of opened) {
+    const at = `${e.kind}:${e.pubkey}:${id}`;
+    if (FORM_KINDS_OF_FILES.includes(e.kind) && tagValue3(e, "d") === id && named.has(at))
+      roots.set(at, e);
+  }
+  if (roots.size < 2 || !roots.has(address))
+    return void 0;
+  const forms = formsIn(roots, opened);
+  const all = forms.formsOf(address).map((root) => `${root.kind}:${root.pubkey}:${id}`);
+  const current = forms.fileOf(address);
+  if (all.length < 2 || !current)
+    return void 0;
+  return [current, ...all.filter((form) => form !== current)];
+}
+function firstFormOf(events, forms) {
+  const wanted = new Set(forms);
+  return events.filter((e) => FORM_KINDS_OF_FILES.includes(e.kind) && wanted.has(`${e.kind}:${e.pubkey}:${tagValue3(e, "d") ?? ""}`)).sort((x, y) => x.created_at - y.created_at || (x.id < y.id ? -1 : 1))[0];
+}
+function planObject(naddr, pointer, resolved, depth, forms) {
   const { manifest } = resolved;
   const address = pointerToAddress(pointer);
   const openUrl = resolved.webTemplate?.replace("<bech32>", naddr.replace(/^nostr:/, ""));
@@ -22338,12 +24428,13 @@ function planObject(naddr, pointer, resolved, depth) {
   const opened = FILE_KINDS.includes(pointer.kind);
   const filters = [
     ...opened ? [] : history,
-    { kinds: commentKinds, "#a": [address], limit: CONVERSATION_LIMIT },
+    // A converted file's conversation is on every form it has had (§6.15): a comment on the To-do is the issue's.
+    { kinds: commentKinds, "#a": forms ? [...forms] : [address], limit: CONVERSATION_LIMIT },
     ...childFilter ? [childFilter.filter] : [],
     ...childFilter?.movedIn ? [childFilter.movedIn] : []
   ];
   const childrenOpened = !!childFilter && FILE_KINDS.includes(childFilter.kind);
-  return { naddr, pointer, address, resolved, projection, records, commentKinds, childFilter, filters, opened, childrenOpened, history, openUrl };
+  return { naddr, pointer, address, resolved, projection, records, commentKinds, childFilter, filters, opened, childrenOpened, history, openUrl, ...forms ? { forms } : {} };
 }
 async function openedEvents(plans, query, text2 = true) {
   const opened = /* @__PURE__ */ new Map();
@@ -22361,9 +24452,11 @@ async function openedEvents(plans, query, text2 = true) {
   }
   const filters = [];
   for (const { kind, pubkey, identifiers } of groups.values()) {
-    for (let start = 0; start < identifiers.length; start += RELAY_PAGE_CEILING) {
-      const chunk = identifiers.slice(start, start + RELAY_PAGE_CEILING);
-      filters.push({ fields: "newest", kinds: [kind], authors: [pubkey], "#d": chunk, limit: chunk.length, ...text2 ? { text: true } : {} });
+    const forms = kind !== KIND_PROJECT_FILE && identifiers.every(isFileId) ? FORM_KINDS_OF_FILES : void 0;
+    const page = forms ? Math.floor(RELAY_PAGE_CEILING / forms.length) : RELAY_PAGE_CEILING;
+    for (let start = 0; start < identifiers.length; start += page) {
+      const chunk = identifiers.slice(start, start + page);
+      filters.push(forms ? { fields: "newest", kinds: forms, "#d": chunk, limit: chunk.length * forms.length, ...text2 ? { text: true } : {} } : { fields: "newest", kinds: [kind], authors: [pubkey], "#d": chunk, limit: chunk.length, ...text2 ? { text: true } : {} });
     }
   }
   const answered = await queryChunked(filters, query);
@@ -22423,8 +24516,8 @@ function assembleObject(plan, answered, childChanges = [], childOwners = /* @__P
   }
   if (!readsAsItsType(root))
     return { object: { ...unreadType(address, naddr, pointer), openUrl }, otherType: true };
-  const folded = foldOf(events, address, manifest, root);
-  const comments = events.filter((e) => commentKinds.includes(e.kind) && isCommentOn(e, address, commentKinds)).sort(byOrder).map((e) => ({ id: e.id, author: e.pubkey, body: e.content, createdAt: e.created_at }));
+  const folded = foldOf(events, address, manifest, root, plan.forms);
+  const comments = events.filter((e) => commentKinds.includes(e.kind) && isCommentOn(e, plan.forms ?? address, commentKinds)).sort(byOrder).map((e) => ({ id: e.id, author: e.pubkey, body: e.content, createdAt: e.created_at }));
   const object3 = buildObject({
     root,
     pointer,
@@ -22436,6 +24529,12 @@ function assembleObject(plan, answered, childChanges = [], childOwners = /* @__P
     comments,
     archived: archiveOf(events, address, archiveRuleOf(manifest), root)
   });
+  const firstForm = plan.forms && firstFormOf(events, plan.forms);
+  if (firstForm && firstForm.pubkey !== root.pubkey) {
+    object3.meta = object3.meta.map((m) => m.label === "Written by" ? { ...m, value: firstForm.pubkey } : m);
+  }
+  if (plan.forms)
+    object3.forms = [...plan.forms];
   const children = childrenFrom({
     events,
     childFilter,
@@ -24250,6 +26349,224 @@ async function writeChanges(args2) {
 var DELETED_FIELD2 = "deleted";
 var BASE_KINDS = new Set(Object.keys(BASE_TYPE_OF_KIND).map(Number));
 
+// node_modules/@estiva-app/interop/dist/suggestions.js
+var KIND_SUGGESTION = 1853;
+var KIND_CHANGE4 = 1851;
+var KIND_ASSERTION2 = 9101;
+var FORM_FIELD2 = "form";
+var tagsNamed = (event, name) => event.tags.filter((t) => t[0] === name);
+var tagValue5 = (event, name) => event.tags.find((t) => t[0] === name)?.[1];
+function msOf3(event) {
+  const ts = Number(tagValue5(event, "ts"));
+  return Number.isFinite(ts) && Math.floor(ts / 1e3) === event.created_at ? ts : event.created_at * 1e3;
+}
+function later2(a, b) {
+  const at = msOf3(a) - msOf3(b);
+  if (at !== 0)
+    return at > 0;
+  if (a.created_at !== b.created_at)
+    return a.created_at > b.created_at;
+  return a.id > b.id;
+}
+function buildSuggestion(input) {
+  const { file, answer } = input;
+  const reason = input.reason.trim();
+  if (!reason)
+    return "A suggestion says why.";
+  const sets = answer.sets ?? [];
+  if (sets.length === 0 && !answer.form)
+    return "A suggestion proposes at least one change.";
+  if (new Set(sets.map((s) => s.field)).size !== sets.length)
+    return "A suggestion names a field once.";
+  if (sets.some((s) => s.field === FORM_FIELD2))
+    return "A convert is suggested by its target type, not by a form address.";
+  const form = answer.form;
+  if (form?.parent && form.newParent)
+    return "A convert goes under one parent.";
+  if (form?.newParent && !form.newParent.title.trim())
+    return "A new parent has a title.";
+  const also = answer.alsoBasedOn ?? [];
+  const named = /* @__PURE__ */ new Set([...sets.map((s) => s.field), ...form ? [FORM_FIELD2] : []]);
+  if (also.some((b) => named.has(b.field)) || new Set(also.map((b) => b.field)).size !== also.length)
+    return "A field the answer rests on is named once, and is not one it sets.";
+  const tags = [
+    ["a", file.address],
+    ["O", file.id],
+    ["K", file.type],
+    ["h", file.team],
+    ["ts", String(input.createdAtMs)]
+  ];
+  for (const set of sets)
+    tags.push(["set", set.field, set.value, set.basedOn]);
+  if (form) {
+    tags.push(["form", form.type, form.basedOn]);
+    if (form.parent)
+      tags.push(["A", form.parent]);
+    if (form.newParent)
+      tags.push(["new", form.newParent.type, form.newParent.title.trim()]);
+  }
+  for (const set of sets)
+    if (set.stage)
+      tags.push(["stage", set.field, set.stage]);
+  for (const b of also)
+    tags.push(["based", b.field, b.basedOn]);
+  return { pubkey: input.pubkey, created_at: Math.floor(input.createdAtMs / 1e3), kind: KIND_SUGGESTION, tags, content: reason };
+}
+function suggestionOf(event) {
+  if (event.kind !== KIND_SUGGESTION)
+    return void 0;
+  const address = tagValue5(event, "a");
+  const id = tagValue5(event, "O");
+  const type = tagValue5(event, "K");
+  const team = tagValue5(event, "h");
+  const reason = event.content.trim();
+  if (!address || !id || !type || !team || !reason)
+    return void 0;
+  const stages = new Map(tagsNamed(event, "stage").map((t) => [t[1], t[2]]));
+  const sets = [];
+  for (const t of tagsNamed(event, "set")) {
+    if (!t[1] || t.length < 3 || t[1] === FORM_FIELD2 || sets.some((s) => s.field === t[1]))
+      return void 0;
+    const stage = stages.get(t[1]);
+    sets.push({ field: t[1], value: t[2], basedOn: t[3] ?? "", ...stage ? { stage } : {} });
+  }
+  const forms = tagsNamed(event, "form");
+  if (forms.length > 1 || forms.length === 0 && sets.length === 0)
+    return void 0;
+  const alsoBasedOn = tagsNamed(event, "based").filter((t) => t[1]).map((t) => ({ field: t[1], basedOn: t[2] ?? "" }));
+  let form;
+  if (forms.length === 1) {
+    if (!forms[0][1])
+      return void 0;
+    const made = tagsNamed(event, "new")[0];
+    const parent = tagValue5(event, "A");
+    if (made && parent)
+      return void 0;
+    form = {
+      type: forms[0][1],
+      basedOn: forms[0][2] ?? "",
+      ...made?.[1] && made[2] ? { newParent: { type: made[1], title: made[2] } } : parent ? { parent } : {}
+    };
+  }
+  return {
+    id: event.id,
+    by: event.pubkey,
+    at: msOf3(event),
+    file: { address, id, type, team },
+    answer: { ...sets.length ? { sets } : {}, ...form ? { form } : {}, ...alsoBasedOn.length ? { alsoBasedOn } : {} },
+    reason
+  };
+}
+function suggestionRefusal(reason) {
+  if (/^conflict: form follows\b/.test(reason))
+    return "It was made into something else since, so nothing was suggested.";
+  if (/the file is deleted/.test(reason))
+    return "It was deleted, so nothing was suggested.";
+  if (/first record is not on this relay/.test(reason))
+    return "It can't be found, or you can't see it any more.";
+  return reason;
+}
+function fieldsSetIn(change) {
+  const out = /* @__PURE__ */ new Map();
+  const field = tagValue5(change, "field");
+  if (field)
+    out.set(field, tagValue5(change, "value") ?? "");
+  for (const t of tagsNamed(change, "set"))
+    if (t[1])
+      out.set(t[1], t[2] ?? "");
+  return out;
+}
+function suggestionState(suggestion, context2) {
+  const { events } = context2;
+  const mayAnswer = (e) => context2.mayAnswer?.(e.pubkey) ?? true;
+  const marked = (marker) => events.filter((e) => e.kind === KIND_CHANGE4 && tagValue5(e, "O") === suggestion.file.id && tagValue5(e, "h") === suggestion.file.team && mayAnswer(e) && e.tags.some((t) => t[0] === "e" && t[1] === suggestion.id && t[3] === marker));
+  const stated = (action) => events.filter((e) => e.kind === KIND_ASSERTION2 && tagValue5(e, "h") === suggestion.file.team && tagValue5(e, "t") === "suggestion" && tagValue5(e, "action") === action && e.tags.find((t) => t[0] === "e" && !t[3])?.[1] === suggestion.id);
+  const earliest = (list) => list.reduce((first, e) => !first || later2(first, e) ? e : first, void 0);
+  const { sets = [], form, alsoBasedOn = [] } = suggestion.answer;
+  const makesIt = (change) => {
+    const set = fieldsSetIn(change);
+    return sets.every((s) => set.get(s.field) === s.value) && (!form || set.has(FORM_FIELD2));
+  };
+  const accept = earliest(marked("accepts").filter(makesIt));
+  if (accept)
+    return { state: "accepted", by: accept.pubkey, at: msOf3(accept), change: accept.id };
+  const decline = earliest([...marked("declines"), ...stated("declined").filter(mayAnswer)]);
+  if (decline)
+    return { state: "declined", by: decline.pubkey, at: msOf3(decline) };
+  if (stated("withdrawn").some((e) => e.pubkey === suggestion.by))
+    return { state: "withdrawn" };
+  const self = events.find((e) => e.id === suggestion.id);
+  const newer3 = events.find((e) => e.kind === KIND_SUGGESTION && e.id !== suggestion.id && e.pubkey === suggestion.by && tagValue5(e, "O") === suggestion.file.id && tagValue5(e, "h") === suggestion.file.team && suggestionOf(e) !== void 0 && (self ? later2(e, self) : msOf3(e) > suggestion.at || msOf3(e) === suggestion.at && e.id > suggestion.id));
+  if (newer3)
+    return { state: "replaced", by: newer3.id };
+  const none = (id) => id === context2.first ? "" : id;
+  const head = (field) => none(context2.heads.get(field) ?? "");
+  const moved = [...sets, ...alsoBasedOn].some((s) => head(s.field) !== none(s.basedOn));
+  const converted = form !== void 0 && head(FORM_FIELD2) !== none(form.basedOn);
+  const nowhere = form?.parent !== void 0 && context2.parentGone?.(form.parent) === true;
+  if (moved || converted || nowhere)
+    return { state: "lapsed" };
+  return { state: "waiting" };
+}
+function suggestionsFor(file, context2) {
+  const out = [];
+  if (context2.deleted)
+    return out;
+  for (const event of context2.events) {
+    const suggestion = suggestionOf(event);
+    if (!suggestion || suggestion.file.id !== file.id || suggestion.file.team !== file.team)
+      continue;
+    const state = suggestionState(suggestion, context2);
+    if (state.state === "withdrawn" || state.state === "replaced")
+      continue;
+    out.push({ suggestion, state });
+  }
+  return out.sort((a, b) => b.suggestion.at - a.suggestion.at || (a.suggestion.id < b.suggestion.id ? 1 : -1));
+}
+var ISSUE_TYPE2 = "osnova.issue";
+var PROJECT_TYPE2 = "osnova.project";
+function todoAnswer(place, heads) {
+  switch (place.to) {
+    // Each place rests on both the status and the form, so whichever a person
+    // answers through, the suggestion they passed over lapses.
+    case "issue":
+      return { form: { type: ISSUE_TYPE2, basedOn: heads.formHead, parent: place.project }, alsoBasedOn: [{ field: "status", basedOn: heads.statusHead }] };
+    case "new-project":
+      return {
+        form: { type: ISSUE_TYPE2, basedOn: heads.formHead, newParent: { type: PROJECT_TYPE2, title: place.title } },
+        alsoBasedOn: [{ field: "status", basedOn: heads.statusHead }]
+      };
+    case "keep":
+      return {
+        sets: [{ field: "status", value: "open", basedOn: heads.statusHead, stage: "accepted" }],
+        alsoBasedOn: [{ field: FORM_FIELD2, basedOn: heads.formHead }]
+      };
+    case "turn-down":
+      return {
+        sets: [{ field: "status", value: "rejected", basedOn: heads.statusHead, stage: "dropped" }],
+        alsoBasedOn: [{ field: FORM_FIELD2, basedOn: heads.formHead }]
+      };
+  }
+}
+function todoPlaceOf(answer) {
+  const sets = answer.sets ?? [];
+  const form = answer.form;
+  if (form && sets.length === 0 && form.type === ISSUE_TYPE2) {
+    if (form.newParent?.type === PROJECT_TYPE2)
+      return { to: "new-project", title: form.newParent.title };
+    if (form.parent?.startsWith("30850:"))
+      return { to: "issue", project: form.parent };
+    return void 0;
+  }
+  if (!form && sets.length === 1 && sets[0].field === "status") {
+    if (sets[0].value === "open" && sets[0].stage === "accepted")
+      return { to: "keep" };
+    if (sets[0].value === "rejected" && sets[0].stage === "dropped")
+      return { to: "turn-down" };
+  }
+  return void 0;
+}
+
 // node_modules/@estiva-app/interop/dist/objectUrl.js
 var TRAILING_UUID_RE = /(?:^|-)([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
 var TRAILING_EVENT_ID_RE = /(?:^|[^0-9a-f])([0-9a-f]{64})$/i;
@@ -25054,9 +27371,9 @@ function carryChildIds(before, after) {
     used.add(i);
     const { content: _content, attrs, ...shape } = candidate;
     const { checked: was, indent: _indent, ...rest } = attrs ?? {};
-    const checked = child.attrs?.checked ?? (typeof was === "boolean" ? void 0 : was);
+    const checked2 = child.attrs?.checked ?? (typeof was === "boolean" ? void 0 : was);
     const indent = child.attrs?.indent;
-    const merged = { ...rest, ...indent !== void 0 ? { indent } : {}, ...checked !== void 0 ? { checked } : {} };
+    const merged = { ...rest, ...indent !== void 0 ? { indent } : {}, ...checked2 !== void 0 ? { checked: checked2 } : {} };
     return { ...shape, ...Object.keys(merged).length ? { attrs: merged } : {}, ...child.content !== void 0 ? { content: child.content } : {} };
   });
 }
@@ -25618,7 +27935,7 @@ function parseProfile2(event) {
     const value = meta2[key];
     return typeof value === "string" && value.trim() ? value.trim() : void 0;
   };
-  return { pubkey: event.pubkey, name: text2("display_name") ?? text2("name"), nip05: text2("nip05") };
+  return { pubkey: event.pubkey, name: text2("display_name") ?? text2("name"), nip05: text2("nip05"), ...meta2.bot === true ? { bot: true } : {} };
 }
 function directoryFrom(events) {
   const newest = /* @__PURE__ */ new Map();
@@ -25694,7 +28011,7 @@ async function textAsks(context2, title, asks, theirs, alsoNotSaved, noun = "pro
 // lib/agent/apps/ship-workspace.ts
 var KIND2 = { PROJECT: 30850, ISSUE: 30851 };
 var KIND_HANDLER_RECOMMENDATION2 = 31989;
-var tagValue5 = (event, name) => event.tags.find((tag) => tag[0] === name)?.[1];
+var tagValue6 = (event, name) => event.tags.find((tag) => tag[0] === name)?.[1];
 var textUnread2 = (file) => file.heads !== void 0 && file.version === void 0;
 function cascadeArchives(workspace, folders = []) {
   for (const project of workspace.projects) {
@@ -25716,7 +28033,7 @@ function cascadeArchives(workspace, folders = []) {
   }
 }
 function changeOf(line) {
-  const ts = Number.parseInt(tagValue5(line.event, "ts") ?? "", 10);
+  const ts = Number.parseInt(tagValue6(line.event, "ts") ?? "", 10);
   return {
     id: line.id,
     author: line.pubkey,
@@ -25742,7 +28059,7 @@ async function manifestsFor(roots, query, cache) {
   });
   const authors = [...new Set((await roots).map((root) => root.pubkey))];
   const recommendations = authors.length ? await query([{ kinds: [KIND_HANDLER_RECOMMENDATION2], authors, "#d": kinds.map(String) }]) : [];
-  const recommends = new Set(recommendations.map((event) => `${tagValue5(event, "d")}:${event.pubkey}`));
+  const recommends = new Set(recommendations.map((event) => `${tagValue6(event, "d")}:${event.pubkey}`));
   const resolved = /* @__PURE__ */ new Map();
   await Promise.all(
     [...recommends].map(async (key) => {
@@ -25850,18 +28167,18 @@ function foldWorkspace(roots, read, manifests, cache, byFields) {
   const fileOf2 = new Map(byFields?.files.map((file) => [file.address, file]));
   const manifestOf = manifests.of;
   const shipKind = (target) => target !== void 0 && (target.startsWith(`${KIND2.PROJECT}:`) || target.startsWith(`${KIND2.ISSUE}:`));
-  const shipIds = new Set(roots.map((root) => tagValue5(root, "d")));
+  const shipIds = new Set(roots.map((root) => tagValue6(root, "d")));
   const ofShipFile = (event) => {
-    const a = tagValue5(event, "a");
+    const a = tagValue6(event, "a");
     if (shipKind(a)) return true;
     const id = a === void 0 ? void 0 : fileIdOf(a);
-    return id !== void 0 && tagValue5(event, "O") === id && shipIds.has(id);
+    return id !== void 0 && tagValue6(event, "O") === id && shipIds.has(id);
   };
   const changes = read.filter(ofShipFile);
   const objects = new Map(projectEvents([...roots, ...changes], manifestOf).map((object3) => [object3.address, object3]));
   const rootOf2 = /* @__PURE__ */ new Map();
   for (const root of roots) {
-    const addr2 = `${root.kind}:${root.pubkey}:${tagValue5(root, "d")}`;
+    const addr2 = `${root.kind}:${root.pubkey}:${tagValue6(root, "d")}`;
     const held = rootOf2.get(addr2);
     if (!held || newer2(root, held)) rootOf2.set(addr2, root);
   }
@@ -25916,7 +28233,7 @@ function foldWorkspace(roots, read, manifests, cache, byFields) {
         assignee: metaValue(object3, "assignee"),
         ref: metaValue(object3, "ref"),
         projectAddr: object3.parentRef || void 0,
-        folder: tagValue5(root, "h") ?? "",
+        folder: tagValue6(root, "h") ?? "",
         archived: Boolean(object3.archived),
         ownArchive: object3.archived,
         ...deleted ? { deleted } : {}
@@ -25952,7 +28269,7 @@ var asMessage2 = (event) => ({
   createdAt: event.created_at,
   ts: trustedTs(event),
   kind: event.kind,
-  folder: tagValue5(event, "h")
+  folder: tagValue6(event, "h")
 });
 async function conversationsFor(context2, workspace, addresses) {
   const byObject = await threadsFor(relayQuery(context2), workspace.cache, addresses.filter((addr2) => workspace.objects.has(addr2)));
@@ -26022,15 +28339,15 @@ async function openByAddress(query, address) {
   const [, kind, pubkey, d] = ADDRESS4.exec(address) ?? [];
   return d === void 0 ? void 0 : openFile(query, { kind: Number(kind), pubkey, d }, { text: false });
 }
-var tagValue6 = (event, name) => event.tags.find((t) => t[0] === name)?.[1];
+var tagValue7 = (event, name) => event.tags.find((t) => t[0] === name)?.[1];
 var FORM_KINDS2 = [30840, 30842, 30851, 30852];
 var BASE_NAMES = { 30840: "topic", 30842: "document", 30850: "project", 30851: "issue" };
 var WORD_NAMES = { todo: "To-do" };
 function typeNameOf(address, file) {
   const kind = Number(address.split(":")[0]);
   if (BASE_NAMES[kind]) return BASE_NAMES[kind];
-  const form = file?.forms.find((root) => `${root.kind}:${root.pubkey}:${tagValue6(root, "d")}` === address);
-  const k = form ? tagValue6(form, "k") : void 0;
+  const form = file?.forms.find((root) => `${root.kind}:${root.pubkey}:${tagValue7(root, "d")}` === address);
+  const k = form ? tagValue7(form, "k") : void 0;
   if (k !== "osnova.highlight") return k ?? `kind ${kind}`;
   const word = file?.fields.word?.value ?? form?.tags.find((t) => t[0] === "set" && t[1] === "word")?.[2];
   return (word && WORD_NAMES[word]) ?? (word ? `highlight (${word})` : "highlight");
@@ -26060,7 +28377,7 @@ async function showOtherForm(query, file, name, linkOf2) {
   const named = (value2) => /^[0-9a-f]{64}$/.test(value2) ? name(value2) ?? value2 : value2;
   return {
     kind: typeNameOf(file.address, file),
-    short: tagValue6(file.root, "d")?.slice(0, 8),
+    short: tagValue7(file.root, "d")?.slice(0, 8),
     addr: file.address,
     url: await linkOf2(file.address, title),
     title,
@@ -26261,6 +28578,57 @@ var convertCommand = {
   }
 };
 
+// lib/agent/apps/suggestions.ts
+var KIND_ASSERTION3 = 9101;
+var MAX_SUGGESTIONS = 200;
+function headsOf(file) {
+  return {
+    heads: new Map(Object.entries(file.fields).flatMap(([field, held]) => held ? [[field, held.event.id]] : [])),
+    ...file.root.id ? { first: file.root.id } : {}
+  };
+}
+async function suggestionsOfOne(context2, file, open, projectTitle) {
+  const reader = relayQuery(context2);
+  const any = await reader([{ kinds: [KIND_SUGGESTION], "#O": [file.id], limit: 1 }]);
+  if (!any.length) return [];
+  const opened = await open();
+  return (await suggestionsAbout(context2, [{ ...file, heads: opened?.heads ?? /* @__PURE__ */ new Map(), ...opened?.first ? { first: opened.first } : {} }], projectTitle)).get(file.id) ?? [];
+}
+var day = (ms) => new Date(ms).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+async function suggestionsAbout(context2, files, projectTitle = () => void 0) {
+  const out = /* @__PURE__ */ new Map();
+  if (!files.length) return out;
+  const reader = relayQuery(context2);
+  const stored = (await reader([{ kinds: [KIND_SUGGESTION], "#O": files.map((f) => f.id), limit: MAX_SUGGESTIONS }])).filter(
+    (e) => e.kind === KIND_SUGGESTION
+  );
+  if (!stored.length) return out;
+  const ids = stored.map((e) => e.id);
+  const answers = await reader([{ kinds: [KIND_CHANGE, KIND_ASSERTION3], "#e": ids }]);
+  const events = [...stored, ...answers];
+  const profiles = await profilesOf(reader, events.map((e) => e.pubkey));
+  const name = (key) => profiles.get(key)?.name ?? `${key.slice(0, 8)}\u2026`;
+  const mayAnswer = (key) => profiles.get(key)?.bot !== true;
+  const titles = /* @__PURE__ */ new Map();
+  for (const file of files) {
+    const read = suggestionsFor({ id: file.id, team: file.team }, { events, heads: file.heads, ...file.first ? { first: file.first } : {}, mayAnswer });
+    for (const { suggestion } of read) {
+      const place = todoPlaceOf(suggestion.answer);
+      if (place?.to === "issue" && !titles.has(place.project)) titles.set(place.project, await projectTitle(place.project));
+    }
+    const lines = read.map(
+      ({ suggestion, state }) => {
+        const place = todoPlaceOf(suggestion.answer);
+        const suggests = place?.to === "issue" ? `Add to ${titles.get(place.project) ?? "a project this read cannot name"}` : place?.to === "new-project" ? `Start a new project, ${place.title}` : place?.to === "keep" ? "Later" : place?.to === "turn-down" ? "Not doing" : "a change this version cannot name";
+        const reads2 = state.state === "accepted" ? `accepted by ${name(state.by)}, ${day(state.at)}` : state.state === "declined" ? `turned down by ${name(state.by)}, ${day(state.at)}` : state.state === "lapsed" ? "no longer offered: it was answered another way, or changed since" : "waiting";
+        return { suggests, reason: suggestion.reason, by: name(suggestion.by), state: reads2, at: new Date(suggestion.at).toISOString(), id: suggestion.id };
+      }
+    );
+    if (lines.length) out.set(file.id, lines);
+  }
+  return out;
+}
+
 // lib/agent/apps/journal.ts
 import { randomUUID } from "node:crypto";
 var KIND_HIGHLIGHT2 = 30852;
@@ -26268,6 +28636,7 @@ var KIND_COMMENT3 = 1111;
 var TYPE = "osnova.highlight";
 var WORDS = ["decision", "update", "todo"];
 var WORD_LABELS = { decision: "Decision", update: "Update", todo: "To-do" };
+var SUGGEST_WORDS = ["issue", "new-project", "later", "not"];
 function widerReaders(target, source) {
   if (target.everyone) return source.everyone ? void 0 : { everyone: true };
   if (source.everyone) return void 0;
@@ -26300,7 +28669,7 @@ var journalCommand = {
   name: "journal",
   signs: [KIND_HIGHLIGHT2, KIND_CHANGE],
   summary: "record a Decision, an Update or a To-do on the Journal of the project an issue is in",
-  usage: `journal --word decision|update|todo --about <issue|project ref> --title "..." --why "where it was said" [--text "..."] [--by <key|npub|handle> (the person who decided; else the call is yours and stays Proposed)] [--answer <comment id> (their answer in the issue's or project's conversation, in place of --by)] [--from <team|file address>[,\u2026]] [--wider-ok]`,
+  usage: `journal --word decision|update|todo --about <issue|project ref> --title "..." --why "where it was said" [--text "..."] [--by <key|npub|handle> (the person who decided; else the call is yours and stays Proposed)] [--answer <comment id> (their answer in the issue's or project's conversation, in place of --by)] [--from <team|file address>[,\u2026]] [--wider-ok] [--suggest issue|new-project|later|not (with --word todo: where you would put it, for a person to accept) --reason "why there" [--place <project ref, with issue, when not the one it is about | the new project's title, with new-project>]]`,
   async run(context2, args2) {
     const word = flagValue(args2, "word");
     if (!word || !WORDS.includes(word)) throw new BadRequest("journal needs --word decision, update or todo. Nothing was recorded.");
@@ -26318,10 +28687,42 @@ var journalCommand = {
     if (answerId !== void 0 && word !== "decision") throw new BadRequest("--answer is a person's answer to a question, so it goes with --word decision. Nothing was recorded.");
     if (answerId !== void 0 && byFlag !== void 0) throw new BadRequest("--answer names who decided by the comment's own signer: pass it without --by. Nothing was recorded.");
     const text2 = flagValue(args2, "text");
+    const suggest = flagValue(args2, "suggest")?.trim();
+    const reason = flagValue(args2, "reason")?.trim();
+    const placeFlag = flagValue(args2, "place")?.trim();
+    if (suggest === void 0 && (reason !== void 0 || placeFlag !== void 0)) throw new BadRequest("--reason and --place go with --suggest. Nothing was recorded.");
+    if (suggest !== void 0) {
+      if (word !== "todo") throw new BadRequest("--suggest says where a To-do would go, so it goes with --word todo. Nothing was recorded.");
+      if (!SUGGEST_WORDS.includes(suggest)) throw new BadRequest("--suggest takes issue, new-project, later or not. Nothing was recorded.");
+      if (!reason) throw new BadRequest("--suggest needs --reason: why you would put it there, in a sentence a person reads. Nothing was recorded.");
+      if (suggest === "new-project" && !placeFlag) throw new BadRequest("--suggest new-project needs --place: the new project's title. Nothing was recorded.");
+      if ((suggest === "later" || suggest === "not") && placeFlag !== void 0) throw new BadRequest(`--place goes with --suggest issue or new-project, not ${suggest}. Nothing was recorded.`);
+      if (!mayPublish(context2.allowedKinds, KIND_SUGGESTION)) {
+        throw new BadRequest(`This credential may not sign kind ${KIND_SUGGESTION}, which a suggestion is. Record the To-do without --suggest, and say where you would put it in --why. Nothing was recorded.`);
+      }
+    }
     const query = loadQuery(context2);
     const workspace = await loadWorkspace(context2, query);
     const about = aboutOf(workspace, aboutRef);
     const me = context2.signer.pubkey;
+    let place;
+    let placeReads;
+    if (suggest === "issue") {
+      const project = placeFlag ? findProject(workspace.projects, placeFlag) : workspace.projects.find((p) => p.addr === about.project);
+      if (!project) throw new BadRequest(`${about.label} is in no project, so --suggest issue needs --place: the project it would go to. Nothing was recorded.`);
+      if (project.contentFolder !== about.team) throw new BadRequest(`${project.title} is in another team than ${about.label}, and making a To-do an issue keeps its team. Nothing was recorded.`);
+      place = { to: "issue", project: project.addr };
+      placeReads = `Add to ${project.title}`;
+    } else if (suggest === "new-project") {
+      place = { to: "new-project", title: placeFlag };
+      placeReads = `Start a new project, ${placeFlag}`;
+    } else if (suggest === "later") {
+      place = { to: "keep" };
+      placeReads = "Later";
+    } else if (suggest === "not") {
+      place = { to: "turn-down" };
+      placeReads = "Not doing";
+    }
     let answeredBy;
     if (answerId !== void 0) {
       if (!/^[0-9a-f]{64}$/i.test(answerId)) throw new BadRequest("--answer takes the comment's id, as `show` prints it. Nothing was recorded.");
@@ -26334,8 +28735,8 @@ var journalCommand = {
       const owner = context2.owner?.();
       if (owner && comment2.pubkey === owner) answeredBy = owner;
       const host2 = await fileLinkOf(context2, about.addr, about.label);
-      const day = new Date(comment2.created_at * 1e3).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
-      const said = `${answeredBy ? "answered" : "said"} in ${about.label}'s conversation, ${day}${host2 ? `: ${host2}` : ""}`;
+      const day2 = new Date(comment2.created_at * 1e3).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+      const said = `${answeredBy ? "answered" : "said"} in ${about.label}'s conversation, ${day2}${host2 ? `: ${host2}` : ""}`;
       why = why ? `${why}; ${said}` : said;
     }
     if (!why) throw new BadRequest("journal needs --why. Nothing was recorded.");
@@ -26362,8 +28763,8 @@ var journalCommand = {
       const target = await readersOf(reader, team);
       const here = team.name ?? team.id;
       const reasons = [];
-      for (const place of places) {
-        const source = await teamOfPlace(reader, folders, place);
+      for (const place2 of places) {
+        const source = await teamOfPlace(reader, folders, place2);
         const wider = widerReaders(target, await readersOf(reader, source));
         if (!wider) continue;
         const there = source.name ?? source.id;
@@ -26402,7 +28803,7 @@ var journalCommand = {
       content: why,
       tags: [...head(input.createdAtMs), ["field", input.field], ["value", input.value], ["prev", input.prev], ...more2]
     });
-    const partly = async (what, reason) => {
+    const partly = async (what, reason2) => {
       const undone = await writeChange({
         field: "deleted",
         value: "true",
@@ -26414,7 +28815,7 @@ var journalCommand = {
         current: async () => void 0
       }).catch(() => ({ ok: false }));
       return new BadRequest(
-        undone.ok ? `The relay refused the entry's ${what}: ${reason}. Its start was deleted, so nothing was recorded; run it again.` : `The relay refused the entry's ${what}: ${reason}, and deleting its start failed too. ${address} stands with a title only, about nothing; say so to the person before running this again.`
+        undone.ok ? `The relay refused the entry's ${what}: ${reason2}. Its start was deleted, so nothing was recorded; run it again.` : `The relay refused the entry's ${what}: ${reason2}, and deleting its start failed too. ${address} stands with a title only, about nothing; say so to the person before running this again.`
       );
     };
     if (text2?.trim()) {
@@ -26451,6 +28852,22 @@ var journalCommand = {
       current: async () => void 0
     });
     if (!result.ok) throw await partly(fields.map((f) => f.field).join(", "), "refused" in result ? result.refused : "a change crossed it");
+    let suggested = {};
+    if (place && placeReads && reason) {
+      const unsigned = buildSuggestion({
+        pubkey: me,
+        file: { address, id, type: TYPE, team: team.id },
+        answer: todoAnswer(place, { statusHead: "", formHead: "" }),
+        reason,
+        createdAtMs: Date.now()
+      });
+      if (typeof unsigned === "string") {
+        suggested = { suggestionNotRecorded: `${unsigned} The To-do is recorded without a suggestion.` };
+      } else {
+        const sent = await context2.relay.publish(await context2.signer.sign(unsigned));
+        suggested = sent.ok ? { suggests: placeReads, reason } : { suggestionNotRecorded: `${suggestionRefusal(sent.reason ?? "the relay gave no reason")} The To-do is recorded without a suggestion.` };
+      }
+    }
     const names = await profilesOf(reader, [me, decider]);
     const name = (key) => key ? names.get(key)?.name ?? `${key.slice(0, 8)}\u2026` : void 0;
     const reads2 = [
@@ -26461,12 +28878,12 @@ var journalCommand = {
     const host = await fileLinkOf(context2, about.addr, about.label);
     const url = host ? `${new URL(host).origin}/o/${addrToNaddr(address)}` : void 0;
     const quoted = answerId !== void 0 && !answeredBy ? { note: "That comment is not by the person you work for, so it is recorded as your call, Proposed, linking it: they, or whoever decides it, accept it on the Journal." } : {};
-    return { recorded: address, ...url ? { url } : {}, reads: reads2, title, about: about.label, team: team.name ?? team.id, why, ...quoted };
+    return { recorded: address, ...url ? { url } : {}, reads: reads2, title, about: about.label, team: team.name ?? team.id, why, ...suggested, ...quoted };
   }
 };
 var MAX_ENTRIES = 300;
 var tagOf2 = (event, name) => event.tags.find((t) => t[0] === name)?.[1];
-async function journalOf(context2, abouts, host) {
+async function journalOf(context2, abouts, host, projectTitle) {
   if (!abouts.size) return [];
   const reader = relayQuery(context2);
   const changes = await reader([{ kinds: [KIND_CHANGE], "#o": [...abouts.keys()], "#K": [TYPE] }]);
@@ -26493,26 +28910,37 @@ async function journalOf(context2, abouts, host) {
   const name = (key) => names.get(key)?.name ?? `${key.slice(0, 8)}\u2026`;
   const titleOf = (file) => file.fields.title?.value ?? file.root.tags.find((t) => t[0] === "set" && t[1] === "title")?.[2] ?? "";
   const byD = new Map(files.map((file) => [tagOf2(file.root, "d"), file]));
+  const idOf = (file) => tagOf2(file.root, "d") ?? "";
+  const suggested = await suggestionsAbout(
+    context2,
+    entries.filter(({ word }) => word === "todo").map(({ file }) => ({
+      id: idOf(file),
+      team: tagOf2(file.root, "h") ?? "",
+      ...headsOf(file)
+    })),
+    projectTitle
+  );
   return entries.sort((a, b) => b.file.root.created_at - a.file.root.created_at || a.file.address.localeCompare(b.file.address)).map(({ file, word, about, decider }) => {
     const author = file.root.pubkey;
     const namer = file.fields.decider?.event.pubkey;
     const named2 = namer && namer !== author && namer !== decider ? ` (named by ${name(namer)})` : "";
     const by = decider && decider !== author ? `Decided by ${name(decider)}${named2} \xB7 written by ${name(author)}` : decider ? `Decided and written by ${name(author)}${named2}` : `written by ${name(author)}`;
     const status2 = file.fields.status;
-    const day = (seconds) => new Date(seconds * 1e3).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+    const day2 = (seconds) => new Date(seconds * 1e3).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
     const replacement = status2?.value === "superseded" ? file.fields.replacement?.value : void 0;
     return {
       word,
       title: titleOf(file),
       status: status2?.value ?? "proposed",
       reads: by,
-      ...status2 ? { statusBy: `${status2.value} by ${name(status2.event.pubkey)}, ${day(status2.event.created_at)}` } : {},
+      ...status2 ? { statusBy: `${status2.value} by ${name(status2.event.pubkey)}, ${day2(status2.event.created_at)}` } : {},
       ...replacement ? { replacedBy: byD.get(replacement) ? titleOf(byD.get(replacement)) : replacement } : {},
       about: abouts.get(about),
       why: file.fields.about?.event.content.trim() ?? "",
       at: new Date(file.root.created_at * 1e3).toISOString(),
       ...host ? { url: `${new URL(host).origin}/o/${addrToNaddr(file.address)}` } : {},
-      address: file.address
+      address: file.address,
+      ...suggested.has(idOf(file)) ? { suggestions: suggested.get(idOf(file)) } : {}
     };
   });
 }
@@ -26525,11 +28953,11 @@ function journalAndTodos(entries) {
 function aboutOf(workspace, reference) {
   try {
     const issue2 = findIssue(workspace.issues, reference);
-    return { id: issue2.id, addr: issue2.addr, team: issue2.folder, label: issue2.ref ?? issue2.addr };
+    return { id: issue2.id, addr: issue2.addr, team: issue2.folder, label: issue2.ref ?? issue2.addr, ...issue2.projectAddr ? { project: issue2.projectAddr } : {} };
   } catch (issueMiss) {
     try {
       const project = findProject(workspace.projects, reference);
-      return { id: project.id, addr: project.addr, team: project.contentFolder, label: project.title };
+      return { id: project.id, addr: project.addr, team: project.contentFolder, label: project.title, project: project.addr };
     } catch {
       throw issueMiss;
     }
@@ -27443,7 +29871,12 @@ async function showProject(context2, state, project, { historyText, every }, rea
   );
   const url = await fileLinkOf(context2, project.addr, project.title);
   const { journal, todos } = journalAndTodos(
-    await journalOf(context2, new Map([[project.id, project.title], ...issues.map((issue2) => [issue2.id, refOf(issue2)])]), url)
+    await journalOf(
+      context2,
+      new Map([[project.id, project.title], ...issues.map((issue2) => [issue2.id, refOf(issue2)])]),
+      url,
+      (address) => state.projects.find((other) => other.addr === address)?.title
+    )
   );
   return {
     kind: "project",
@@ -27490,7 +29923,17 @@ async function showIssue(context2, state, issue2, { historyText, every }, readMo
     { historyText, threads, every }
   );
   const url = await fileLinkOf(context2, issue2.addr, issue2.title);
-  const { journal, todos } = journalAndTodos(await journalOf(context2, /* @__PURE__ */ new Map([[issue2.id, refOf(issue2)]]), url));
+  const projectTitle = (address) => state.projects.find((project) => project.addr === address)?.title;
+  const { journal, todos } = journalAndTodos(await journalOf(context2, /* @__PURE__ */ new Map([[issue2.id, refOf(issue2)]]), url, projectTitle));
+  const suggestions = await suggestionsOfOne(
+    context2,
+    { id: issue2.id, team: issue2.folder },
+    async () => {
+      const file = await openById(relayQuery(context2), issue2.id);
+      return file ? headsOf(file) : void 0;
+    },
+    projectTitle
+  );
   return {
     kind: "issue",
     ...issueSummary(issue2, directory, state.vocab.issue),
@@ -27509,6 +29952,7 @@ async function showIssue(context2, state, issue2, { historyText, every }, readMo
     journal,
     // The To-dos about it still open (ATO-5).
     todos,
+    ...suggestions.length ? { suggestions } : {},
     /*
       A block document from Ship's editor is printed as text, one chunk
       per block, because that is what `edit-issue --description` takes
@@ -27911,12 +30355,22 @@ var shipApp = {
         if (id) {
           const file = address ? await openByAddress(query, address) : await openById(query, id);
           const wasShip = file?.forms.some((form) => form.kind === KIND2.ISSUE || form.kind === KIND2.PROJECT);
-          if (file && wasShip && file.root.kind !== KIND2.ISSUE && file.root.kind !== KIND2.PROJECT) {
+          const isTodo2 = file ? isTodo(file, file.root) : false;
+          if (file && (wasShip || isTodo2) && file.root.kind !== KIND2.ISSUE && file.root.kind !== KIND2.PROJECT) {
             const directory = await directoryFor(context2, [
               ...file.forms.map((form) => form.pubkey),
               ...Object.values(file.fields).flatMap((field) => [field.pubkey, field.value])
             ]);
-            return showOtherForm(query, file, (pubkey) => who(directory, pubkey), (address2, title) => fileLinkOf(context2, address2, title));
+            const shown = await showOtherForm(query, file, (pubkey) => who(directory, pubkey), (address2, title) => fileLinkOf(context2, address2, title));
+            const team = file.root.tags.find((t) => t[0] === "h")?.[1];
+            if (!isTodo2 || !team) return shown;
+            let titles;
+            const projectTitle = async (address2) => {
+              titles ??= loadWorkspace(context2, query).then((loaded) => new Map(loaded.projects.map((project) => [project.addr, project.title])));
+              return (await titles).get(address2);
+            };
+            const suggestions = (await suggestionsAbout(context2, [{ id, team, ...headsOf(file) }], projectTitle)).get(id) ?? [];
+            return { ...shown, ...suggestions.length ? { suggestions } : {} };
           }
         }
         const { state } = await loadWithFolders(context2, query);
@@ -29823,7 +32277,14 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
             description: "In place of `by`: the id of a comment in the issue's or project's conversation (as ship_get_issue prints it) in which the person you work for answered your question. Accepted only when the relay says they signed it; the entry links the comment as its why. Anyone else's comment is recorded as your call, Proposed, linking it."
           },
           from: { type: "string", description: "Comma-separated teams (id or name) or file addresses the words came from." },
-          wider_ok: { type: "boolean", description: "Only after the person said yes to the wider-readers warning." }
+          wider_ok: { type: "boolean", description: "Only after the person said yes to the wider-readers warning." },
+          suggest: {
+            type: "string",
+            enum: ["issue", "new-project", "later", "not"],
+            description: "With `todo`: where you would put it, for a person to accept in one press. `issue` makes it an issue in the project it is about (or the one `place` names), `new-project` starts a project called `place` with it as the first issue, `later` keeps it as a To-do, `not` turns it down. It changes nothing on the To-do; only a person answers it. Needs `reason`."
+          },
+          reason: { type: "string", description: "With `suggest`: why you would put it there, one sentence a person reads beside the To-do." },
+          place: { type: "string", description: "With `suggest: issue`, the project when it is not the one the To-do is about; with `suggest: new-project`, the new project's title." }
         },
         required: ["word", "about", "title"],
         additionalProperties: false
@@ -30155,7 +32616,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
       case "ship_create_issue":
         return await dispatch(command("create-issue"), args(flagsFrom(input, ["project", "title", "summary", "description", "mention"])));
       case "ship_journal": {
-        const flags = flagsFrom(input, ["word", "about", "title", "why", "text", "by", "answer", "from"]);
+        const flags = flagsFrom(input, ["word", "about", "title", "why", "text", "by", "answer", "from", "suggest", "reason", "place"]);
         if (input.wider_ok === true) flags["wider-ok"] = true;
         return await dispatch(command("journal"), args(flags));
       }

@@ -45,7 +45,8 @@ import {
   type Vocabulary,
   type Workspace,
 } from './ship-workspace'
-import { convertCommand } from './convert'
+import { convertCommand, isTodo as isTodoForm } from './convert'
+import { headsOf, suggestionsAbout, suggestionsOfOne } from './suggestions'
 import { journalAndTodos, journalCommand, journalOf } from './journal'
 import { addressOfReference, convertLine, everyChange, fileIdOfReference, hasConvert, openByAddress, openById, showOtherForm } from './converted'
 import { randomUUID } from 'node:crypto'
@@ -1836,7 +1837,9 @@ async function showProject(
   // Its Journal, as the project's tab lists it: entries about it and about each of its issues (THE-24).
   // Its open To-dos beside it, about it and about each of its issues (ATO-5).
   const { journal, todos } = journalAndTodos(
-    await journalOf(context, new Map([[project.id, project.title], ...issues.map((issue) => [issue.id, refOf(issue)] as [string, string])]), url),
+    await journalOf(context, new Map([[project.id, project.title], ...issues.map((issue) => [issue.id, refOf(issue)] as [string, string])]), url, (address) =>
+      state.projects.find((other) => other.addr === address)?.title,
+    ),
   )
 
   return {
@@ -1896,7 +1899,18 @@ async function showIssue(
   // Its link as Copy link gives it in Ship (LIN-6).
   const url = await fileLinkOf(context, issue.addr, issue.title)
   // The entries about this issue, as its page lists them (THE-24); its project's are on the project's `show`.
-  const { journal, todos } = journalAndTodos(await journalOf(context, new Map([[issue.id, refOf(issue)]]), url))
+  const projectTitle = (address: string) => state.projects.find((project) => project.addr === address)?.title
+  const { journal, todos } = journalAndTodos(await journalOf(context, new Map([[issue.id, refOf(issue)]]), url, projectTitle))
+  // What was suggested about it while it was a To-do, and who accepted it (SPEC §6.16): one read when there is none.
+  const suggestions = await suggestionsOfOne(
+    context,
+    { id: issue.id, team: issue.folder },
+    async () => {
+      const file = await openById(relayQuery(context), issue.id)
+      return file ? headsOf(file as never) : undefined
+    },
+    projectTitle,
+  )
 
   return {
     kind: 'issue' as const,
@@ -1918,6 +1932,7 @@ async function showIssue(
     journal,
     // The To-dos about it still open (ATO-5).
     todos,
+    ...(suggestions.length ? { suggestions } : {}),
     /*
       A block document from Ship's editor is printed as text, one chunk
       per block, because that is what `edit-issue --description` takes
@@ -2482,12 +2497,24 @@ export const shipApp: AgentApp = {
           const file = address ? await openByAddress(query, address) : await openById(query, id)
           // Only a file that was an issue or a project once: anything else is no Ship file.
           const wasShip = file?.forms.some((form) => form.kind === KIND.ISSUE || form.kind === KIND.PROJECT)
-          if (file && wasShip && file.root.kind !== KIND.ISSUE && file.root.kind !== KIND.PROJECT) {
+          // A To-do opens by its link too, converted or not (79d865af): where it would go is read on it.
+          const isTodo = file ? isTodoForm(file, file.root) : false
+          if (file && (wasShip || isTodo) && file.root.kind !== KIND.ISSUE && file.root.kind !== KIND.PROJECT) {
             const directory = await directoryFor(context, [
               ...file.forms.map((form) => form.pubkey),
               ...Object.values(file.fields).flatMap((field) => [field.pubkey, field.value]),
             ])
-            return showOtherForm(query, file, (pubkey) => who(directory, pubkey), (address, title) => fileLinkOf(context, address, title))
+            const shown = await showOtherForm(query, file, (pubkey) => who(directory, pubkey), (address, title) => fileLinkOf(context, address, title))
+            const team = file.root.tags.find((t) => t[0] === 'h')?.[1]
+            if (!isTodo || !team) return shown
+            // Only when one names a project is Ship's workspace read, for the project's title.
+            let titles: Promise<Map<string, string>> | undefined
+            const projectTitle = async (address: string) => {
+              titles ??= loadWorkspace(context, query).then((loaded) => new Map(loaded.projects.map((project) => [project.addr, project.title])))
+              return (await titles).get(address)
+            }
+            const suggestions = (await suggestionsAbout(context, [{ id, team, ...headsOf(file as never) }], projectTitle)).get(id) ?? []
+            return { ...shown, ...(suggestions.length ? { suggestions } : {}) }
           }
         }
 

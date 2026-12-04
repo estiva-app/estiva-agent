@@ -200,6 +200,21 @@ the one it last had as a To-do); converting again returns to the same issue
 form, its ref and project kept. Which pairs convert is TYPES.md's: only a
 To-do into an issue.
 
+**A To-do carries where you would put it** (79d865af, SPEC §6.16; interop
+0.130.0): `journal --word todo … --suggest issue|new-project|later|not
+--reason "why there" [--place <project | new project's title>]` signs a
+suggestion beside the To-do, a `kind:1853` whose content is the reason. It
+changes nothing on the To-do. `issue` names the project it is about by its
+full address unless `--place` names another of the same team. A person
+accepts it with their own change, in Ship; in our workspace only a person
+answers one, so there is no command to accept. `show` prints each To-do's
+`suggestions` (where, why, by whom, and `waiting`, `accepted by …`, `turned
+down by …` or `no longer offered`), on the project's or issue's `todos`, on the
+To-do opened by its link or address, and on the issue it became. A credential
+that may not sign 1853 is refused before the To-do is written; a suggestion
+the relay refuses leaves the To-do recorded and the answer says
+`suggestionNotRecorded`.
+
 **`show` reads the Journal** (THE-24): an issue's `journal` is the entries
 about it, a project's those about it and each of its issues, newest first —
 read as Ship's Journal tab reads them (`journalOf`; estiva-ship

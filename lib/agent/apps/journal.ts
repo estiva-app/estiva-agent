@@ -22,14 +22,29 @@
 import { randomUUID } from 'node:crypto'
 import { KIND_CHANGE } from '@estiva-app/conversation'
 import { addrToNaddr } from '@estiva-app/protocol'
-import { folderOf, listFiles, listFolderRecords, writeChange, writeChanges, type FolderRecord, type QueryFn } from '@estiva-app/interop'
+import {
+  buildSuggestion,
+  folderOf,
+  KIND_SUGGESTION,
+  listFiles,
+  listFolderRecords,
+  suggestionRefusal,
+  todoAnswer,
+  writeChange,
+  writeChanges,
+  type FolderRecord,
+  type QueryFn,
+  type TodoPlace,
+} from '@estiva-app/interop'
 import { loadQuery, relayQuery } from '../act-on-file'
 import { describePlacing } from '../attachments'
 import { BadRequest, flagValue, type AgentCommand, type AgentContext } from '../cli'
+import { mayPublish } from '../credentials'
 import { fileLinkOf } from '../links'
 import { askedToMention } from '../mentions'
 import { profilesOf } from '../profiles'
 import { findIssue, findProject } from './ship'
+import { headsOf, suggestionsAbout, type SuggestionLine } from './suggestions'
 import { loadWorkspace } from './ship-workspace'
 
 export const KIND_HIGHLIGHT = 30852
@@ -45,6 +60,9 @@ const TYPE = 'osnova.highlight'
 const WORDS = ['decision', 'update', 'todo'] as const
 type Word = (typeof WORDS)[number]
 const WORD_LABELS: Record<Word, string> = { decision: 'Decision', update: 'Update', todo: 'To-do' }
+/** Where a To-do would go, as `--suggest` takes it: the places Ship's Scope to decide offers. */
+const SUGGEST_WORDS = ['issue', 'new-project', 'later', 'not'] as const
+type SuggestWord = (typeof SUGGEST_WORDS)[number]
 
 /** Who can read a team: its members when it is private, else everyone in the company (SPEC §3.1, §3.3). */
 export type Readers = { everyone: true } | { everyone: false; members: Set<string> }
@@ -95,7 +113,9 @@ export const journalCommand: AgentCommand = {
   usage:
     'journal --word decision|update|todo --about <issue|project ref> --title "..." --why "where it was said" [--text "..."] ' +
     '[--by <key|npub|handle> (the person who decided; else the call is yours and stays Proposed)] ' +
-    '[--answer <comment id> (their answer in the issue\'s or project\'s conversation, in place of --by)] [--from <team|file address>[,…]] [--wider-ok]',
+    '[--answer <comment id> (their answer in the issue\'s or project\'s conversation, in place of --by)] [--from <team|file address>[,…]] [--wider-ok] ' +
+    '[--suggest issue|new-project|later|not (with --word todo: where you would put it, for a person to accept) ' +
+    '--reason "why there" [--place <project ref, with issue, when not the one it is about | the new project\'s title, with new-project>]]',
   async run(context, args) {
     const word = flagValue(args, 'word') as Word | undefined
     if (!word || !WORDS.includes(word)) throw new BadRequest('journal needs --word decision, update or todo. Nothing was recorded.')
@@ -113,11 +133,49 @@ export const journalCommand: AgentCommand = {
     if (answerId !== undefined && word !== 'decision') throw new BadRequest('--answer is a person\'s answer to a question, so it goes with --word decision. Nothing was recorded.')
     if (answerId !== undefined && byFlag !== undefined) throw new BadRequest('--answer names who decided by the comment\'s own signer: pass it without --by. Nothing was recorded.')
     const text = flagValue(args, 'text')
+    const suggest = flagValue(args, 'suggest')?.trim() as SuggestWord | undefined
+    const reason = flagValue(args, 'reason')?.trim()
+    const placeFlag = flagValue(args, 'place')?.trim()
+    if (suggest === undefined && (reason !== undefined || placeFlag !== undefined)) throw new BadRequest('--reason and --place go with --suggest. Nothing was recorded.')
+    if (suggest !== undefined) {
+      if (word !== 'todo') throw new BadRequest('--suggest says where a To-do would go, so it goes with --word todo. Nothing was recorded.')
+      if (!SUGGEST_WORDS.includes(suggest)) throw new BadRequest('--suggest takes issue, new-project, later or not. Nothing was recorded.')
+      if (!reason) throw new BadRequest('--suggest needs --reason: why you would put it there, in a sentence a person reads. Nothing was recorded.')
+      if (suggest === 'new-project' && !placeFlag) throw new BadRequest('--suggest new-project needs --place: the new project\'s title. Nothing was recorded.')
+      if ((suggest === 'later' || suggest === 'not') && placeFlag !== undefined) throw new BadRequest(`--place goes with --suggest issue or new-project, not ${suggest}. Nothing was recorded.`)
+      // Said before the To-do is written, never after it stands without its suggestion.
+      if (!mayPublish(context.allowedKinds, KIND_SUGGESTION)) {
+        throw new BadRequest(`This credential may not sign kind ${KIND_SUGGESTION}, which a suggestion is. Record the To-do without --suggest, and say where you would put it in --why. Nothing was recorded.`)
+      }
+    }
 
     const query = loadQuery(context)
     const workspace = await loadWorkspace(context, query)
     const about = aboutOf(workspace, aboutRef)
     const me = context.signer.pubkey
+    /*
+      Where the To-do would go (TYPES.md, a To-do's answers). A project is named by its full address, the one
+      it is about unless --place names another: never "the one it is about now", which a later move would change.
+    */
+    let place: TodoPlace | undefined
+    let placeReads: string | undefined
+    if (suggest === 'issue') {
+      const project = placeFlag ? findProject(workspace.projects, placeFlag) : workspace.projects.find((p) => p.addr === about.project)
+      if (!project) throw new BadRequest(`${about.label} is in no project, so --suggest issue needs --place: the project it would go to. Nothing was recorded.`)
+      // A convert never changes the team (SPEC §6.15), so a project of another team could not take it.
+      if (project.contentFolder !== about.team) throw new BadRequest(`${project.title} is in another team than ${about.label}, and making a To-do an issue keeps its team. Nothing was recorded.`)
+      place = { to: 'issue', project: project.addr }
+      placeReads = `Add to ${project.title}`
+    } else if (suggest === 'new-project') {
+      place = { to: 'new-project', title: placeFlag! }
+      placeReads = `Start a new project, ${placeFlag}`
+    } else if (suggest === 'later') {
+      place = { to: 'keep' }
+      placeReads = 'Later'
+    } else if (suggest === 'not') {
+      place = { to: 'turn-down' }
+      placeReads = 'Not doing'
+    }
     /*
       An answer the person you work for wrote in the conversation is their approval, as an answer in the session is
       (Miky, THE-24 kickoff). Who wrote it is the comment's signer, which the relay checked, never the name a reader
@@ -257,6 +315,32 @@ export const journalCommand: AgentCommand = {
     })
     if (!result.ok) throw await partly(fields.map((f) => f.field).join(', '), 'refused' in result ? result.refused : 'a change crossed it')
 
+    /*
+      The suggestion, beside the To-do and never on it (SPEC §6.16): a `kind:1853` this agent signs, its content
+      the reason. It rests on the To-do's status and form, neither set yet, so both bases are none. A refusal
+      leaves the To-do standing without one, and the answer says so in words a person reads.
+
+      why: https://github.com/estiva-app/estiva-docs/blob/main/decisions/a-suggestion-is-a-signed-statement-beside-the-item-and-an-accept-is-one-change-that-names-it.md
+    */
+    let suggested: { suggests: string; reason: string } | { suggestionNotRecorded: string } | Record<string, never> = {}
+    if (place && placeReads && reason) {
+      const unsigned = buildSuggestion({
+        pubkey: me,
+        file: { address, id, type: TYPE, team: team.id },
+        answer: todoAnswer(place, { statusHead: '', formHead: '' }),
+        reason,
+        createdAtMs: Date.now(),
+      })
+      if (typeof unsigned === 'string') {
+        suggested = { suggestionNotRecorded: `${unsigned} The To-do is recorded without a suggestion.` }
+      } else {
+        const sent = await context.relay.publish((await context.signer.sign(unsigned as never)) as never)
+        suggested = sent.ok
+          ? { suggests: placeReads, reason }
+          : { suggestionNotRecorded: `${suggestionRefusal(sent.reason ?? 'the relay gave no reason')} The To-do is recorded without a suggestion.` }
+      }
+    }
+
     const names = await profilesOf(reader, [me, decider])
     const name = (key: string | undefined) => (key ? (names.get(key)?.name ?? `${key.slice(0, 8)}…`) : undefined)
     const reads = [
@@ -275,7 +359,7 @@ export const journalCommand: AgentCommand = {
       answerId !== undefined && !answeredBy
         ? { note: 'That comment is not by the person you work for, so it is recorded as your call, Proposed, linking it: they, or whoever decides it, accept it on the Journal.' }
         : {}
-    return { recorded: address, ...(url ? { url } : {}), reads, title, about: about.label, team: team.name ?? team.id, why, ...quoted }
+    return { recorded: address, ...(url ? { url } : {}), reads, title, about: about.label, team: team.name ?? team.id, why, ...suggested, ...quoted }
   },
 }
 
@@ -301,6 +385,8 @@ export interface JournalLine {
   at: string
   url?: string
   address: string
+  /** A To-do's suggestions, newest first: where it would go, why, and whether it still waits (SPEC §6.16). */
+  suggestions?: SuggestionLine[]
 }
 
 const tagOf = (event: { tags: string[][] }, name: string) => event.tags.find((t) => t[0] === name)?.[1]
@@ -313,7 +399,12 @@ const tagOf = (event: { tags: string[][] }, name: string) => event.tags.find((t)
  *
  * why: https://github.com/estiva-app/estiva-docs/blob/main/decisions/an-item-can-be-about-any-file-of-any-app-and-every-app-that-opens-that-file-shows-it.md
  */
-export async function journalOf(context: AgentContext, abouts: ReadonlyMap<string, string>, host?: string): Promise<JournalLine[]> {
+export async function journalOf(
+  context: AgentContext,
+  abouts: ReadonlyMap<string, string>,
+  host?: string,
+  projectTitle?: (address: string) => string | undefined,
+): Promise<JournalLine[]> {
   if (!abouts.size) return []
   const reader = relayQuery(context)
   const changes = (await reader([{ kinds: [KIND_CHANGE], '#o': [...abouts.keys()], '#K': [TYPE] }] as never)) as { created_at: number; tags: string[][] }[]
@@ -341,6 +432,19 @@ export async function journalOf(context: AgentContext, abouts: ReadonlyMap<strin
   const name = (key: string) => names.get(key)?.name ?? `${key.slice(0, 8)}…`
   const titleOf = (file: (typeof files)[number]) => file.fields.title?.value ?? file.root.tags.find((t) => t[0] === 'set' && t[1] === 'title')?.[2] ?? ''
   const byD = new Map(files.map((file) => [tagOf(file.root, 'd'), file]))
+  // Where each To-do would go, read beside it (SPEC §6.16): only To-dos carry a suggestion today.
+  const idOf = (file: (typeof files)[number]) => tagOf(file.root, 'd') ?? ''
+  const suggested = await suggestionsAbout(
+    context,
+    entries
+      .filter(({ word }) => word === 'todo')
+      .map(({ file }) => ({
+        id: idOf(file),
+        team: tagOf(file.root, 'h') ?? '',
+        ...headsOf(file as never),
+      })),
+    projectTitle,
+  )
   return entries
     .sort((a, b) => b.file.root.created_at - a.file.root.created_at || a.file.address.localeCompare(b.file.address))
     .map(({ file, word, about, decider }) => {
@@ -365,6 +469,7 @@ export async function journalOf(context: AgentContext, abouts: ReadonlyMap<strin
         at: new Date(file.root.created_at * 1000).toISOString(),
         ...(host ? { url: `${new URL(host).origin}/o/${addrToNaddr(file.address)}` } : {}),
         address: file.address,
+        ...(suggested.has(idOf(file)) ? { suggestions: suggested.get(idOf(file))! } : {}),
       }
     })
 }
@@ -383,14 +488,17 @@ export function journalAndTodos(entries: readonly JournalLine[]): { journal: Jou
 }
 
 /** The issue or project an entry is about, and the team it is filed in: the issue's own, or the project's. */
-function aboutOf(workspace: Awaited<ReturnType<typeof loadWorkspace>>, reference: string): { id: string; addr: string; team: string; label: string } {
+function aboutOf(
+  workspace: Awaited<ReturnType<typeof loadWorkspace>>,
+  reference: string,
+): { id: string; addr: string; team: string; label: string; project?: string } {
   try {
     const issue = findIssue(workspace.issues, reference)
-    return { id: issue.id, addr: issue.addr, team: issue.folder, label: issue.ref ?? issue.addr }
+    return { id: issue.id, addr: issue.addr, team: issue.folder, label: issue.ref ?? issue.addr, ...(issue.projectAddr ? { project: issue.projectAddr } : {}) }
   } catch (issueMiss) {
     try {
       const project = findProject(workspace.projects, reference)
-      return { id: project.id, addr: project.addr, team: project.contentFolder, label: project.title }
+      return { id: project.id, addr: project.addr, team: project.contentFolder, label: project.title, project: project.addr }
     } catch {
       throw issueMiss
     }
