@@ -640,6 +640,14 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
           },
           from: { type: 'string', description: 'Comma-separated teams (id or name) or file addresses the words came from.' },
           wider_ok: { type: 'boolean', description: 'Only after the person said yes to the wider-readers warning.' },
+          suggest: {
+            type: 'string',
+            enum: ['issue', 'new-project', 'later', 'not'],
+            description:
+              'With `todo`: where you would put it, for a person to accept in one press. `issue` makes it an issue in the project it is about (or the one `place` names), `new-project` starts a project called `place` with it as the first issue, `later` keeps it as a To-do, `not` turns it down. It changes nothing on the To-do; only a person answers it. Needs `reason`.',
+          },
+          reason: { type: 'string', description: 'With `suggest`: why you would put it there, one sentence a person reads beside the To-do.' },
+          place: { type: 'string', description: "With `suggest: issue`, the project when it is not the one the To-do is about; with `suggest: new-project`, the new project's title." },
         },
         required: ['word', 'about', 'title'],
         additionalProperties: false,
@@ -1067,7 +1075,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
         return await dispatch(command('create-issue'), args(flagsFrom(input, ['project', 'title', 'summary', 'description', 'mention'])))
 
       case 'ship_journal': {
-        const flags = flagsFrom(input, ['word', 'about', 'title', 'why', 'text', 'by', 'answer', 'from'])
+        const flags = flagsFrom(input, ['word', 'about', 'title', 'why', 'text', 'by', 'answer', 'from', 'suggest', 'reason', 'place'])
         if (input.wider_ok === true) flags['wider-ok'] = true
         return await dispatch(command('journal'), args(flags))
       }

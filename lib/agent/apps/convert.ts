@@ -38,7 +38,7 @@ const tagOf = (event: { tags: string[][] }, name: string) => event.tags.find((t)
 const addressOf = (form: { kind: number; pubkey: string; tags: string[][] }) => `${form.kind}:${form.pubkey}:${tagOf(form, 'd')}`
 
 /** Whether a form is a To-do: a highlight whose word, the field or the first record's seed, is `todo`. */
-function isTodo(file: FileFields, form: FileFields['root']): boolean {
+export function isTodo(file: FileFields, form: FileFields['root']): boolean {
   if (form.kind !== KIND_HIGHLIGHT || tagOf(form, 'k') !== 'osnova.highlight') return false
   const word = file.fields.word?.value ?? form.tags.find((t) => t[0] === 'set' && t[1] === 'word')?.[2]
   return word === 'todo'

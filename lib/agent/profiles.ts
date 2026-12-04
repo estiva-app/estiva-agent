@@ -17,6 +17,8 @@ export interface Profile {
   pubkey: string
   name?: string
   nip05?: string
+  /** The profile says it is an agent's (`bot`, NIP-24; SPEC §6.5). */
+  bot?: boolean
 }
 
 export type Directory = Map<string, Profile>
@@ -36,7 +38,7 @@ export function parseProfile(event: SignedEvent): Profile | null {
     const value = meta[key]
     return typeof value === 'string' && value.trim() ? value.trim() : undefined
   }
-  return { pubkey: event.pubkey, name: text('display_name') ?? text('name'), nip05: text('nip05') }
+  return { pubkey: event.pubkey, name: text('display_name') ?? text('name'), nip05: text('nip05'), ...(meta.bot === true ? { bot: true } : {}) }
 }
 
 /**
