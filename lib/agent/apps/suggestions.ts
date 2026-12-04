@@ -8,7 +8,7 @@
  */
 import { KIND_CHANGE } from '@estiva-app/conversation'
 import type { SignedEvent } from '@estiva-app/protocol'
-import { KIND_SUGGESTION, suggestionsFor, todoPlaceOf } from '@estiva-app/interop'
+import { KIND_SUGGESTION, suggestionsFor, todoPlaceOf, type TodoPlace } from '@estiva-app/interop'
 import { relayQuery } from '../act-on-file'
 import type { AgentContext } from '../cli'
 import { profilesOf } from '../profiles'
@@ -53,17 +53,41 @@ export async function suggestionsOfOne(
 
 /** One suggestion as `show` prints it. */
 export interface SuggestionLine {
-  /** Where it would go, as Ship says it: "Add to <project>", "Start a new project, <title>", "Later", "Not doing". */
+  /** The move it suggests, in Ship's words ({@link placeLabel}). */
   suggests: string
   reason: string
   by: string
-  /** "waiting", "accepted by Miky, 4 Dec 2026", "turned down by Miky, 4 Dec 2026", or why it is no longer offered. */
+  /**
+   * "waiting", "accepted by Miky, 4 Dec 2026", "declined by Miky, 4 Dec 2026" (a person said no to the
+   * suggestion: never "turned down", which is what Not doing does to the To-do), or why it is no longer offered.
+   */
   state: string
   at: string
   id: string
 }
 
-/** A project's title by its address, read lazily where the caller has no workspace at hand. */
+/**
+ * The move a suggestion proposes, said as Ship's Scope to decide says it (the approved prototype's
+ * `goesToLabel`): the move, never only a name, so "Mark Not doing" is not read as the To-do's status.
+ * A project is named by its title, since a reader here is in no project.
+ */
+export function placeLabel(place: TodoPlace, projectTitle?: string): string {
+  switch (place.to) {
+    case 'issue':
+      return `Add to ${projectTitle ?? 'a project this read cannot name'}`
+    case 'new-project':
+      return `Add to a new project: ${place.title}`
+    case 'keep':
+      return 'Keep for Later'
+    case 'turn-down':
+      return 'Mark Not doing'
+  }
+}
+
+/**
+ * The title of a project that can still take a To-do, by its address: `undefined` for one the reader does not
+ * hold, one archived, or one in another team than `team`. Read lazily where the caller has no workspace at hand.
+ */
 export type ProjectTitle = (address: string) => string | undefined | Promise<string | undefined>
 
 const day = (ms: number) => new Date(ms).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' })
@@ -78,8 +102,10 @@ const day = (ms: number) => new Date(ms).toLocaleDateString('en-GB', { day: 'num
 export async function suggestionsAbout(
   context: AgentContext,
   files: readonly SuggestedAbout[],
-  projectTitle: ProjectTitle = () => undefined,
+  projectOf?: ProjectTitle,
 ): Promise<Map<string, SuggestionLine[]>> {
+  const knowsProjects = projectOf !== undefined
+  const projectTitle: ProjectTitle = projectOf ?? (() => undefined)
   const out = new Map<string, SuggestionLine[]>()
   if (!files.length) return out
   const reader = relayQuery(context)
@@ -93,32 +119,31 @@ export async function suggestionsAbout(
   const events = [...stored, ...answers]
   const profiles = await profilesOf(reader, events.map((e) => e.pubkey))
   const name = (key: string) => profiles.get(key)?.name ?? `${key.slice(0, 8)}…`
-  const mayAnswer = (key: string) => profiles.get(key)?.bot !== true
+  // A person is a key with a profile that does not say `bot` (SPEC §6.5): a key with no profile answers nothing,
+  // since nothing says whose it is.
+  const mayAnswer = (key: string) => profiles.has(key) && profiles.get(key)?.bot !== true
+  // Each project a suggestion names, read before the states: one the reader does not hold (deleted, or not
+  // readable here) cannot take the To-do, so its suggestion is no longer offered (§6.16).
   const titles = new Map<string, string | undefined>()
+  for (const event of stored) {
+    const parent = event.tags.find((t) => t[0] === 'A')?.[1]
+    if (parent && !titles.has(parent)) titles.set(parent, await projectTitle(parent))
+  }
+  const parentGone = knowsProjects ? (address: string) => titles.get(address) === undefined : undefined
   for (const file of files) {
-    const read = suggestionsFor({ id: file.id, team: file.team }, { events, heads: file.heads, ...(file.first ? { first: file.first } : {}), mayAnswer })
-    for (const { suggestion } of read) {
-      const place = todoPlaceOf(suggestion.answer)
-      if (place?.to === 'issue' && !titles.has(place.project)) titles.set(place.project, await projectTitle(place.project))
-    }
+    const read = suggestionsFor(
+      { id: file.id, team: file.team },
+      { events, heads: file.heads, ...(file.first ? { first: file.first } : {}), mayAnswer, ...(parentGone ? { parentGone } : {}) },
+    )
     const lines = read.map(
       ({ suggestion, state }): SuggestionLine => {
         const place = todoPlaceOf(suggestion.answer)
-        const suggests =
-          place?.to === 'issue'
-            ? `Add to ${titles.get(place.project) ?? 'a project this read cannot name'}`
-            : place?.to === 'new-project'
-              ? `Start a new project, ${place.title}`
-              : place?.to === 'keep'
-                ? 'Later'
-                : place?.to === 'turn-down'
-                  ? 'Not doing'
-                  : 'a change this version cannot name'
+        const suggests = place ? placeLabel(place, place.to === 'issue' ? titles.get(place.project) : undefined) : 'a change this version cannot name'
         const reads =
           state.state === 'accepted'
             ? `accepted by ${name(state.by)}, ${day(state.at)}`
             : state.state === 'declined'
-              ? `turned down by ${name(state.by)}, ${day(state.at)}`
+              ? `declined by ${name(state.by)}, ${day(state.at)}`
               : state.state === 'lapsed'
                 ? 'no longer offered: it was answered another way, or changed since'
                 : 'waiting'

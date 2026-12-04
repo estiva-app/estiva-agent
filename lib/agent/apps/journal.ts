@@ -44,7 +44,7 @@ import { fileLinkOf } from '../links'
 import { askedToMention } from '../mentions'
 import { profilesOf } from '../profiles'
 import { findIssue, findProject } from './ship'
-import { headsOf, suggestionsAbout, type SuggestionLine } from './suggestions'
+import { headsOf, placeLabel, suggestionsAbout, type SuggestionLine } from './suggestions'
 import { loadWorkspace } from './ship-workspace'
 
 export const KIND_HIGHLIGHT = 30852
@@ -165,17 +165,15 @@ export const journalCommand: AgentCommand = {
       // A convert never changes the team (SPEC §6.15), so a project of another team could not take it.
       if (project.contentFolder !== about.team) throw new BadRequest(`${project.title} is in another team than ${about.label}, and making a To-do an issue keeps its team. Nothing was recorded.`)
       place = { to: 'issue', project: project.addr }
-      placeReads = `Add to ${project.title}`
+      placeReads = placeLabel(place, project.title)
     } else if (suggest === 'new-project') {
       place = { to: 'new-project', title: placeFlag! }
-      placeReads = `Start a new project, ${placeFlag}`
     } else if (suggest === 'later') {
       place = { to: 'keep' }
-      placeReads = 'Later'
     } else if (suggest === 'not') {
       place = { to: 'turn-down' }
-      placeReads = 'Not doing'
     }
+    if (place) placeReads ??= placeLabel(place)
     /*
       An answer the person you work for wrote in the conversation is their approval, as an answer in the session is
       (Miky, THE-24 kickoff). Who wrote it is the comment's signer, which the relay checked, never the name a reader

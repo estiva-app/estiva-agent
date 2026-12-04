@@ -28594,8 +28594,22 @@ async function suggestionsOfOne(context2, file, open, projectTitle) {
   const opened = await open();
   return (await suggestionsAbout(context2, [{ ...file, heads: opened?.heads ?? /* @__PURE__ */ new Map(), ...opened?.first ? { first: opened.first } : {} }], projectTitle)).get(file.id) ?? [];
 }
+function placeLabel(place, projectTitle) {
+  switch (place.to) {
+    case "issue":
+      return `Add to ${projectTitle ?? "a project this read cannot name"}`;
+    case "new-project":
+      return `Add to a new project: ${place.title}`;
+    case "keep":
+      return "Keep for Later";
+    case "turn-down":
+      return "Mark Not doing";
+  }
+}
 var day = (ms) => new Date(ms).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
-async function suggestionsAbout(context2, files, projectTitle = () => void 0) {
+async function suggestionsAbout(context2, files, projectOf) {
+  const knowsProjects = projectOf !== void 0;
+  const projectTitle = projectOf ?? (() => void 0);
   const out = /* @__PURE__ */ new Map();
   if (!files.length) return out;
   const reader = relayQuery(context2);
@@ -28608,19 +28622,23 @@ async function suggestionsAbout(context2, files, projectTitle = () => void 0) {
   const events = [...stored, ...answers];
   const profiles = await profilesOf(reader, events.map((e) => e.pubkey));
   const name = (key) => profiles.get(key)?.name ?? `${key.slice(0, 8)}\u2026`;
-  const mayAnswer = (key) => profiles.get(key)?.bot !== true;
+  const mayAnswer = (key) => profiles.has(key) && profiles.get(key)?.bot !== true;
   const titles = /* @__PURE__ */ new Map();
+  for (const event of stored) {
+    const parent = event.tags.find((t) => t[0] === "A")?.[1];
+    if (parent && !titles.has(parent)) titles.set(parent, await projectTitle(parent));
+  }
+  const parentGone = knowsProjects ? (address) => titles.get(address) === void 0 : void 0;
   for (const file of files) {
-    const read = suggestionsFor({ id: file.id, team: file.team }, { events, heads: file.heads, ...file.first ? { first: file.first } : {}, mayAnswer });
-    for (const { suggestion } of read) {
-      const place = todoPlaceOf(suggestion.answer);
-      if (place?.to === "issue" && !titles.has(place.project)) titles.set(place.project, await projectTitle(place.project));
-    }
+    const read = suggestionsFor(
+      { id: file.id, team: file.team },
+      { events, heads: file.heads, ...file.first ? { first: file.first } : {}, mayAnswer, ...parentGone ? { parentGone } : {} }
+    );
     const lines = read.map(
       ({ suggestion, state }) => {
         const place = todoPlaceOf(suggestion.answer);
-        const suggests = place?.to === "issue" ? `Add to ${titles.get(place.project) ?? "a project this read cannot name"}` : place?.to === "new-project" ? `Start a new project, ${place.title}` : place?.to === "keep" ? "Later" : place?.to === "turn-down" ? "Not doing" : "a change this version cannot name";
-        const reads2 = state.state === "accepted" ? `accepted by ${name(state.by)}, ${day(state.at)}` : state.state === "declined" ? `turned down by ${name(state.by)}, ${day(state.at)}` : state.state === "lapsed" ? "no longer offered: it was answered another way, or changed since" : "waiting";
+        const suggests = place ? placeLabel(place, place.to === "issue" ? titles.get(place.project) : void 0) : "a change this version cannot name";
+        const reads2 = state.state === "accepted" ? `accepted by ${name(state.by)}, ${day(state.at)}` : state.state === "declined" ? `declined by ${name(state.by)}, ${day(state.at)}` : state.state === "lapsed" ? "no longer offered: it was answered another way, or changed since" : "waiting";
         return { suggests, reason: suggestion.reason, by: name(suggestion.by), state: reads2, at: new Date(suggestion.at).toISOString(), id: suggestion.id };
       }
     );
@@ -28712,17 +28730,15 @@ var journalCommand = {
       if (!project) throw new BadRequest(`${about.label} is in no project, so --suggest issue needs --place: the project it would go to. Nothing was recorded.`);
       if (project.contentFolder !== about.team) throw new BadRequest(`${project.title} is in another team than ${about.label}, and making a To-do an issue keeps its team. Nothing was recorded.`);
       place = { to: "issue", project: project.addr };
-      placeReads = `Add to ${project.title}`;
+      placeReads = placeLabel(place, project.title);
     } else if (suggest === "new-project") {
       place = { to: "new-project", title: placeFlag };
-      placeReads = `Start a new project, ${placeFlag}`;
     } else if (suggest === "later") {
       place = { to: "keep" };
-      placeReads = "Later";
     } else if (suggest === "not") {
       place = { to: "turn-down" };
-      placeReads = "Not doing";
     }
+    if (place) placeReads ??= placeLabel(place);
     let answeredBy;
     if (answerId !== void 0) {
       if (!/^[0-9a-f]{64}$/i.test(answerId)) throw new BadRequest("--answer takes the comment's id, as `show` prints it. Nothing was recorded.");
@@ -29875,7 +29891,7 @@ async function showProject(context2, state, project, { historyText, every }, rea
       context2,
       new Map([[project.id, project.title], ...issues.map((issue2) => [issue2.id, refOf(issue2)])]),
       url,
-      (address) => state.projects.find((other) => other.addr === address)?.title
+      (address) => state.projects.find((other) => other.addr === address && !other.archived && other.contentFolder === project.contentFolder)?.title
     )
   );
   return {
@@ -29923,7 +29939,7 @@ async function showIssue(context2, state, issue2, { historyText, every }, readMo
     { historyText, threads, every }
   );
   const url = await fileLinkOf(context2, issue2.addr, issue2.title);
-  const projectTitle = (address) => state.projects.find((project) => project.addr === address)?.title;
+  const projectTitle = (address) => state.projects.find((project) => project.addr === address && !project.archived && project.contentFolder === issue2.folder)?.title;
   const { journal, todos } = journalAndTodos(await journalOf(context2, /* @__PURE__ */ new Map([[issue2.id, refOf(issue2)]]), url, projectTitle));
   const suggestions = await suggestionsOfOne(
     context2,
@@ -30366,7 +30382,7 @@ var shipApp = {
             if (!isTodo2 || !team) return shown;
             let titles;
             const projectTitle = async (address2) => {
-              titles ??= loadWorkspace(context2, query).then((loaded) => new Map(loaded.projects.map((project) => [project.addr, project.title])));
+              titles ??= loadWorkspace(context2, query).then((loaded) => new Map(loaded.projects.filter((project) => !project.archived && project.contentFolder === team).map((project) => [project.addr, project.title])));
               return (await titles).get(address2);
             };
             const suggestions = (await suggestionsAbout(context2, [{ id, team, ...headsOf(file) }], projectTitle)).get(id) ?? [];

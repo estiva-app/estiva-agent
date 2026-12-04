@@ -89,7 +89,7 @@ function change(by: string, todo: SignedEvent, field: string, value: string, ans
     not.ok && tagsNamed(turnDown, 'set').join() === 'status|rejected|' && tagsNamed(turnDown, 'stage').join() === 'status|dropped' && tagsNamed(turnDown, 'based').join() === 'form|' && tagsNamed(turnDown, 'form').length === 0,
     not.ok ? JSON.stringify(turnDown?.tags) : not.message,
   )
-  check('the answer reads "Not doing"', not.ok && not.answer.suggests === 'Not doing', not.ok ? String(not.answer.suggests) : '')
+  check('the answer reads "Mark Not doing"', not.ok && not.answer.suggests === 'Mark Not doing', not.ok ? String(not.answer.suggests) : '')
 
   const fresh = await run(context, 'journal', [], todoFlags({ title: 'Mobile layout', suggest: 'new-project', place: 'Mobile app', reason: 'It is its own stretch of work.' }))
   const starts = mine(published).filter((e) => e.kind === 1853)[1]
@@ -139,6 +139,20 @@ function change(by: string, todo: SignedEvent, field: string, value: string, ans
   const suggestions = mine(published).filter((e) => e.kind === 1853)
   const [, taken, another, pressed] = todos
 
+  // A key with no profile "accepts" a sixth: nothing says it is a person's, so it says nothing.
+  await run(context, 'journal', [], todoFlags({ title: 'Nobody we know pressed', suggest: 'later', reason: 'After the launch.' }))
+  const unknownTodo = mine(published).filter((e) => e.kind === 30852)[5]
+  events.push(change('d'.repeat(64), unknownTodo, 'status', 'open', [mine(published).filter((e) => e.kind === 1853)[5].id, 'accepts']))
+  // Someone suggests a seventh go to a project of another team: it cannot take it, so it is not offered.
+  await run(context, 'journal', [], todoFlags({ title: 'Elsewhere' }))
+  const strayTodo = mine(published).filter((e) => e.kind === 30852)[6]
+  events.push(
+    signed(QA2, 1853, [
+      ['a', addressOf(strayTodo)], ['O', tag(strayTodo, 'd')!], ['K', 'osnova.highlight'], ['h', FOLDER], ['ts', String(Date.now())],
+      ['form', 'osnova.issue', ''], ['A', addressOf(elsewhere)], ['based', 'status', ''],
+    ], 'It is a hiring matter.'),
+  )
+
   // QA-1 accepts "Later" on the second: their own change, making the suggested change and naming the suggestion.
   events.push(change(QA1, taken, 'status', 'open', [suggestions[1].id, 'accepts']))
   // QA-1 answers the third differently, through no suggestion.
@@ -151,12 +165,14 @@ function change(by: string, todo: SignedEvent, field: string, value: string, ans
   const by = new Map(todosOf(shown).map((todo) => [todo.title, todo.suggestions?.[0]]))
   check(
     'a To-do nobody answered shows where it would go, why, who suggested it, and that it waits',
-    by.get('Waits')?.suggests === 'Not doing' && by.get('Waits')?.reason === 'Nobody has asked for it.' && by.get('Waits')?.by === 'Claude' && by.get('Waits')?.state === 'waiting',
+    by.get('Waits')?.suggests === 'Mark Not doing' && by.get('Waits')?.reason === 'Nobody has asked for it.' && by.get('Waits')?.by === 'Claude' && by.get('Waits')?.state === 'waiting',
     shown.ok ? JSON.stringify(by.get('Waits')) : shown.message,
   )
   check('a suggestion of a project names the project by its title', by.get('Goes to the project')?.suggests === 'Add to Launch plan' && by.get('Goes to the project')?.state === 'waiting', JSON.stringify(by.get('Goes to the project')))
   check('a suggestion a person accepted reads accepted by them, with the day', /^accepted by QA-1, \d+ \w+ \d{4}$/.test(String(by.get('Taken')?.state)), JSON.stringify(by.get('Taken')))
   check('a To-do answered another way no longer offers its suggestion', /^no longer offered/.test(String(by.get('Answered another way')?.state)), JSON.stringify(by.get('Answered another way')))
+  check('an accept by a key with no profile counts for nothing', !/accepted/.test(String(by.get('Nobody we know pressed')?.state)) && by.get('Nobody we know pressed') !== undefined, JSON.stringify(by.get('Nobody we know pressed')))
+  check('a suggestion naming a project of another team is no longer offered', /^no longer offered/.test(String(by.get('Elsewhere')?.state)), JSON.stringify(by.get('Elsewhere')))
   check('an agent\'s accept counts for nothing: the suggestion does not read accepted', !/accepted/.test(String(by.get('An agent pressed')?.state)), JSON.stringify(by.get('An agent pressed')))
 
   // QA-1 turns the first down by accepting "Not doing": it leaves the open To-dos, and still opens by its address.
@@ -166,7 +182,7 @@ function change(by: string, todo: SignedEvent, field: string, value: string, ans
   const opened = await run(context, 'show', [addressOf(todos[0])])
   check(
     'opened by its address, a To-do shows its suggestion and who accepted it',
-    opened.ok && suggestionsOf(opened)[0]?.suggests === 'Not doing' && /^accepted by QA-1, /.test(String(suggestionsOf(opened)[0]?.state)),
+    opened.ok && suggestionsOf(opened)[0]?.suggests === 'Mark Not doing' && /^accepted by QA-1, /.test(String(suggestionsOf(opened)[0]?.state)),
     opened.ok ? JSON.stringify(opened.answer.suggestions) : opened.message,
   )
 }
