@@ -6,7 +6,11 @@ var __getOwnPropNames = Object.getOwnPropertyNames;
 var __getProtoOf = Object.getPrototypeOf;
 var __hasOwnProp = Object.prototype.hasOwnProperty;
 var __commonJS = (cb, mod2) => function __require() {
-  return mod2 || (0, cb[__getOwnPropNames(cb)[0]])((mod2 = { exports: {} }).exports, mod2), mod2.exports;
+  try {
+    return mod2 || (0, cb[__getOwnPropNames(cb)[0]])((mod2 = { exports: {} }).exports, mod2), mod2.exports;
+  } catch (e) {
+    throw mod2 = 0, e;
+  }
 };
 var __export = (target, all) => {
   for (var name in all)
@@ -12555,7 +12559,7 @@ var nonoptionalProcessor = (schema, ctx, _json, params) => {
   const seen = ctx.seen.get(schema);
   seen.ref = def.innerType;
 };
-var UNREPRESENTABLE_DEFAULT = Symbol();
+var UNREPRESENTABLE_DEFAULT = /* @__PURE__ */ Symbol();
 function serializeDefaultValue(value, schema, ctx, json, params) {
   let unrepresentable = false;
   const serialized2 = JSON.stringify(value, (_, val) => {
@@ -15239,9 +15243,6 @@ var UrlElicitationRequiredError = class extends McpError {
 function isTerminal(status2) {
   return status2 === "completed" || status2 === "failed" || status2 === "cancelled";
 }
-
-// node_modules/zod-to-json-schema/dist/esm/Options.js
-var ignoreOverride = Symbol("Let zodToJsonSchema decide on which parser to use");
 
 // node_modules/zod-to-json-schema/dist/esm/parsers/string.js
 var ALPHA_NUMERIC = new Set("ABCDEFGHIJKLMNOPQRSTUVXYZabcdefghijklmnopqrstuvxyz0123456789");
@@ -24800,7 +24801,7 @@ async function withAbout(objects, query) {
 }
 var HANDLER_SWEEP_LIMIT = 100;
 var RECOMMENDATION_SWEEP_LIMIT = 100;
-var EMPTY_SWEEP = Symbol("empty sweep");
+var EMPTY_SWEEP = /* @__PURE__ */ Symbol("empty sweep");
 async function handlerSweepOf(kind, limit, query, cache) {
   const read = async () => {
     const events = await query([{ kinds: [kind], limit }]);
@@ -31665,7 +31666,7 @@ function participants(state, members2 = []) {
     (a, b) => b.filed + b.assigned + b.leads + b.acted - (a.filed + a.assigned + a.leads + a.acted) || a.pubkey.localeCompare(b.pubkey)
   );
 }
-var VOCAB = Symbol("vocabulary");
+var VOCAB = /* @__PURE__ */ Symbol("vocabulary");
 var noVocab = { entries: [], fallback: "" };
 var shipApp = {
   name: "ship",
