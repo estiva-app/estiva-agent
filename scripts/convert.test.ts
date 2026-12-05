@@ -168,7 +168,7 @@ async function recordTodo(context: Parameters<typeof run>[0], about: string, tit
   const { context, published, events } = workspace()
   const todo = await recordTodo(context, 'Launch plan', 'Keep the old login')
   const root = mine(published).find((e) => e.kind === 30852)!
-  const ms = Date.now() // before the convert below, which stamps its own time: it must sort after this
+  const ms = Date.now() - 1 // strictly before the convert below, which stamps its own time and must sort after this
   events.push({
     ...signed(QA1, 1851, [['a', String(todo.recorded)], ['O', tag(root, 'd')!], ['K', 'osnova.highlight'], ['h', FOLDER], ['ts', String(ms)], ['field', 'status'], ['value', 'open'], ['prev', root.id]]),
     created_at: Math.floor(ms / 1000),
