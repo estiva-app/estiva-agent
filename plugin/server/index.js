@@ -28945,6 +28945,9 @@ async function journalOf(context2, abouts, host, projectTitle) {
     const status2 = file.fields.status;
     const day2 = (seconds) => new Date(seconds * 1e3).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
     const replacement = status2?.value === "superseded" ? file.fields.replacement?.value : void 0;
+    const signer = status2 ? names.get(status2.event.pubkey) : void 0;
+    const byPerson = !!signer && signer.bot !== true;
+    const answered = word === "todo" && byPerson && (status2?.value === "open" || status2?.value === "resolved");
     return {
       word,
       title: titleOf(file),
@@ -28957,14 +28960,16 @@ async function journalOf(context2, abouts, host, projectTitle) {
       at: new Date(file.root.created_at * 1e3).toISOString(),
       ...host ? { url: `${new URL(host).origin}/o/${addrToNaddr(file.address)}` } : {},
       address: file.address,
-      ...suggested.has(idOf(file)) ? { suggestions: suggested.get(idOf(file)) } : {}
+      ...suggested.has(idOf(file)) ? { suggestions: suggested.get(idOf(file)) } : {},
+      ...answered && status2?.value === "open" ? { kept: "for Later" } : {},
+      ...answered && status2?.value === "resolved" ? { done: true } : {}
     };
   });
 }
 function journalAndTodos(entries) {
   return {
     journal: entries.filter((entry) => entry.word !== "todo"),
-    todos: entries.filter((entry) => entry.word === "todo" && entry.status !== "rejected" && entry.status !== "resolved").map((entry) => entry.status === "open" ? { ...entry, kept: "for Later: a person kept it, so it is decided, not waiting" } : entry)
+    todos: entries.filter((entry) => entry.word === "todo" && entry.status !== "rejected" && !entry.done)
   };
 }
 function aboutOf(workspace, reference) {

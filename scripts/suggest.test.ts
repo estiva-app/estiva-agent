@@ -193,15 +193,22 @@ function change(by: string, todo: SignedEvent, field: string, value: string, ans
   await run(context, 'journal', [], todoFlags({ title: 'Kept for Later' }))
   await run(context, 'journal', [], todoFlags({ title: 'Kept, then done' }))
   await run(context, 'journal', [], todoFlags({ title: 'Nobody has looked' }))
-  const [kept, done] = mine(published).filter((e) => e.kind === 30852)
+  await run(context, 'journal', [], todoFlags({ title: 'An agent kept it' }))
+  await run(context, 'journal', [], todoFlags({ title: 'An agent marked it done' }))
+  const [kept, done, , agentKept, agentDone] = mine(published).filter((e) => e.kind === 30852)
   events.push(change(QA1, kept, 'status', 'open'))
   events.push(change(QA1, done, 'status', 'open'))
   events.push(change(QA1, done, 'status', 'resolved'))
+  // QA2's profile says `bot`: in our workspace only a person answers a To-do.
+  events.push(change(QA2, agentKept, 'status', 'open'))
+  events.push(change(QA2, agentDone, 'status', 'resolved'))
   const shown = todosOf(await run(context, 'show', ['Launch plan'])) as (Todo & { status: string; kept?: string })[]
   const by = new Map(shown.map((todo) => [todo.title, todo]))
   check('a To-do kept for Later is listed as open and marked kept, so a kickoff does not ask it again', by.get('Kept for Later')?.status === 'open' && /^for Later/.test(String(by.get('Kept for Later')?.kept)), JSON.stringify(by.get('Kept for Later')))
   check('a To-do nobody has answered is listed and not marked kept', by.get('Nobody has looked')?.status === 'proposed' && by.get('Nobody has looked')?.kept === undefined, JSON.stringify(by.get('Nobody has looked')))
   check('a kept To-do that was then done (Resolved) leaves the To-dos', !by.has('Kept, then done'), JSON.stringify([...by.keys()]))
+  check('an agent\'s Open does not mark a To-do kept: it still waits for a person', by.get('An agent kept it')?.status === 'open' && by.get('An agent kept it')?.kept === undefined, JSON.stringify(by.get('An agent kept it')))
+  check('an agent\'s Resolved does not take a To-do out of the list', by.has('An agent marked it done'), JSON.stringify([...by.keys()]))
 }
 
 finish('suggest')

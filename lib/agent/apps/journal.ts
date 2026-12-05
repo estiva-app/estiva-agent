@@ -385,8 +385,10 @@ export interface JournalLine {
   address: string
   /** A To-do's suggestions, newest first: where it would go, why, and whether it still waits (SPEC §6.16). */
   suggestions?: SuggestionLine[]
-  /** On a To-do a person kept (status `open`, Ship's Later): it is decided, not waiting (SCO-4). */
+  /** On a To-do a person kept (status `open`, Ship's Later): it is decided, not waiting (SCO-4). An agent's Open is not. */
   kept?: string
+  /** On a To-do a person kept and then marked done (`resolved`): it leaves `todos`. An agent's Resolved does not. */
+  done?: true
 }
 
 const tagOf = (event: { tags: string[][] }, name: string) => event.tags.find((t) => t[0] === name)?.[1]
@@ -457,6 +459,11 @@ export async function journalOf(
       const day = (seconds: number) => new Date(seconds * 1000).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' })
       // The entry that replaced it, by its title where this read holds it (it is about the same files), else its id.
       const replacement = status?.value === 'superseded' ? file.fields.replacement?.value : undefined
+      // A To-do is answered only by a person (record a-to-do-stays-a-simple-to-do…; a key whose profile says
+      // `bot`, or that has none, answers nothing, as for a suggestion): an agent's Open or Resolved leaves it waiting.
+      const signer = status ? names.get(status.event.pubkey) : undefined
+      const byPerson = !!signer && signer.bot !== true
+      const answered = word === 'todo' && byPerson && (status?.value === 'open' || status?.value === 'resolved')
       return {
         word,
         title: titleOf(file),
@@ -470,6 +477,8 @@ export async function journalOf(
         ...(host ? { url: `${new URL(host).origin}/o/${addrToNaddr(file.address)}` } : {}),
         address: file.address,
         ...(suggested.has(idOf(file)) ? { suggestions: suggested.get(idOf(file))! } : {}),
+        ...(answered && status?.value === 'open' ? { kept: 'for Later' } : {}),
+        ...(answered && status?.value === 'resolved' ? { done: true as const } : {}),
       }
     })
 }
@@ -485,9 +494,7 @@ export async function journalOf(
 export function journalAndTodos(entries: readonly JournalLine[]): { journal: JournalLine[]; todos: JournalLine[] } {
   return {
     journal: entries.filter((entry) => entry.word !== 'todo'),
-    todos: entries
-      .filter((entry) => entry.word === 'todo' && entry.status !== 'rejected' && entry.status !== 'resolved')
-      .map((entry) => (entry.status === 'open' ? { ...entry, kept: 'for Later: a person kept it, so it is decided, not waiting' } : entry)),
+    todos: entries.filter((entry) => entry.word === 'todo' && entry.status !== 'rejected' && !entry.done),
   }
 }
 
