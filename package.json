@@ -20,7 +20,7 @@
   },
   "dependencies": {
     "@estiva-app/conversation": "^0.55.0",
-    "@estiva-app/identity": "^0.2.2",
+    "@estiva-app/identity": "^0.3.0",
     "@estiva-app/interop": "^0.130.0",
     "@estiva-app/protocol": "^0.73.0",
     "@modelcontextprotocol/sdk": "^1.30.0",
@@ -29,8 +29,8 @@
   },
   "devDependencies": {
     "@types/node": "^24.13.3",
-    "esbuild": "^0.25.0",
-    "fast-check": "4.10.2",
+    "esbuild": "^0.28.2",
+    "fast-check": "4.11.0",
     "tsx": "^4.19.0",
     "typescript": "~5.9.3"
   },
