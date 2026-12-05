@@ -21495,7 +21495,7 @@ import { dirname, join as join2 } from "node:path";
 var plugin_default = {
   name: "estiva",
   description: "Read and act on the Estiva workspace \u2014 Ship issues and Peek topics \u2014 as your own service identity.",
-  version: "0.46.0",
+  version: "0.47.0",
   author: {
     name: "Estiva",
     url: "https://github.com/estiva-app"
@@ -28398,6 +28398,7 @@ async function showOtherForm(query, file, name, linkOf2) {
 var KIND_HIGHLIGHT = 30852;
 var TYPE_OF2 = { [KIND2.ISSUE]: "osnova.issue", [KIND_HIGHLIGHT]: "osnova.highlight" };
 var STAGE_OF = { todo: "open", in_progress: "started", done: "done", cancelled: "dropped", proposed: "proposed", rejected: "dropped" };
+var TODO_STAGE_OF = { proposed: "proposed", open: "accepted", resolved: "done", rejected: "dropped" };
 var FIRST_STATUS = { issue: { value: "todo", stage: "open" }, todo: { value: "proposed", stage: "proposed" } };
 var tagOf = (event, name) => event.tags.find((t) => t[0] === name)?.[1];
 var addressOf = (form) => `${form.kind}:${form.pubkey}:${tagOf(form, "d")}`;
@@ -28478,7 +28479,7 @@ var convertCommand = {
     if (file.fields.deleted?.value === "true") throw new BadRequest("It is deleted: restore it first. Nothing was converted.");
     const team = tagOf(file.root, "h");
     const held = await query([{ kinds: [KIND2.ISSUE, KIND_HIGHLIGHT, 30840, 30842], "#d": [id] }]);
-    const forms = [...new Map([...file.forms, ...held].filter((form) => tagOf(form, "h") === team).map((form) => [addressOf(form), form])).values()].sort((a, b) => a.created_at - b.created_at);
+    const forms = [...new Map([...file.forms, ...held].filter((form) => tagOf(form, "h") === team).map((form) => [addressOf(form), form])).values()].sort((a, b) => a.created_at - b.created_at || Number(b.kind === KIND_HIGHLIGHT) - Number(a.kind === KIND_HIGHLIGHT));
     const firstForm = forms[0] ?? file.root;
     if (!team) throw new BadRequest("It names no team, so it takes no other form (SPEC \xA76.15). Nothing was converted.");
     const current = file.root;
@@ -28500,7 +28501,7 @@ var convertCommand = {
       { field: "form", value: target },
       { field: "title", value: title },
       ...file.fields.summary?.value ? [{ field: "summary", value: file.fields.summary.value }] : [],
-      { field: "status", value: status2.value, more: [["stage", "status", status2.stage ?? STAGE_OF[status2.value] ?? (back ? "proposed" : "open")]] }
+      { field: "status", value: status2.value, more: [["stage", "status", status2.stage ?? (back ? TODO_STAGE_OF : STAGE_OF)[status2.value] ?? (back ? "proposed" : "open")]] }
     ];
     let project;
     if (!back) {
@@ -28944,6 +28945,9 @@ async function journalOf(context2, abouts, host, projectTitle) {
     const status2 = file.fields.status;
     const day2 = (seconds) => new Date(seconds * 1e3).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
     const replacement = status2?.value === "superseded" ? file.fields.replacement?.value : void 0;
+    const signer = status2 ? names.get(status2.event.pubkey) : void 0;
+    const byPerson = !!signer && signer.bot !== true;
+    const answered = word === "todo" && byPerson && (status2?.value === "open" || status2?.value === "resolved");
     return {
       word,
       title: titleOf(file),
@@ -28956,14 +28960,16 @@ async function journalOf(context2, abouts, host, projectTitle) {
       at: new Date(file.root.created_at * 1e3).toISOString(),
       ...host ? { url: `${new URL(host).origin}/o/${addrToNaddr(file.address)}` } : {},
       address: file.address,
-      ...suggested.has(idOf(file)) ? { suggestions: suggested.get(idOf(file)) } : {}
+      ...suggested.has(idOf(file)) ? { suggestions: suggested.get(idOf(file)) } : {},
+      ...answered && status2?.value === "open" ? { kept: "for Later" } : {},
+      ...answered && status2?.value === "resolved" ? { done: true } : {}
     };
   });
 }
 function journalAndTodos(entries) {
   return {
     journal: entries.filter((entry) => entry.word !== "todo"),
-    todos: entries.filter((entry) => entry.word === "todo" && entry.status !== "rejected")
+    todos: entries.filter((entry) => entry.word === "todo" && entry.status !== "rejected" && !entry.done)
   };
 }
 function aboutOf(workspace, reference) {
@@ -31966,7 +31972,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
     },
     {
       name: "ship_get_issue",
-      description: 'Read one Estiva Ship issue or project in full: for an issue its description, status, assignee, change history and conversation; for a project its description, status, lead, both of its teams, its issues and its conversation. Both carry `journal`: the Decisions and Updates on the Journal about it (a project: about it and its issues), newest first, each with its status, who decided and wrote it, and why; and `todos`: the To-dos about it still open. Use it before editing anything \u2014 a project description in particular is returned nowhere else in full, and overwriting one that was never read is how a brief gets lost. For "where is this issue now" ask `ship_status` instead: this returns the whole description and conversation every time, and most calls to it were that question. Accepts a display ref (PEE-1), a short id (the first eight characters of the `d`, printed in every listing), a project name, a full address, or part of a title. The answer says which kind it found. If the reference matches more than one issue, more than one project, or one of each, this returns the candidates instead of choosing \u2014 pick one and ask again rather than guessing, because the wrong object is indistinguishable from the right one once reported. A project prints the `version` of its text, which `ship_edit_project` takes back with a new description. History lists who changed which field and when. Opening a project reads only each field\'s current change, which is what history lists then; `history` reads every change, a save of the description as a numbered version with its length, and its old text only with `historyText`.',
+      description: 'Read one Estiva Ship issue or project in full: for an issue its description, status, assignee, change history and conversation; for a project its description, status, lead, both of its teams, its issues and its conversation. Both carry `journal`: the Decisions and Updates on the Journal about it (a project: about it and its issues), newest first, each with its status, who decided and wrote it, and why; and `todos`: the To-dos about it nobody has answered, and those a person kept for Later (status `open`, marked `kept`: decided, do not ask again).Use it before editing anything \u2014 a project description in particular is returned nowhere else in full, and overwriting one that was never read is how a brief gets lost. For "where is this issue now" ask `ship_status` instead: this returns the whole description and conversation every time, and most calls to it were that question. Accepts a display ref (PEE-1), a short id (the first eight characters of the `d`, printed in every listing), a project name, a full address, or part of a title. The answer says which kind it found. If the reference matches more than one issue, more than one project, or one of each, this returns the candidates instead of choosing \u2014 pick one and ask again rather than guessing, because the wrong object is indistinguishable from the right one once reported. A project prints the `version` of its text, which `ship_edit_project` takes back with a new description. History lists who changed which field and when. Opening a project reads only each field\'s current change, which is what history lists then; `history` reads every change, a save of the description as a numbered version with its length, and its old text only with `historyText`.',
       inputSchema: {
         type: "object",
         properties: {

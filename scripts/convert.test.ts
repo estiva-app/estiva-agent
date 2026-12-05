@@ -162,4 +162,27 @@ async function recordTodo(context: Parameters<typeof run>[0], about: string, tit
   check('a Decision does not convert: refused, nothing written', !refused.ok && /Only a To-do becomes an issue/.test(refused.message) && mine(published).length === count, refused.ok ? 'written' : refused.message)
 }
 
+// SCO-4: a To-do a person kept for Later, made an issue and turned back, is kept again, at the kept stage,
+// even when the change that kept it carried no stage of its own.
+{
+  const { context, published, events } = workspace()
+  const todo = await recordTodo(context, 'Launch plan', 'Keep the old login')
+  const root = mine(published).find((e) => e.kind === 30852)!
+  const ms = Date.now() - 1 // strictly before the convert below, which stamps its own time and must sort after this
+  events.push({
+    ...signed(QA1, 1851, [['a', String(todo.recorded)], ['O', tag(root, 'd')!], ['K', 'osnova.highlight'], ['h', FOLDER], ['ts', String(ms)], ['field', 'status'], ['value', 'open'], ['prev', root.id]]),
+    created_at: Math.floor(ms / 1000),
+  })
+  const made = await run(context, 'convert', [String(todo.recorded)], { by: QA1, why: WHY })
+  if (!made.ok) throw new Error(`setup: the To-do was not converted: ${made.message}`)
+  const before = mine(published).length
+  const back = await run(context, 'convert', [String(made.answer.ref)], { by: QA1, why: WHY, back: true })
+  const turn = mine(published).slice(before)[0]
+  check(
+    'turned back, a kept To-do is Open again at stage accepted, not Proposed',
+    back.ok && sets(turn).includes('status=open') && stageOf(turn) === '["stage","status","accepted"]',
+    back.ok ? JSON.stringify(turn?.tags) : back.message,
+  )
+}
+
 finish('convert')
