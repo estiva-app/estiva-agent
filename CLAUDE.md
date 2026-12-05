@@ -186,7 +186,10 @@ member can change a field.
 `ship_journal` with `word: todo`, `ship_convert`): `journal --word todo
 --about <issue|project> --title "…" --why "…"` parks a light task, a
 highlight whose word is `todo`; it takes no `--by` and reads Proposed. `show`
-lists the open ones under `todos`, beside `journal`. `convert <To-do link or
+lists under `todos`, beside `journal`, the ones nobody has answered and the
+ones a person kept for Later (status `open`, marked `kept`: decided, so not
+asked again); a turned-down (`rejected`) or kept-then-done (`resolved`) one
+leaves the list (SCO-4). `convert <To-do link or
 address> --by <the person you work for> --why "…" [--assign <person|me>]`
 turns it into an issue in place, only when that person said so in the
 session: no `--by`, or anyone else, is refused with nothing written. It writes

@@ -253,7 +253,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
       name: 'ship_get_issue',
       description:
         'Read one Estiva Ship issue or project in full: for an issue its description, status, assignee, change history and conversation; for a project its description, status, lead, both of its teams, its issues and its conversation. ' +
-        'Both carry `journal`: the Decisions and Updates on the Journal about it (a project: about it and its issues), newest first, each with its status, who decided and wrote it, and why; and `todos`: the To-dos about it still open. ' +
+        'Both carry `journal`: the Decisions and Updates on the Journal about it (a project: about it and its issues), newest first, each with its status, who decided and wrote it, and why; and `todos`: the To-dos about it nobody has answered, and those a person kept for Later (status `open`, marked `kept`: decided, do not ask again).' +
         'Use it before editing anything — a project description in particular is returned nowhere else in full, and overwriting one that was never read is how a brief gets lost. ' +
         'For "where is this issue now" ask `ship_status` instead: this returns the whole description and conversation every time, and most calls to it were that question. ' +
         'Accepts a display ref (PEE-1), a short id (the first eight characters of the `d`, printed in every listing), a project name, a full address, or part of a title. The answer says which kind it found. ' +

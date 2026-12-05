@@ -187,4 +187,21 @@ function change(by: string, todo: SignedEvent, field: string, value: string, ans
   )
 }
 
+// SCO-4: a To-do a person kept for Later stays among the project's To-dos, marked kept; one kept and then done leaves them.
+{
+  const { context, published, events } = workspace()
+  await run(context, 'journal', [], todoFlags({ title: 'Kept for Later' }))
+  await run(context, 'journal', [], todoFlags({ title: 'Kept, then done' }))
+  await run(context, 'journal', [], todoFlags({ title: 'Nobody has looked' }))
+  const [kept, done] = mine(published).filter((e) => e.kind === 30852)
+  events.push(change(QA1, kept, 'status', 'open'))
+  events.push(change(QA1, done, 'status', 'open'))
+  events.push(change(QA1, done, 'status', 'resolved'))
+  const shown = todosOf(await run(context, 'show', ['Launch plan'])) as (Todo & { status: string; kept?: string })[]
+  const by = new Map(shown.map((todo) => [todo.title, todo]))
+  check('a To-do kept for Later is listed as open and marked kept, so a kickoff does not ask it again', by.get('Kept for Later')?.status === 'open' && /^for Later/.test(String(by.get('Kept for Later')?.kept)), JSON.stringify(by.get('Kept for Later')))
+  check('a To-do nobody has answered is listed and not marked kept', by.get('Nobody has looked')?.status === 'proposed' && by.get('Nobody has looked')?.kept === undefined, JSON.stringify(by.get('Nobody has looked')))
+  check('a kept To-do that was then done (Resolved) leaves the To-dos', !by.has('Kept, then done'), JSON.stringify([...by.keys()]))
+}
+
 finish('suggest')

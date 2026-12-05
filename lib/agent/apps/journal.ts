@@ -385,6 +385,8 @@ export interface JournalLine {
   address: string
   /** A To-do's suggestions, newest first: where it would go, why, and whether it still waits (SPEC §6.16). */
   suggestions?: SuggestionLine[]
+  /** On a To-do a person kept (status `open`, Ship's Later): it is decided, not waiting (SCO-4). */
+  kept?: string
 }
 
 const tagOf = (event: { tags: string[][] }, name: string) => event.tags.find((t) => t[0] === name)?.[1]
@@ -476,12 +478,16 @@ export async function journalOf(
  * A Journal read as `show` prints it: the Decisions and Updates as the Journal tab lists them, and beside
  * them the To-dos still open (ATO-5), so a kickoff reads what was parked with what was decided. A To-do is in
  * no list on screen until the Issues tab ships (Miky, 1 Dec); a rejected one is dropped, and one turned into
- * an issue is an issue, no longer read here.
+ * an issue is an issue, no longer read here. A kept one (`open`, Ship's Later) stays, marked `kept`, so a
+ * kickoff reads it as decided and does not ask it again; a kept one done (`resolved`) is dropped (SCO-4).
+ * why: https://github.com/estiva-app/estiva-docs/blob/main/decisions/a-to-do-stays-a-simple-to-do-kept-or-turned-down-on-a-highlights-statuses-and-later-is-ships-name.md
  */
 export function journalAndTodos(entries: readonly JournalLine[]): { journal: JournalLine[]; todos: JournalLine[] } {
   return {
     journal: entries.filter((entry) => entry.word !== 'todo'),
-    todos: entries.filter((entry) => entry.word === 'todo' && entry.status !== 'rejected'),
+    todos: entries
+      .filter((entry) => entry.word === 'todo' && entry.status !== 'rejected' && entry.status !== 'resolved')
+      .map((entry) => (entry.status === 'open' ? { ...entry, kept: 'for Later: a person kept it, so it is decided, not waiting' } : entry)),
   }
 }
 

@@ -30,6 +30,8 @@ const KIND_HIGHLIGHT = 30852
 const TYPE_OF: Record<number, string> = { [KIND.ISSUE]: 'osnova.issue', [KIND_HIGHLIGHT]: 'osnova.highlight' }
 /** The stage each default status carries (TYPES), for a status whose change named none. */
 const STAGE_OF: Record<string, string> = { todo: 'open', in_progress: 'started', done: 'done', cancelled: 'dropped', proposed: 'proposed', rejected: 'dropped' }
+/** A To-do's statuses and their stages (TYPES `osnova.highlight`), for a turn-back whose last status change carried none: an issue's `open` would be another thing. */
+const TODO_STAGE_OF: Record<string, string> = { proposed: 'proposed', open: 'accepted', resolved: 'done', rejected: 'dropped' }
 /** What a form is when it first becomes current: an issue is To do (Miky, 1 Dec); a To-do is Proposed. */
 const FIRST_STATUS = { issue: { value: 'todo', stage: 'open' }, todo: { value: 'proposed', stage: 'proposed' } }
 
@@ -143,7 +145,8 @@ export const convertCommand: AgentCommand = {
     const team = tagOf(file.root, 'h')
     const held = (await query([{ kinds: [KIND.ISSUE, KIND_HIGHLIGHT, 30840, 30842], '#d': [id] }])) as FileFields['root'][]
     const forms = [...new Map([...file.forms, ...held].filter((form) => tagOf(form, 'h') === team).map((form) => [addressOf(form), form])).values()]
-      .sort((a, b) => a.created_at - b.created_at)
+      // Only a To-do becomes an issue, so on a tie (both made in one second) the To-do is the first form.
+      .sort((a, b) => a.created_at - b.created_at || Number(b.kind === KIND_HIGHLIGHT) - Number(a.kind === KIND_HIGHLIGHT))
     const firstForm = forms[0] ?? file.root
     if (!team) throw new BadRequest('It names no team, so it takes no other form (SPEC §6.15). Nothing was converted.')
     const current = file.root
@@ -170,7 +173,7 @@ export const convertCommand: AgentCommand = {
       { field: 'form', value: target },
       { field: 'title', value: title },
       ...(file.fields.summary?.value ? [{ field: 'summary', value: file.fields.summary.value }] : []),
-      { field: 'status', value: status.value, more: [['stage', 'status', status.stage ?? STAGE_OF[status.value] ?? (back ? 'proposed' : 'open')]] },
+      { field: 'status', value: status.value, more: [['stage', 'status', status.stage ?? (back ? TODO_STAGE_OF : STAGE_OF)[status.value] ?? (back ? 'proposed' : 'open')]] },
     ]
     let project: Awaited<ReturnType<typeof projectOfAbout>>
     if (!back) {
