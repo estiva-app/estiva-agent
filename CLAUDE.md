@@ -139,6 +139,14 @@ urgent (Miky, 2026-10-09). `peek say` and `peek reply` take the same
 Claude names in a Peek message is notified as when anyone names them; without
 it, a body naming anybody is still refused.
 
+`ship comment` takes a To-do too (CLA-4; MCP `ship_comment`), by its link,
+its address or its whole id, as `show` lists it under `todos`: the comment is
+the highlight's own `comment` action, the event `file comment` writes, and
+shows under the To-do's Comments in Ship (checked as QA-1, 7 Dec). A To-do
+that became an issue is the issue: its old address comments on the issue. Any
+other file it names (a Decision, a project) is refused with its title, nothing
+published.
+
 **A link in a comment lists it under the linked file's Mentioned in**
 (PEEKM-7): a comment (`ship comment`, `file comment`, `peek say`/`reply`)
 earns an `a` for each file its body links, by an app link or a `nostr:`
