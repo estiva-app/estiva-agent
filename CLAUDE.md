@@ -229,11 +229,17 @@ To-do into an issue.
 --reason "why there" [--place <project | new project's title>]` signs a
 suggestion beside the To-do, a `kind:1853` whose content is the reason. It
 changes nothing on the To-do. `issue` names the project it is about by its
-full address unless `--place` names another of the same team. A person
+full address unless `--place` names another of the same team. `--milestone
+<number|name>` (with `issue` only; MCP `milestone`) puts it into one of that
+project's milestones (ISSU-6): a `set` of `milestone` beside the convert, by
+the milestone's id, refused with the list when the project lacks it. `show`
+names it ("Add to <project>, 2. Ship"), and the suggestion is no longer
+offered while its milestone is off the project's list. A person
 accepts it with their own change, in Ship; in our workspace only a person
 answers one, so there is no command to accept. `show` prints each To-do's
 `suggestions` (where, why, by whom, and `waiting`, `accepted by …`, `declined
-by …` or `no longer offered`), on the project's or issue's `todos`, on the
+by …`, `no longer offered`, or `not offered while its milestone is off the
+project`), on the project's or issue's `todos`, on the
 To-do opened by its link or address, and on the issue it became. A credential
 that may not sign 1853 is refused before the To-do is written; a suggestion
 the relay refuses leaves the To-do recorded and the answer says

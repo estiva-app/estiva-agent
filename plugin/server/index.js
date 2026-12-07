@@ -23167,7 +23167,7 @@ import { dirname, join as join2 } from "node:path";
 var plugin_default = {
   name: "estiva",
   description: "Read and act on the Estiva workspace \u2014 Ship issues and Peek topics \u2014 as your own service identity.",
-  version: "0.56.0",
+  version: "0.57.0",
   author: {
     name: "Estiva",
     url: "https://github.com/estiva-app"
@@ -27210,10 +27210,11 @@ function buildCreationEvent(args2) {
     return `"${declared.label}" declares ${bodyFields.length} fields writing to content (${bodyFields.join(", ")}), and an event has one.`;
   }
   const bodyField = bodyFields[0];
-  const placement = declared.emits.placement ?? "h";
-  if (!PLACEMENTS.includes(placement)) {
-    return `"${declared.label}" places its object with "${placement}", and a team is named by ${PLACEMENTS.join(" or ")}.`;
+  const declaredPlacement = declared.emits.placement ?? "h";
+  if (!PLACEMENTS.includes(declaredPlacement)) {
+    return `"${declared.label}" places its object with "${declaredPlacement}", and a team is named by ${PLACEMENTS.join(" or ")}.`;
   }
+  const placement = args2.folderPrivate ? "h" : declaredPlacement;
   const prose = proseTags({
     label: declared.label,
     declared: bodyField ? properties[bodyField]?.format : void 0,
@@ -27573,6 +27574,19 @@ async function readFolderRecords(query) {
       ...ids.length ? { ids } : {}
     });
   }
+  for (const [id, channel] of channelOf) {
+    const team = tagValue3(channel, "front-of");
+    if (team === void 0)
+      continue;
+    const teamChannel = channelOf.get(team);
+    if (teamChannel && tagValue3(teamChannel, "front") !== id)
+      continue;
+    const front = byId2.get(id);
+    byId2.delete(id);
+    const owner = byId2.get(team);
+    if (owner && front?.hasState)
+      owner.hasState = true;
+  }
   for (const [id, folder] of byId2) {
     const channel = channelOf.get(id);
     if (!channel)
@@ -27697,8 +27711,13 @@ async function resolveFolderContents(folder, query, lookupPeople, cache, options
     // Who looks after it, and every team it lists, when one has no owner. Same request.
     RELAY_MEMBERS_FILTER
   ]);
-  const state = identity.find((e) => e.kind === KIND_FOLDER_STATE2 && tagValue3(e, "d") === folder);
   const channel = identity.find((e) => e.kind === KIND_CHANNEL && tagValue3(e, "d") === folder);
+  const frontOf = channel ? tagValue3(channel, "front-of") : void 0;
+  if (frontOf !== void 0 && frontOf !== folder && !options.fromFront) {
+    return resolveFolderContents(frontOf, query, lookupPeople, cache, { ...options, fromFront: true });
+  }
+  const front = channel ? tagValue3(channel, "front") : void 0;
+  const state = identity.find((e) => e.kind === KIND_FOLDER_STATE2 && tagValue3(e, "d") === folder) ?? (front !== void 0 && front !== folder ? (await query([{ kinds: [KIND_FOLDER_STATE2], "#d": [front], limit: 1 }])).find((e) => e.kind === KIND_FOLDER_STATE2 && tagValue3(e, "d") === front) : void 0);
   const roster = identity.filter((e) => e.kind === KIND_RELAY_MEMBERS);
   const admins = teamStewardsOf(identity.find((e) => e.kind === KIND_CHANNEL_ADMINS && tagValue3(e, "d") === folder), channel, roster, state !== void 0);
   const channelAddress = channel ? pointerToAddress({ kind: KIND_CHANNEL, pubkey: channel.pubkey, identifier: folder, relays: [] }) : void 0;
@@ -27710,7 +27729,14 @@ async function resolveFolderContents(folder, query, lookupPeople, cache, options
     ...channel?.tags.some((tag3) => tag3[0] === "company") ? { company: true } : {},
     ...admins.length ? { admins } : {},
     ...channelAddress ? { channel: channelAddress } : {},
-    ...state ? { address: pointerToAddress({ kind: state.kind, pubkey: state.pubkey, identifier: folder, relays: [] }) } : {}
+    ...state ? {
+      address: pointerToAddress({
+        kind: state.kind,
+        pubkey: state.pubkey,
+        identifier: tagValue3(state, "d") ?? folder,
+        relays: []
+      })
+    } : {}
   };
   const { addresses: everyAddress, placed: placed2 } = state ? (
     // §5.2: one tag type lists every file, topics included, with no special
@@ -29517,9 +29543,13 @@ function suggestionState(suggestion, context2) {
   const head = (field) => none(context2.heads.get(field) ?? "");
   const moved = [...sets, ...alsoBasedOn].some((s) => head(s.field) !== none(s.basedOn));
   const converted = form !== void 0 && head(FORM_FIELD2) !== none(form.basedOn);
-  const nowhere = form?.parent !== void 0 && context2.parentGone?.(form.parent) === true;
+  const parent = form?.parent;
+  const nowhere = parent !== void 0 && context2.parentGone?.(parent) === true;
+  const lacking = parent !== void 0 && sets.some((s) => context2.parentLacks?.(parent, s.field, s.value) === true);
   if (moved || converted || nowhere)
     return { state: "lapsed" };
+  if (lacking)
+    return { state: "lapsed", because: "parent-lacks" };
   return { state: "waiting" };
 }
 function suggestionsFor(file, context2) {
@@ -29544,7 +29574,11 @@ function todoAnswer(place, heads) {
     // Each place rests on both the status and the form, so whichever a person
     // answers through, the suggestion they passed over lapses.
     case "issue":
-      return { form: { type: ISSUE_TYPE2, basedOn: heads.formHead, parent: place.project }, alsoBasedOn: [{ field: "status", basedOn: heads.statusHead }] };
+      return {
+        ...place.milestone ? { sets: [{ field: ISSUE_MILESTONE_FIELD, value: place.milestone, basedOn: heads.milestoneHead ?? "" }] } : {},
+        form: { type: ISSUE_TYPE2, basedOn: heads.formHead, parent: place.project },
+        alsoBasedOn: [{ field: "status", basedOn: heads.statusHead }]
+      };
     case "new-project":
       return {
         form: { type: ISSUE_TYPE2, basedOn: heads.formHead, newParent: { type: PROJECT_TYPE2, title: place.title } },
@@ -29572,6 +29606,12 @@ function todoPlaceOf(answer) {
       return { to: "issue", project: form.parent };
     return void 0;
   }
+  if (form && sets.length === 1 && form.type === ISSUE_TYPE2 && !form.newParent && form.parent?.startsWith("30850:")) {
+    const [set] = sets;
+    if (set.field === ISSUE_MILESTONE_FIELD && set.value && !set.stage)
+      return { to: "issue", project: form.parent, milestone: set.value };
+    return void 0;
+  }
   if (!form && sets.length === 1 && sets[0].field === "status") {
     if (sets[0].value === "open" && sets[0].stage === "accepted")
       return { to: "keep" };
@@ -29586,7 +29626,17 @@ var TRAILING_UUID_RE = /(?:^|-)([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-
 var TRAILING_EVENT_ID_RE = /(?:^|[^0-9a-f])([0-9a-f]{64})$/i;
 var SLUG_MAX_LENGTH = 60;
 function slugify2(title) {
-  return title.normalize("NFKD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, SLUG_MAX_LENGTH).replace(/-+$/g, "");
+  const words = title.normalize("NFKD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-");
+  return trimEnds(trimEnds(words, "-").slice(0, SLUG_MAX_LENGTH), "-");
+}
+function trimEnds(s, char) {
+  let start = 0;
+  let end = s.length;
+  while (start < end && s[start] === char)
+    start++;
+  while (end > start && s[end - 1] === char)
+    end--;
+  return s.slice(start, end);
 }
 function objectRef(identifier, title) {
   const slug = title ? slugify2(title) : "";
@@ -29982,7 +30032,7 @@ function fileLinkWordsOf(manifests) {
   }
   return { byKind: byKind2 };
 }
-function filePathOf(address, words, title) {
+function filePathOf(address, words, title, options = {}) {
   const match = ADDRESS6.exec(address);
   if (!match)
     return null;
@@ -29991,7 +30041,7 @@ function filePathOf(address, words, title) {
   if (!FILE_KINDS.includes(kind) || !isFileId(d))
     return null;
   const word = words.byKind[kind];
-  return word ? `/${word}/${objectRef(d, title)}` : `/o/${addrToNaddr(address)}`;
+  return word ? `/${word}/${objectRef(d, options.inside ? void 0 : title)}` : `/o/${addrToNaddr(address)}`;
 }
 function claims(manifest, kind) {
   if (!manifest.tags.some((t) => t[0] === "k" && t[1] === String(kind)))
@@ -31658,10 +31708,17 @@ async function suggestionsOfOne(context2, file, open2, projectTitle) {
   const opened = await open2();
   return (await suggestionsAbout(context2, [{ ...file, heads: opened?.heads ?? /* @__PURE__ */ new Map(), ...opened?.first ? { first: opened.first } : {} }], projectTitle)).get(file.id) ?? [];
 }
-function placeLabel(place, projectTitle) {
+function placeLabel(place, project) {
   switch (place.to) {
-    case "issue":
-      return `Add to ${projectTitle ?? "a project this read cannot name"}`;
+    case "issue": {
+      const title = typeof project === "string" ? project : project?.title;
+      const to = `Add to ${title ?? "a project this read cannot name"}`;
+      if (!place.milestone) return to;
+      const milestones = typeof project === "string" ? void 0 : project?.milestones;
+      if (!milestones) return `${to}, into one of its milestones`;
+      const milestone = milestones.find((m) => m.id === place.milestone);
+      return milestone ? `${to}, ${milestone.number}. ${milestone.name}` : `${to}, into a milestone removed since`;
+    }
     case "new-project":
       return `Add to a new project: ${place.title}`;
     case "keep":
@@ -31693,16 +31750,20 @@ async function suggestionsAbout(context2, files, projectOf) {
     if (parent && !titles.has(parent)) titles.set(parent, await projectTitle(parent));
   }
   const parentGone = knowsProjects ? (address) => titles.get(address) === void 0 : void 0;
+  const parentLacks = (address, field, value) => {
+    const named = titles.get(address);
+    return field === ISSUE_MILESTONE_FIELD && typeof named === "object" && named.milestones !== void 0 && !named.milestones.some((m) => m.id === value);
+  };
   for (const file of files) {
     const read = suggestionsFor(
       { id: file.id, team: file.team },
-      { events, heads: file.heads, ...file.first ? { first: file.first } : {}, mayAnswer, ...parentGone ? { parentGone } : {} }
+      { events, heads: file.heads, ...file.first ? { first: file.first } : {}, mayAnswer, ...parentGone ? { parentGone } : {}, parentLacks }
     );
     const lines = read.map(
       ({ suggestion, state }) => {
         const place = todoPlaceOf(suggestion.answer);
         const suggests = place ? placeLabel(place, place.to === "issue" ? titles.get(place.project) : void 0) : "a change this version cannot name";
-        const reads2 = state.state === "accepted" ? `accepted by ${name(state.by)}, ${day(state.at)}` : state.state === "declined" ? `declined by ${name(state.by)}, ${day(state.at)}` : state.state === "lapsed" ? "no longer offered: it was answered another way, or changed since" : "waiting";
+        const reads2 = state.state === "accepted" ? `accepted by ${name(state.by)}, ${day(state.at)}` : state.state === "declined" ? `declined by ${name(state.by)}, ${day(state.at)}` : state.state === "lapsed" && state.because === "parent-lacks" ? "not offered while its milestone is off the project; offered again if it is restored" : state.state === "lapsed" ? "no longer offered: it was answered another way, or changed since" : "waiting";
         return { suggests, reason: suggestion.reason, by: name(suggestion.by), state: reads2, at: new Date(suggestion.at).toISOString(), id: suggestion.id };
       }
     );
@@ -32425,6 +32486,276 @@ var fileApp = {
 
 // lib/agent/apps/journal.ts
 import { randomUUID as randomUUID2 } from "node:crypto";
+
+// lib/agent/apps/milestones.ts
+var milestoneLabel = (milestone) => `${milestone.number}. ${milestone.name}`;
+var NO_MILESTONE = "No milestone";
+var MILESTONE_BY = {
+  noun: "milestone",
+  exact: (milestone) => [milestone.number ? String(milestone.number) : void 0, milestone.name, milestone.id],
+  text: (milestone) => milestone.name,
+  label: (milestone) => milestone.number ? milestoneLabel(milestone) : `${milestone.name} (${milestone.id})`
+};
+function findMilestone(project, milestones, reference, removed = false) {
+  const listed = milestones.map(MILESTONE_BY.label).join(", ");
+  if (milestones.length === 0) {
+    throw new BadRequest(
+      removed ? `\u201C${project.title}\u201D has no removed milestone to put back. Nothing was published.` : `\u201C${project.title}\u201D has no milestones, so there is none to name. Nothing was published.`
+    );
+  }
+  const wanted = reference.trim();
+  if (/^\d+$/.test(wanted)) {
+    const exact = milestones.find((milestone) => milestone.number && String(milestone.number) === wanted || milestone.name === wanted);
+    if (exact) return exact;
+    throw new BadRequest(`\u201C${project.title}\u201D has no ${removed ? "removed " : ""}milestone \u201C${reference}\u201D. It has: ${listed}. Nothing was published.`);
+  }
+  const found = resolveMaybe(milestones, wanted, MILESTONE_BY);
+  if ("found" in found) return found.found;
+  if ("ambiguous" in found) throw new BadRequest(`${found.ambiguous}
+Nothing was published.`);
+  throw new BadRequest(`\u201C${project.title}\u201D has no ${removed ? "removed " : ""}milestone \u201C${reference}\u201D. It has: ${listed}. Nothing was published.`);
+}
+var isNone = (reference) => reference === "none" || reference === "";
+function milestoneIdFor(project, reference) {
+  if (isNone(reference)) return "";
+  if (!project) throw new BadRequest("An issue in no project is in no milestone: --milestone takes only none here. Nothing was published.");
+  return findMilestone(project, project.milestones ?? [], reference).id;
+}
+var closed = (issue2) => issue2.stage === "done" || issue2.stage === "dropped";
+function planOf2(project, issues, print) {
+  const milestones = project.milestones ?? [];
+  if (milestones.length === 0) return void 0;
+  const into = new Map(milestones.map((milestone) => [milestone.id, []]));
+  const none = [];
+  for (const issue2 of issues.filter((one2) => !one2.archived)) {
+    const group = issue2.milestone ? into.get(issue2.milestone.id) : void 0;
+    if (group) group.push(issue2);
+    else none.push(issue2);
+  }
+  const putIn = (a, b) => (a.milestone?.since ?? 0) - (b.milestone?.since ?? 0);
+  let building = false;
+  const groups = milestones.map((milestone) => {
+    const held = into.get(milestone.id);
+    const open2 = held.filter((issue2) => !closed(issue2)).sort(putIn);
+    const done = held.filter(closed).sort(putIn);
+    const state = open2.length > 0 && !building ? "being built" : held.length > 0 && open2.length === 0 ? "finished" : void 0;
+    if (state === "being built") building = true;
+    return {
+      milestone: milestoneLabel(milestone),
+      ...milestone.note ? { note: milestone.note } : {},
+      ...state ? { state } : {},
+      // Ship's word for it: done and cancelled issues together, as its milestone ring counts them.
+      progress: `${done.length} of ${held.length} done`,
+      issues: [...open2, ...done].map(print)
+    };
+  });
+  return none.length > 0 ? [...groups, { milestone: NO_MILESTONE, issues: none.map(print) }] : groups;
+}
+function reader(context2, addr2, title) {
+  const [kind, pubkey, ...rest] = addr2.split(":");
+  return async () => {
+    const file = await openFile(relayQuery(context2), { kind: Number(kind), pubkey, d: rest.join(":") }, { text: false });
+    if (!file) throw new BadRequest(`\u201C${title}\u201D could not be read again after the relay refused the change. Nothing was published.`);
+    return file;
+  };
+}
+async function writeOne(context2, file, title, plan) {
+  let current = file;
+  const read = reader(context2, file.address, title);
+  const written = await writeMilestoneChange({
+    file,
+    read: async () => current = await read(),
+    plan,
+    sign: (event) => context2.signer.sign(event),
+    publish: async (event) => {
+      const answer = await context2.relay.publish(event);
+      return { ok: answer.ok, reason: answer.reason };
+    }
+  });
+  if (!written.ok) throw new BadRequest(`The change to \u201C${title}\u201D was refused: ${written.refused}. Nothing was published.`);
+  const after = written.event ? filesOf([...current.events, written.event])[0] ?? current : current;
+  return { event: written.event, after };
+}
+async function projectFor(context2, args2, command2) {
+  const reference = args2.positional[0];
+  if (!reference) throw new BadRequest(`${command2} needs a project reference. Nothing was published.`);
+  const state = await loadWorkspace(context2);
+  const project = findProject(state.projects, reference);
+  const fields = state.fieldsOf(project.addr);
+  if (!fields) throw new BadRequest(`\u201C${project.title}\u201D could not be read by its fields. Nothing was published.`);
+  const folder = project.contentFolder;
+  if (!folder) throw new BadRequest(`\u201C${project.title}\u201D names no team for its record, so a change to it has nowhere to be published.`);
+  return { state, project, fields, folder };
+}
+function placeOf2(project, milestones, args2, self) {
+  const after = flagValue(args2, "after");
+  const first = args2.flags.first;
+  if (first !== void 0 && first !== true) throw new BadRequest("--first takes no value. Nothing was published.");
+  if (first && after !== void 0) throw new BadRequest("Pass --after or --first, not both. Nothing was published.");
+  if (first) return null;
+  if (after === void 0) return void 0;
+  const found = findMilestone(project, milestones, after);
+  if (found.id === self) throw new BadRequest(`A milestone cannot go after itself. Nothing was published.`);
+  return found.id;
+}
+var listOf = (file) => milestonesOf(file).map((milestone) => milestoneLabel(milestone) + (milestone.note ? ` \u2014 ${milestone.note}` : ""));
+function issuesNaming(state, project, id) {
+  return state.issues.filter((issue2) => issue2.projectAddr === project.addr && !issue2.archived && state.fieldsOf(issue2.addr)?.fields.milestone?.value === id);
+}
+var milestoneCommands = [
+  {
+    name: "add-milestone",
+    signs: [KIND_CHANGE],
+    summary: "add a milestone to a project\u2019s plan, last unless --after or --first places it",
+    usage: 'add-milestone <project> --name "..." [--note "..."] [--after <milestone> | --first]',
+    async run(context2, args2) {
+      const name = flagValue(args2, "name")?.trim();
+      if (!name) throw new BadRequest("add-milestone needs --name. Nothing was published.");
+      const note = flagValue(args2, "note")?.trim();
+      const { project, fields, folder } = await projectFor(context2, args2, "add-milestone");
+      const milestones = milestonesOf(fields);
+      if (milestones.some((milestone) => milestone.name.toLowerCase() === name.toLowerCase())) {
+        throw new BadRequest(`\u201C${project.title}\u201D already has a milestone \u201C${name}\u201D. Nothing was published.`);
+      }
+      const after = placeOf2(project, milestones, args2);
+      let id = "";
+      const { event, after: now } = await writeOne(context2, fields, project.title, (file, at) => {
+        const planned = planAddMilestone(context2.signer.pubkey, at, {
+          project: file,
+          folder,
+          name,
+          ...note ? { note } : {},
+          ...after !== void 0 ? { after } : {},
+          ...id ? { id } : {},
+          why: `Add milestone \u201C${name}\u201D`
+        });
+        id = planned.id;
+        return planned.change;
+      });
+      const added = milestonesOf(now).find((milestone) => milestone.id === id);
+      return {
+        added: added ? milestoneLabel(added) : name,
+        project: { title: project.title, addr: project.addr },
+        milestones: listOf(now),
+        eventId: event?.id
+      };
+    }
+  },
+  {
+    name: "edit-milestone",
+    signs: [KIND_CHANGE],
+    summary: "rename a project\u2019s milestone, change its note, or move it in the plan \u2014 one change each",
+    usage: 'edit-milestone <project> <milestone> [--name "..."] [--note "..."] [--after <milestone> | --first]',
+    async run(context2, args2) {
+      const reference = args2.positional[1];
+      if (!reference) throw new BadRequest("edit-milestone needs the milestone: its number, its name or part of it. Nothing was published.");
+      const name = flagValue(args2, "name")?.trim();
+      const note = flagValue(args2, "note");
+      if (name === "") throw new BadRequest("--name cannot be empty. Nothing was published.");
+      const { project, fields, folder } = await projectFor(context2, args2, "edit-milestone");
+      const milestones = milestonesOf(fields);
+      const milestone = findMilestone(project, milestones, reference);
+      const after = placeOf2(project, milestones, args2, milestone.id);
+      if (name === void 0 && note === void 0 && after === void 0) {
+        throw new BadRequest("edit-milestone needs at least one of --name, --note, --after or --first. Nothing was published.");
+      }
+      if (name && milestones.some((other) => other.id !== milestone.id && other.name.toLowerCase() === name.toLowerCase())) {
+        throw new BadRequest(`\u201C${project.title}\u201D already has a milestone \u201C${name}\u201D. Nothing was published.`);
+      }
+      const label = milestoneLabel(milestone);
+      const applied = [];
+      let file = fields;
+      const step = async (change2, plan) => {
+        try {
+          const { event, after: now2 } = await writeOne(context2, file, project.title, plan);
+          file = now2;
+          applied.push({ change: event ? change2 : `${change2}: already so, nothing sent`, ...event ? { eventId: event.id } : {} });
+        } catch (error2) {
+          if (applied.length === 0 || !(error2 instanceof BadRequest)) throw error2;
+          throw new BadRequest(`${error2.message.replace(/ Nothing was published\.$/, "")}. Already published and standing: ${applied.map((each) => each.change).join(", ")}.`);
+        }
+      };
+      if (name !== void 0) await step(`renamed to \u201C${name}\u201D`, (now2, at) => planRenameMilestone(context2.signer.pubkey, at, { project: now2, folder, id: milestone.id, name, why: `Rename milestone ${label} to \u201C${name}\u201D` }));
+      if (note !== void 0) await step(note.trim() ? "note set" : "note cleared", (now2, at) => planMilestoneNote(context2.signer.pubkey, at, { project: now2, folder, id: milestone.id, note: note.trim(), why: `Note on milestone ${label}` }));
+      if (after !== void 0) {
+        const where = after === null ? "first" : `after ${milestoneLabel(milestones.find((one2) => one2.id === after))}`;
+        await step(`moved ${where}`, (now2, at) => planMoveMilestone(context2.signer.pubkey, at, { project: now2, folder, id: milestone.id, after, why: `Move milestone ${label} ${where}` }));
+      }
+      const now = milestonesOf(file).find((one2) => one2.id === milestone.id);
+      return {
+        milestone: now ? milestoneLabel(now) : label,
+        project: { title: project.title, addr: project.addr },
+        applied,
+        milestones: listOf(file)
+      };
+    }
+  },
+  {
+    name: "remove-milestone",
+    signs: [KIND_CHANGE],
+    summary: "take a milestone off a project\u2019s plan \u2014 its issues move to No milestone; --restore puts it back",
+    usage: "remove-milestone <project> <milestone> [--restore]",
+    async run(context2, args2) {
+      const reference = args2.positional[1];
+      if (!reference) throw new BadRequest("remove-milestone needs the milestone: its number, its name or part of it. Nothing was published.");
+      const restore = args2.flags.restore;
+      if (restore !== void 0 && restore !== true) throw new BadRequest("--restore takes no value. Nothing was published.");
+      const { state, project, fields, folder } = await projectFor(context2, args2, "remove-milestone");
+      if (restore) {
+        const milestone2 = findMilestone(project, removedMilestonesOf(fields), reference, true);
+        const { event: event2, after: after2 } = await writeOne(
+          context2,
+          fields,
+          project.title,
+          (now, at) => planRestoreMilestone(context2.signer.pubkey, at, { project: now, folder, id: milestone2.id, why: `Put back milestone \u201C${milestone2.name}\u201D` })
+        );
+        const back = milestonesOf(after2).find((one2) => one2.id === milestone2.id);
+        const held2 = issuesNaming(state, project, milestone2.id).length;
+        return {
+          restored: back ? milestoneLabel(back) : milestone2.name,
+          project: { title: project.title, addr: project.addr },
+          milestones: listOf(after2),
+          ...held2 ? { note: `Its ${held2} issue${held2 === 1 ? "" : "s"} not placed elsewhere since ${held2 === 1 ? "is" : "are"} in it again.` } : {},
+          eventId: event2?.id
+        };
+      }
+      const milestone = findMilestone(project, milestonesOf(fields), reference);
+      const held = state.issues.filter((issue2) => issue2.projectAddr === project.addr && issue2.milestone?.id === milestone.id && !issue2.archived).length;
+      const { event, after } = await writeOne(
+        context2,
+        fields,
+        project.title,
+        (now, at) => planRemoveMilestone(context2.signer.pubkey, at, { project: now, folder, id: milestone.id, why: `Remove milestone ${milestoneLabel(milestone)}` })
+      );
+      return {
+        removed: milestoneLabel(milestone),
+        project: { title: project.title, addr: project.addr },
+        milestones: listOf(after),
+        note: held ? `Its ${held} issue${held === 1 ? "" : "s"} moved to ${NO_MILESTONE}. remove-milestone --restore puts it back with them.` : "It held no issues. remove-milestone --restore puts it back.",
+        eventId: event?.id
+      };
+    }
+  }
+];
+async function writeIssueMilestone(context2, issue2, issueFields, projectFields, id, why) {
+  const { event } = await writeOne(
+    context2,
+    issueFields,
+    issue2.title,
+    (file, at) => planIssueMilestone(context2.signer.pubkey, at, { issue: file, folder: issue2.folder, project: projectFields, id, why })
+  );
+  return event;
+}
+async function openIssue(context2, addr2, title) {
+  return reader(context2, addr2, title)();
+}
+function milestoneBeside(move, id, issueFields, rootId) {
+  const prev = issueFields?.fields.milestone?.id ?? issueFields?.forms[0]?.id ?? rootId;
+  const kept = move.tags.filter((tag3) => !["field", "value", "prev", "A", "stage", "set"].includes(tag3[0]));
+  return { ...move, tags: [...kept, ["field", "milestone"], ["value", id], ["prev", prev]] };
+}
+
+// lib/agent/apps/journal.ts
 var KIND_HIGHLIGHT2 = 30852;
 var KIND_COMMENT4 = 1111;
 var TYPE = "osnova.highlight";
@@ -32463,7 +32794,7 @@ var journalCommand = {
   name: "journal",
   signs: [KIND_HIGHLIGHT2, KIND_CHANGE],
   summary: "record a Decision, an Update or a To-do on the Journal of the project an issue is in",
-  usage: `journal --word decision|update|todo --about <issue|project ref or link> --title "..." --why "where it was said" [--text "..."] [--by <key|npub|handle> (the person who decided; else the call is yours and stays Proposed)] [--answer <comment id> (their answer in the issue's or project's conversation, in place of --by)] [--from <team|file address>[,\u2026]] [--wider-ok] [--suggest issue|new-project|later|not (with --word todo: where you would put it, for a person to accept) --reason "why there" [--place <project ref, with issue, when not the one it is about | the new project's title, with new-project>]]`,
+  usage: `journal --word decision|update|todo --about <issue|project ref or link> --title "..." --why "where it was said" [--text "..."] [--by <key|npub|handle> (the person who decided; else the call is yours and stays Proposed)] [--answer <comment id> (their answer in the issue's or project's conversation, in place of --by)] [--from <team|file address>[,\u2026]] [--wider-ok] [--suggest issue|new-project|later|not (with --word todo: where you would put it, for a person to accept) --reason "why there" [--place <project ref, with issue, when not the one it is about | the new project's title, with new-project>] [--milestone <number|name> (with issue: the milestone of that project it would go into)]]`,
   async run(context2, args2) {
     const word = flagValue(args2, "word");
     if (!word || !WORDS.includes(word)) throw new BadRequest("journal needs --word decision, update or todo. Nothing was recorded.");
@@ -32484,7 +32815,10 @@ var journalCommand = {
     const suggest = flagValue(args2, "suggest")?.trim();
     const reason = flagValue(args2, "reason")?.trim();
     const placeFlag = flagValue(args2, "place")?.trim();
-    if (suggest === void 0 && (reason !== void 0 || placeFlag !== void 0)) throw new BadRequest("--reason and --place go with --suggest. Nothing was recorded.");
+    const milestoneFlag = flagValue(args2, "milestone")?.trim();
+    if (suggest === void 0 && (reason !== void 0 || placeFlag !== void 0 || milestoneFlag !== void 0)) throw new BadRequest("--reason, --place and --milestone go with --suggest. Nothing was recorded.");
+    if (milestoneFlag !== void 0 && suggest !== "issue") throw new BadRequest(`--milestone goes with --suggest issue: the milestone of the project it would go into. Nothing was recorded.`);
+    if (milestoneFlag === "") throw new BadRequest("--milestone needs the milestone: its number or its name. Leave it out for no milestone. Nothing was recorded.");
     if (suggest !== void 0) {
       if (word !== "todo") throw new BadRequest("--suggest says where a To-do would go, so it goes with --word todo. Nothing was recorded.");
       if (!SUGGEST_WORDS.includes(suggest)) throw new BadRequest("--suggest takes issue, new-project, later or not. Nothing was recorded.");
@@ -32505,8 +32839,9 @@ var journalCommand = {
       const project = placeFlag ? findProject(workspace.projects, placeFlag) : workspace.projects.find((p) => p.addr === about.project);
       if (!project) throw new BadRequest(`${about.label} is in no project, so --suggest issue needs --place: the project it would go to. Nothing was recorded.`);
       if (project.contentFolder !== about.team) throw new BadRequest(`${project.title} is in another team than ${about.label}, and making a To-do an issue keeps its team. Nothing was recorded.`);
-      place = { to: "issue", project: project.addr };
-      placeReads = placeLabel(place, project.title);
+      const milestone = milestoneFlag !== void 0 ? findMilestone(project, project.milestones ?? [], milestoneFlag) : void 0;
+      place = { to: "issue", project: project.addr, ...milestone ? { milestone: milestone.id } : {} };
+      placeReads = placeLabel(place, project);
     } else if (suggest === "new-project") {
       place = { to: "new-project", title: placeFlag };
     } else if (suggest === "later") {
@@ -32759,274 +33094,6 @@ function aboutOf(workspace, reference) {
       throw issueMiss;
     }
   }
-}
-
-// lib/agent/apps/milestones.ts
-var milestoneLabel = (milestone) => `${milestone.number}. ${milestone.name}`;
-var NO_MILESTONE = "No milestone";
-var MILESTONE_BY = {
-  noun: "milestone",
-  exact: (milestone) => [milestone.number ? String(milestone.number) : void 0, milestone.name, milestone.id],
-  text: (milestone) => milestone.name,
-  label: (milestone) => milestone.number ? milestoneLabel(milestone) : `${milestone.name} (${milestone.id})`
-};
-function findMilestone(project, milestones, reference, removed = false) {
-  const listed = milestones.map(MILESTONE_BY.label).join(", ");
-  if (milestones.length === 0) {
-    throw new BadRequest(
-      removed ? `\u201C${project.title}\u201D has no removed milestone to put back. Nothing was published.` : `\u201C${project.title}\u201D has no milestones, so there is none to name. Nothing was published.`
-    );
-  }
-  const wanted = reference.trim();
-  if (/^\d+$/.test(wanted)) {
-    const exact = milestones.find((milestone) => milestone.number && String(milestone.number) === wanted || milestone.name === wanted);
-    if (exact) return exact;
-    throw new BadRequest(`\u201C${project.title}\u201D has no ${removed ? "removed " : ""}milestone \u201C${reference}\u201D. It has: ${listed}. Nothing was published.`);
-  }
-  const found = resolveMaybe(milestones, wanted, MILESTONE_BY);
-  if ("found" in found) return found.found;
-  if ("ambiguous" in found) throw new BadRequest(`${found.ambiguous}
-Nothing was published.`);
-  throw new BadRequest(`\u201C${project.title}\u201D has no ${removed ? "removed " : ""}milestone \u201C${reference}\u201D. It has: ${listed}. Nothing was published.`);
-}
-var isNone = (reference) => reference === "none" || reference === "";
-function milestoneIdFor(project, reference) {
-  if (isNone(reference)) return "";
-  if (!project) throw new BadRequest("An issue in no project is in no milestone: --milestone takes only none here. Nothing was published.");
-  return findMilestone(project, project.milestones ?? [], reference).id;
-}
-var closed = (issue2) => issue2.stage === "done" || issue2.stage === "dropped";
-function planOf(project, issues, print) {
-  const milestones = project.milestones ?? [];
-  if (milestones.length === 0) return void 0;
-  const into = new Map(milestones.map((milestone) => [milestone.id, []]));
-  const none = [];
-  for (const issue2 of issues.filter((one2) => !one2.archived)) {
-    const group = issue2.milestone ? into.get(issue2.milestone.id) : void 0;
-    if (group) group.push(issue2);
-    else none.push(issue2);
-  }
-  const putIn = (a, b) => (a.milestone?.since ?? 0) - (b.milestone?.since ?? 0);
-  let building = false;
-  const groups = milestones.map((milestone) => {
-    const held = into.get(milestone.id);
-    const open2 = held.filter((issue2) => !closed(issue2)).sort(putIn);
-    const done = held.filter(closed).sort(putIn);
-    const state = open2.length > 0 && !building ? "being built" : held.length > 0 && open2.length === 0 ? "finished" : void 0;
-    if (state === "being built") building = true;
-    return {
-      milestone: milestoneLabel(milestone),
-      ...milestone.note ? { note: milestone.note } : {},
-      ...state ? { state } : {},
-      // Ship's word for it: done and cancelled issues together, as its milestone ring counts them.
-      progress: `${done.length} of ${held.length} done`,
-      issues: [...open2, ...done].map(print)
-    };
-  });
-  return none.length > 0 ? [...groups, { milestone: NO_MILESTONE, issues: none.map(print) }] : groups;
-}
-function reader(context2, addr2, title) {
-  const [kind, pubkey, ...rest] = addr2.split(":");
-  return async () => {
-    const file = await openFile(relayQuery(context2), { kind: Number(kind), pubkey, d: rest.join(":") }, { text: false });
-    if (!file) throw new BadRequest(`\u201C${title}\u201D could not be read again after the relay refused the change. Nothing was published.`);
-    return file;
-  };
-}
-async function writeOne(context2, file, title, plan) {
-  let current = file;
-  const read = reader(context2, file.address, title);
-  const written = await writeMilestoneChange({
-    file,
-    read: async () => current = await read(),
-    plan,
-    sign: (event) => context2.signer.sign(event),
-    publish: async (event) => {
-      const answer = await context2.relay.publish(event);
-      return { ok: answer.ok, reason: answer.reason };
-    }
-  });
-  if (!written.ok) throw new BadRequest(`The change to \u201C${title}\u201D was refused: ${written.refused}. Nothing was published.`);
-  const after = written.event ? filesOf([...current.events, written.event])[0] ?? current : current;
-  return { event: written.event, after };
-}
-async function projectFor(context2, args2, command2) {
-  const reference = args2.positional[0];
-  if (!reference) throw new BadRequest(`${command2} needs a project reference. Nothing was published.`);
-  const state = await loadWorkspace(context2);
-  const project = findProject(state.projects, reference);
-  const fields = state.fieldsOf(project.addr);
-  if (!fields) throw new BadRequest(`\u201C${project.title}\u201D could not be read by its fields. Nothing was published.`);
-  const folder = project.contentFolder;
-  if (!folder) throw new BadRequest(`\u201C${project.title}\u201D names no team for its record, so a change to it has nowhere to be published.`);
-  return { state, project, fields, folder };
-}
-function placeOf2(project, milestones, args2, self) {
-  const after = flagValue(args2, "after");
-  const first = args2.flags.first;
-  if (first !== void 0 && first !== true) throw new BadRequest("--first takes no value. Nothing was published.");
-  if (first && after !== void 0) throw new BadRequest("Pass --after or --first, not both. Nothing was published.");
-  if (first) return null;
-  if (after === void 0) return void 0;
-  const found = findMilestone(project, milestones, after);
-  if (found.id === self) throw new BadRequest(`A milestone cannot go after itself. Nothing was published.`);
-  return found.id;
-}
-var listOf = (file) => milestonesOf(file).map((milestone) => milestoneLabel(milestone) + (milestone.note ? ` \u2014 ${milestone.note}` : ""));
-function issuesNaming(state, project, id) {
-  return state.issues.filter((issue2) => issue2.projectAddr === project.addr && !issue2.archived && state.fieldsOf(issue2.addr)?.fields.milestone?.value === id);
-}
-var milestoneCommands = [
-  {
-    name: "add-milestone",
-    signs: [KIND_CHANGE],
-    summary: "add a milestone to a project\u2019s plan, last unless --after or --first places it",
-    usage: 'add-milestone <project> --name "..." [--note "..."] [--after <milestone> | --first]',
-    async run(context2, args2) {
-      const name = flagValue(args2, "name")?.trim();
-      if (!name) throw new BadRequest("add-milestone needs --name. Nothing was published.");
-      const note = flagValue(args2, "note")?.trim();
-      const { project, fields, folder } = await projectFor(context2, args2, "add-milestone");
-      const milestones = milestonesOf(fields);
-      if (milestones.some((milestone) => milestone.name.toLowerCase() === name.toLowerCase())) {
-        throw new BadRequest(`\u201C${project.title}\u201D already has a milestone \u201C${name}\u201D. Nothing was published.`);
-      }
-      const after = placeOf2(project, milestones, args2);
-      let id = "";
-      const { event, after: now } = await writeOne(context2, fields, project.title, (file, at) => {
-        const planned = planAddMilestone(context2.signer.pubkey, at, {
-          project: file,
-          folder,
-          name,
-          ...note ? { note } : {},
-          ...after !== void 0 ? { after } : {},
-          ...id ? { id } : {},
-          why: `Add milestone \u201C${name}\u201D`
-        });
-        id = planned.id;
-        return planned.change;
-      });
-      const added = milestonesOf(now).find((milestone) => milestone.id === id);
-      return {
-        added: added ? milestoneLabel(added) : name,
-        project: { title: project.title, addr: project.addr },
-        milestones: listOf(now),
-        eventId: event?.id
-      };
-    }
-  },
-  {
-    name: "edit-milestone",
-    signs: [KIND_CHANGE],
-    summary: "rename a project\u2019s milestone, change its note, or move it in the plan \u2014 one change each",
-    usage: 'edit-milestone <project> <milestone> [--name "..."] [--note "..."] [--after <milestone> | --first]',
-    async run(context2, args2) {
-      const reference = args2.positional[1];
-      if (!reference) throw new BadRequest("edit-milestone needs the milestone: its number, its name or part of it. Nothing was published.");
-      const name = flagValue(args2, "name")?.trim();
-      const note = flagValue(args2, "note");
-      if (name === "") throw new BadRequest("--name cannot be empty. Nothing was published.");
-      const { project, fields, folder } = await projectFor(context2, args2, "edit-milestone");
-      const milestones = milestonesOf(fields);
-      const milestone = findMilestone(project, milestones, reference);
-      const after = placeOf2(project, milestones, args2, milestone.id);
-      if (name === void 0 && note === void 0 && after === void 0) {
-        throw new BadRequest("edit-milestone needs at least one of --name, --note, --after or --first. Nothing was published.");
-      }
-      if (name && milestones.some((other) => other.id !== milestone.id && other.name.toLowerCase() === name.toLowerCase())) {
-        throw new BadRequest(`\u201C${project.title}\u201D already has a milestone \u201C${name}\u201D. Nothing was published.`);
-      }
-      const label = milestoneLabel(milestone);
-      const applied = [];
-      let file = fields;
-      const step = async (change2, plan) => {
-        try {
-          const { event, after: now2 } = await writeOne(context2, file, project.title, plan);
-          file = now2;
-          applied.push({ change: event ? change2 : `${change2}: already so, nothing sent`, ...event ? { eventId: event.id } : {} });
-        } catch (error2) {
-          if (applied.length === 0 || !(error2 instanceof BadRequest)) throw error2;
-          throw new BadRequest(`${error2.message.replace(/ Nothing was published\.$/, "")}. Already published and standing: ${applied.map((each) => each.change).join(", ")}.`);
-        }
-      };
-      if (name !== void 0) await step(`renamed to \u201C${name}\u201D`, (now2, at) => planRenameMilestone(context2.signer.pubkey, at, { project: now2, folder, id: milestone.id, name, why: `Rename milestone ${label} to \u201C${name}\u201D` }));
-      if (note !== void 0) await step(note.trim() ? "note set" : "note cleared", (now2, at) => planMilestoneNote(context2.signer.pubkey, at, { project: now2, folder, id: milestone.id, note: note.trim(), why: `Note on milestone ${label}` }));
-      if (after !== void 0) {
-        const where = after === null ? "first" : `after ${milestoneLabel(milestones.find((one2) => one2.id === after))}`;
-        await step(`moved ${where}`, (now2, at) => planMoveMilestone(context2.signer.pubkey, at, { project: now2, folder, id: milestone.id, after, why: `Move milestone ${label} ${where}` }));
-      }
-      const now = milestonesOf(file).find((one2) => one2.id === milestone.id);
-      return {
-        milestone: now ? milestoneLabel(now) : label,
-        project: { title: project.title, addr: project.addr },
-        applied,
-        milestones: listOf(file)
-      };
-    }
-  },
-  {
-    name: "remove-milestone",
-    signs: [KIND_CHANGE],
-    summary: "take a milestone off a project\u2019s plan \u2014 its issues move to No milestone; --restore puts it back",
-    usage: "remove-milestone <project> <milestone> [--restore]",
-    async run(context2, args2) {
-      const reference = args2.positional[1];
-      if (!reference) throw new BadRequest("remove-milestone needs the milestone: its number, its name or part of it. Nothing was published.");
-      const restore = args2.flags.restore;
-      if (restore !== void 0 && restore !== true) throw new BadRequest("--restore takes no value. Nothing was published.");
-      const { state, project, fields, folder } = await projectFor(context2, args2, "remove-milestone");
-      if (restore) {
-        const milestone2 = findMilestone(project, removedMilestonesOf(fields), reference, true);
-        const { event: event2, after: after2 } = await writeOne(
-          context2,
-          fields,
-          project.title,
-          (now, at) => planRestoreMilestone(context2.signer.pubkey, at, { project: now, folder, id: milestone2.id, why: `Put back milestone \u201C${milestone2.name}\u201D` })
-        );
-        const back = milestonesOf(after2).find((one2) => one2.id === milestone2.id);
-        const held2 = issuesNaming(state, project, milestone2.id).length;
-        return {
-          restored: back ? milestoneLabel(back) : milestone2.name,
-          project: { title: project.title, addr: project.addr },
-          milestones: listOf(after2),
-          ...held2 ? { note: `Its ${held2} issue${held2 === 1 ? "" : "s"} not placed elsewhere since ${held2 === 1 ? "is" : "are"} in it again.` } : {},
-          eventId: event2?.id
-        };
-      }
-      const milestone = findMilestone(project, milestonesOf(fields), reference);
-      const held = state.issues.filter((issue2) => issue2.projectAddr === project.addr && issue2.milestone?.id === milestone.id && !issue2.archived).length;
-      const { event, after } = await writeOne(
-        context2,
-        fields,
-        project.title,
-        (now, at) => planRemoveMilestone(context2.signer.pubkey, at, { project: now, folder, id: milestone.id, why: `Remove milestone ${milestoneLabel(milestone)}` })
-      );
-      return {
-        removed: milestoneLabel(milestone),
-        project: { title: project.title, addr: project.addr },
-        milestones: listOf(after),
-        note: held ? `Its ${held} issue${held === 1 ? "" : "s"} moved to ${NO_MILESTONE}. remove-milestone --restore puts it back with them.` : "It held no issues. remove-milestone --restore puts it back.",
-        eventId: event?.id
-      };
-    }
-  }
-];
-async function writeIssueMilestone(context2, issue2, issueFields, projectFields, id, why) {
-  const { event } = await writeOne(
-    context2,
-    issueFields,
-    issue2.title,
-    (file, at) => planIssueMilestone(context2.signer.pubkey, at, { issue: file, folder: issue2.folder, project: projectFields, id, why })
-  );
-  return event;
-}
-async function openIssue(context2, addr2, title) {
-  return reader(context2, addr2, title)();
-}
-function milestoneBeside(move, id, issueFields, rootId) {
-  const prev = issueFields?.fields.milestone?.id ?? issueFields?.forms[0]?.id ?? rootId;
-  const kept = move.tags.filter((tag3) => !["field", "value", "prev", "A", "stage", "set"].includes(tag3[0]));
-  return { ...move, tags: [...kept, ["field", "milestone"], ["value", id], ["prev", prev]] };
 }
 
 // lib/agent/apps/ship.ts
@@ -33960,10 +34027,10 @@ async function showProject(context2, state, project, { historyText, every }, rea
       context2,
       new Map([[project.id, project.title], ...issues.map((issue2) => [issue2.id, refOf(issue2)])]),
       url,
-      (address) => state.projects.find((other) => other.addr === address && !other.archived && other.contentFolder === project.contentFolder)?.title
+      (address) => state.projects.find((other) => other.addr === address && !other.archived && other.contentFolder === project.contentFolder)
     )
   );
-  const plan = planOf(project, issues, (issue2) => {
+  const plan = planOf2(project, issues, (issue2) => {
     const { project: _project, milestone: _milestone, ...rest } = issueSummary(issue2, directory, state.vocab.issue);
     return rest;
   });
@@ -34016,7 +34083,7 @@ async function showIssue(context2, state, issue2, { historyText, every }, readMo
     { historyText, threads, every }
   );
   const url = await fileLinkOf(context2, issue2.addr, issue2.title);
-  const projectTitle = (address) => state.projects.find((project) => project.addr === address && !project.archived && project.contentFolder === issue2.folder)?.title;
+  const projectTitle = (address) => state.projects.find((project) => project.addr === address && !project.archived && project.contentFolder === issue2.folder);
   const { journal, todos } = journalAndTodos(await journalOf(context2, /* @__PURE__ */ new Map([[issue2.id, refOf(issue2)]]), url, projectTitle));
   const suggestions = await suggestionsOfOne(
     context2,
@@ -34464,7 +34531,7 @@ var shipApp = {
             if (!isTodo2 || !team) return shown;
             let titles;
             const projectTitle = async (address2) => {
-              titles ??= loadWorkspace(context2, query).then((loaded) => new Map(loaded.projects.filter((project) => !project.archived && project.contentFolder === team).map((project) => [project.addr, project.title])));
+              titles ??= loadWorkspace(context2, query).then((loaded) => new Map(loaded.projects.filter((project) => !project.archived && project.contentFolder === team).map((project) => [project.addr, project])));
               return (await titles).get(address2);
             };
             const suggestions = (await suggestionsAbout(context2, [{ id, team, ...headsOf(file) }], projectTitle)).get(id) ?? [];
@@ -36027,7 +36094,8 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
             description: "With `todo`: where you would put it, for a person to accept in one press. `issue` makes it an issue in the project it is about (or the one `place` names), `new-project` starts a project called `place` with it as the first issue, `later` keeps it as a To-do, `not` turns it down. It changes nothing on the To-do; only a person answers it. Needs `reason`."
           },
           reason: { type: "string", description: "With `suggest`: why you would put it there, one sentence a person reads beside the To-do." },
-          place: { type: "string", description: "With `suggest: issue`, the project when it is not the one the To-do is about; with `suggest: new-project`, the new project's title." }
+          place: { type: "string", description: "With `suggest: issue`, the project when it is not the one the To-do is about; with `suggest: new-project`, the new project's title." },
+          milestone: { type: "string", description: "With `suggest: issue`: the milestone of that project it would go into, by its number or name. Left out, it would be in no milestone." }
         },
         required: ["word", "about", "title"],
         additionalProperties: false
@@ -36418,7 +36486,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
         return await dispatch(command(which), args(flags, positional));
       }
       case "ship_journal": {
-        const flags = flagsFrom(input, ["word", "about", "title", "why", "text", "by", "answer", "from", "suggest", "reason", "place"]);
+        const flags = flagsFrom(input, ["word", "about", "title", "why", "text", "by", "answer", "from", "suggest", "reason", "place", "milestone"]);
         if (input.wider_ok === true) flags["wider-ok"] = true;
         return await dispatch(command("journal"), args(flags));
       }

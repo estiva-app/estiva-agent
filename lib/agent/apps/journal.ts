@@ -43,8 +43,9 @@ import { mayPublish } from '../credentials'
 import { fileLinkOf } from '../links'
 import { askedToMention } from '../mentions'
 import { profilesOf } from '../profiles'
+import { findMilestone } from './milestones'
 import { findIssue, findProject, referenceOf } from './ship'
-import { headsOf, placeLabel, suggestionsAbout, type SuggestionLine } from './suggestions'
+import { headsOf, placeLabel, suggestionsAbout, type ProjectNamed, type SuggestionLine } from './suggestions'
 import { KIND, loadWorkspace } from './ship-workspace'
 
 export const KIND_HIGHLIGHT = 30852
@@ -115,7 +116,8 @@ export const journalCommand: AgentCommand = {
     '[--by <key|npub|handle> (the person who decided; else the call is yours and stays Proposed)] ' +
     '[--answer <comment id> (their answer in the issue\'s or project\'s conversation, in place of --by)] [--from <team|file address>[,…]] [--wider-ok] ' +
     '[--suggest issue|new-project|later|not (with --word todo: where you would put it, for a person to accept) ' +
-    '--reason "why there" [--place <project ref, with issue, when not the one it is about | the new project\'s title, with new-project>]]',
+    '--reason "why there" [--place <project ref, with issue, when not the one it is about | the new project\'s title, with new-project>] ' +
+    '[--milestone <number|name> (with issue: the milestone of that project it would go into)]]',
   async run(context, args) {
     const word = flagValue(args, 'word') as Word | undefined
     if (!word || !WORDS.includes(word)) throw new BadRequest('journal needs --word decision, update or todo. Nothing was recorded.')
@@ -136,7 +138,11 @@ export const journalCommand: AgentCommand = {
     const suggest = flagValue(args, 'suggest')?.trim() as SuggestWord | undefined
     const reason = flagValue(args, 'reason')?.trim()
     const placeFlag = flagValue(args, 'place')?.trim()
-    if (suggest === undefined && (reason !== undefined || placeFlag !== undefined)) throw new BadRequest('--reason and --place go with --suggest. Nothing was recorded.')
+    const milestoneFlag = flagValue(args, 'milestone')?.trim()
+    if (suggest === undefined && (reason !== undefined || placeFlag !== undefined || milestoneFlag !== undefined)) throw new BadRequest('--reason, --place and --milestone go with --suggest. Nothing was recorded.')
+    // A new project has no milestones yet, and Later or Not doing puts it in no project (TYPES.md, ISSU-6).
+    if (milestoneFlag !== undefined && suggest !== 'issue') throw new BadRequest(`--milestone goes with --suggest issue: the milestone of the project it would go into. Nothing was recorded.`)
+    if (milestoneFlag === '') throw new BadRequest('--milestone needs the milestone: its number or its name. Leave it out for no milestone. Nothing was recorded.')
     if (suggest !== undefined) {
       if (word !== 'todo') throw new BadRequest('--suggest says where a To-do would go, so it goes with --word todo. Nothing was recorded.')
       if (!SUGGEST_WORDS.includes(suggest)) throw new BadRequest('--suggest takes issue, new-project, later or not. Nothing was recorded.')
@@ -165,8 +171,10 @@ export const journalCommand: AgentCommand = {
       if (!project) throw new BadRequest(`${about.label} is in no project, so --suggest issue needs --place: the project it would go to. Nothing was recorded.`)
       // A convert never changes the team (SPEC §6.15), so a project of another team could not take it.
       if (project.contentFolder !== about.team) throw new BadRequest(`${project.title} is in another team than ${about.label}, and making a To-do an issue keeps its team. Nothing was recorded.`)
-      place = { to: 'issue', project: project.addr }
-      placeReads = placeLabel(place, project.title)
+      // One the project lists now (TYPES.md): settled before anything is written, so a wrong name records nothing.
+      const milestone = milestoneFlag !== undefined ? findMilestone(project, project.milestones ?? [], milestoneFlag) : undefined
+      place = { to: 'issue', project: project.addr, ...(milestone ? { milestone: milestone.id } : {}) }
+      placeReads = placeLabel(place, project)
     } else if (suggest === 'new-project') {
       place = { to: 'new-project', title: placeFlag! }
     } else if (suggest === 'later') {
@@ -406,7 +414,7 @@ export async function journalOf(
   context: AgentContext,
   abouts: ReadonlyMap<string, string>,
   host?: string,
-  projectTitle?: (address: string) => string | undefined,
+  projectTitle?: (address: string) => ProjectNamed | undefined,
 ): Promise<JournalLine[]> {
   if (!abouts.size) return []
   const reader = relayQuery(context)
