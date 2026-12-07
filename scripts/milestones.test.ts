@@ -68,6 +68,9 @@ function workspace() {
   const lau1 = issue(1, 'Login is slow')
   into(lau1, build)
   const lau2 = issue(2, 'Filed with no milestone')
+  // Filed before LAU-1 and put into Build after it: the plan lists by when each was put in, not when filed.
+  const lau6 = issue(6, 'Put in after LAU-1')
+  into(lau6, build)
   const done = events.filter((e) => tag(e, 'a') === addressOf(lau3) && tag(e, 'field') === 'status').at(-1)!
   events.push(signed(QA1, 1851, [['a', addressOf(lau3)], ['O', tag(lau3, 'd')!], ['field', 'status'], ['value', 'done'], ['stage', 'status', 'done'], ['h', FOLDER], ['prev', done.id]]))
   const lone = issue(4, 'In a flat project', flat)
@@ -85,8 +88,8 @@ function workspace() {
   const shown = await run(context, 'show', [addressOf(project)])
   const plan = (shown.ok ? shown.answer.plan : undefined) as { milestone: string; state?: string; progress?: string; issues: { ref: string }[] }[] | undefined
   check('show prints the plan: each milestone in order, then No milestone', JSON.stringify(plan?.map((group) => group.milestone)) === JSON.stringify(['1. Build', '2. Ship', 'No milestone']), shown.ok ? JSON.stringify(plan?.map((g) => g.milestone)) : shown.message)
-  check('inside a milestone open issues come first, then closed ones', JSON.stringify(plan?.[0].issues.map((i) => i.ref)) === JSON.stringify(['LAU-1', 'LAU-3']), JSON.stringify(plan?.[0].issues.map((i) => i.ref)))
-  check('the first milestone with open work is the one being built, with how far it is', plan?.[0].state === 'being built' && plan?.[0].progress === '1 of 2 done', JSON.stringify(plan?.[0]))
+  check('inside a milestone open issues come first in the order they were put in, then closed ones', JSON.stringify(plan?.[0].issues.map((i) => i.ref)) === JSON.stringify(['LAU-1', 'LAU-6', 'LAU-3']), JSON.stringify(plan?.[0].issues.map((i) => i.ref)))
+  check('the first milestone with open work is the one being built, with how far it is', plan?.[0].state === 'being built' && plan?.[0].progress === '1 of 3 done', JSON.stringify(plan?.[0]))
   check('an archived issue is off the plan and counts nowhere', plan?.[1].progress === '0 of 0 done' && plan?.[1].state === undefined && !JSON.stringify(plan).includes('LAU-5'), JSON.stringify(plan?.[1]))
   check('the issue in none is under No milestone', JSON.stringify(plan?.[2].issues.map((i) => i.ref)) === JSON.stringify(['LAU-2']), JSON.stringify(plan?.[2]))
   check('a project with milestones prints the plan in place of the flat list', shown.ok && !('issues' in shown.answer), shown.ok ? Object.keys(shown.answer).join(',') : '')
@@ -186,11 +189,11 @@ function workspace() {
   const removed = await run(context, 'remove-milestone', [addressOf(project), 'Build'])
   const change = mine(published)
   check('remove-milestone signs one change taking it off the list', change.length === 1 && tag(change[0], 'field') === `milestones:${build}` && tag(change[0], 'value') === 'false', removed.ok ? JSON.stringify(change.map((e) => e.tags)) : removed.message)
-  check('and says its issues moved to No milestone', removed.ok && /Its 2 issues moved to No milestone/.test(String(removed.answer.note)), removed.ok ? String(removed.answer.note) : '')
+  check('and says its issues moved to No milestone', removed.ok && /Its 3 issues moved to No milestone/.test(String(removed.answer.note)), removed.ok ? String(removed.answer.note) : '')
   const shown = await run(context, 'show', [addressOf(lau1)])
   check('its issue then reads as in none', shown.ok && shown.answer.milestone === undefined, shown.ok ? String(shown.answer.milestone) : shown.message)
   const restored = await run(context, 'remove-milestone', [addressOf(project), 'Build'], { restore: true })
-  check('--restore puts it back with its issues', restored.ok && tag(mine(published)[1], 'value') === 'true' && /Its 2 issues/.test(String(restored.answer.note)), restored.ok ? JSON.stringify(restored.answer) : restored.message)
+  check('--restore puts it back with its issues', restored.ok && tag(mine(published)[1], 'value') === 'true' && /Its 3 issues/.test(String(restored.answer.note)), restored.ok ? JSON.stringify(restored.answer) : restored.message)
   const again = await run(context, 'show', [addressOf(lau1)])
   check('and its issue is in it again', again.ok && String(again.answer.milestone).endsWith('Build'), again.ok ? String(again.answer.milestone) : again.message)
 }
