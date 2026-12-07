@@ -48,8 +48,9 @@ import {
 import { convertCommand, isTodo as isTodoForm } from './convert'
 import { headsOf, suggestionsAbout, suggestionsOfOne } from './suggestions'
 import { printedInitiatives } from './initiatives'
+import { commentOnFile } from './file'
 import { journalAndTodos, journalCommand, journalOf } from './journal'
-import { addressOfReference, convertLine, everyChange, fileIdOfReference, hasConvert, openByAddress, openById, showOtherForm } from './converted'
+import { addressOfReference, convertLine, everyChange, fileIdOfReference, hasConvert, openByAddress, openById, showOtherForm, typeNameOf } from './converted'
 import { randomUUID } from 'node:crypto'
 import { BLOCK_DOCUMENT_FORMAT, KIND as PROTOCOL_KIND, RELAY_BUSY_MESSAGE, imetaTag, type Imeta, type SignedEvent } from '@estiva-app/protocol'
 import { KIND_CHANGE, KIND_COMMENT, KIND_EDIT } from '@estiva-app/conversation'
@@ -2636,13 +2637,47 @@ export const shipApp: AgentApp = {
     {
       name: 'comment',
       signs: [KIND_COMMENT],
-      summary: 'add a comment to one issue',
-      usage: 'comment <ref> --body "..." [--mention <key|npub|handle>[,…]] [--attach <path>[,…]]',
+      summary: 'add a comment to one issue, or to a To-do by its link or address',
+      usage: 'comment <ref | To-do link or address> --body "..." [--mention <key|npub|handle>[,…]] [--attach <path>[,…]]',
       async run(context, args) {
         const reference = args.positional[0]
         if (!reference) throw new BadRequest('comment needs an issue reference.')
         const text = flagValue(args, 'body')
         if (!text) throw new BadRequest('comment needs --body.')
+
+        /*
+          A To-do named by its link, address or id takes the comment as `file
+          comment` writes it, with the highlight's own `comment` action, so it
+          shows under the To-do's Comments in Ship (CLA-4). One that became an
+          issue is the issue now (§6.15), and is commented on as one.
+        */
+        /*
+          Only an address names one author's file. A link is read as `file
+          comment` reads one: two authors holding its id name none, so a copy
+          somebody published under a To-do's id never takes the comment. A bare
+          id goes the issue way, where an ambiguous one is refused too.
+        */
+        let address = addressOfReference(reference)
+        const link = reference.trim()
+        if (!address && /^https?:\/\//i.test(link)) {
+          const found = (await addressesOfUrl(context, link)).filter((one) => fileIdOfReference(one))
+          if (found.length > 1) throw new BadRequest(`${link} names more than one file, so it names none: ${found.join(', ')}. Nothing was published.`)
+          address = found[0]
+        }
+        const id = fileIdOfReference(address ?? reference)
+        // The issue as named: its exact current address when it opens, so another key's event on the same id cannot make it ambiguous.
+        let named = id ?? reference
+        if (address) {
+          const file = await openByAddress(loadQuery(context), address)
+          if (file && isTodoForm(file, file.root)) return commentOnFile(context, file.address, args)
+          if (file) named = file.address
+          if (file && file.root.kind !== KIND.ISSUE) {
+            // The title is a field: its newest change, else the first record's seed (§6.1).
+            const title = file.fields.title?.value ?? file.root.tags.find((t) => t[0] === 'set' && t[1] === 'title')?.[2] ?? file.address
+            throw new BadRequest(`“${title}” is a ${typeNameOf(file.address, file)}, not an issue or a To-do. Nothing was published.`)
+          }
+        }
+
         // Resolved before anything else is read, so a wrong name costs no workspace scan.
         const mention = flagValue(args, 'mention')
         const mentioned = mention === undefined ? [] : await mentionedKeys(mention, { relayUrl: context.relayUrl, members: () => relayMembers(context) })
@@ -2650,7 +2685,8 @@ export const shipApp: AgentApp = {
 
         // With the Folder half of the cascade, so an issue archived with its project's Folder is refused as Ship refuses it.
         const { state } = await loadWithFolders(context)
-        const issue = findIssue(state.issues, reference)
+        // By its current address when named by another form's: a To-do that became this issue (§6.15).
+        const issue = findIssue(state.issues, named)
         await refuseIfArchived(context, issue.addr, issue.archive, state.cache)
         // Uploaded before the comment names them: the relay refuses a comment naming a file it does not hold.
         const attach = flagValue(args, 'attach')

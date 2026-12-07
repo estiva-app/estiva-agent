@@ -327,12 +327,12 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
     {
       name: 'ship_comment',
       description:
-        'Add a comment to one Estiva Ship issue. The comment appears in the issue\'s conversation and in Peek, attributed to this agent. ' +
+        'Add a comment to one Estiva Ship issue, or to a To-do by its link or address. An issue\'s comment appears in its conversation in Ship and in Peek; a To-do\'s under its Comments in Ship; each attributed to this agent. ' +
         WRITE_NOTE,
       inputSchema: {
         type: 'object',
         properties: {
-          ref: { type: 'string', description: 'Display ref, address, or a distinctive fragment of the title.' },
+          ref: { type: 'string', description: 'An issue\'s display ref, address, or a distinctive fragment of its title; or a To-do\'s link or address, as `ship_get_issue` lists it under `todos`.' },
           body: { type: 'string', description: 'The comment text.' },
           mention: {
             type: 'string',

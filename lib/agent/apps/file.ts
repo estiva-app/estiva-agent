@@ -53,7 +53,7 @@ import {
 import { KIND_CHANGE } from '@estiva-app/conversation'
 import { actOnFile, archiveOfFile, folderOfFile, pointerOf, published, refuseIfArchived, relayQuery } from '../act-on-file'
 import { describePlacing, uploadFiles } from '../attachments'
-import { BadRequest, flagValue, refuseUnsignable, type AgentApp, type AgentContext } from '../cli'
+import { BadRequest, flagValue, refuseUnsignable, type AgentApp, type AgentContext, type ParsedArgs } from '../cli'
 import { edited, findThread, readConversation, replyToOf, type Conversation } from '../conversation'
 import { descriptionText, formatName } from '../descriptions'
 import { addressesOfUrl, fileLinkOf, printedLinks } from '../links'
@@ -102,6 +102,55 @@ function addressArg(args: { positional: string[] }, command: string): string {
     throw new BadRequest(`${command} needs a file's address, kind:pubkey:d, as \`file create\`, \`ship show\` and \`peek topics\` print it.`)
   }
   return address
+}
+
+/**
+ * A comment on any file by its address, or a reply in one of its threads (`--reply`), with the
+ * file's own manifest's `comment` action: `file comment`, and `ship comment` on a To-do (CLA-4).
+ */
+export async function commentOnFile(context: AgentContext, address: string, args: ParsedArgs) {
+  const text = flagValue(args, 'body')
+  if (!text) throw new BadRequest('comment needs --body.')
+  const mention = flagValue(args, 'mention')
+  const mentioned = mention === undefined ? [] : await mentionedKeys(mention, { relayUrl: context.relayUrl, members: () => relayMembers(context) })
+  const body = withMentions(text, mentioned)
+
+  const cache = createProjectionCache()
+  const file = await readFile(context, address, cache)
+  const title = file.slots.title?.value ?? address
+  await refuseIfArchived(context, address, await archiveOfFile(context, address, cache), cache)
+  const replyRef = flagValue(args, 'reply')
+  let thread: Conversation | undefined
+  if (replyRef !== undefined) {
+    const { conversations, edits } = await readConversation(context, { address }, cache)
+    if (!conversations.length) throw new BadRequest(`${title} has no comments to reply to. Nothing was published.`)
+    thread = findThread(
+      conversations.map((conversation) => ({ id: conversation.root.id, opening: edited(edits, conversation.root).body, conversation })),
+      replyRef,
+    ).conversation
+  }
+
+  /*
+    A reply always answers the thread's opening comment, and copies its
+    place — its blocks and quoted words — so the thread keeps its place on
+    the page if that comment is deleted. Leaf's and Peek's panes read one
+    level, so a reply to a reply would be on no page.
+  */
+  // Uploaded before the comment names them: the relay refuses a comment naming a file it does not hold.
+  const attach = flagValue(args, 'attach')
+  const files = attach === undefined ? [] : await uploadFiles(context, attach)
+  const result = await actOnFile(context, { address, title }, commentAction, body, KIND.COMMENT, thread ? replyToOf(thread.root) : undefined, undefined, undefined, files)
+  published(result, thread ? `a reply on ${title}` : `a comment on ${title}`)
+  return {
+    [thread ? 'repliedTo' : 'commented']: {
+      file: title,
+      url: await fileLinkOf(context, address, file.slots.title?.value, file.openUrl),
+      ...(thread ? { comment: thread.root.id, opening: thread.root.body.slice(0, 80), ...placeOn(thread.root, textOf(file)) } : {}),
+    },
+    eventId: result.eventId,
+    ...(mentioned.length ? { mentioned } : {}),
+    ...(files.length ? { attached: files.map((file) => ({ filename: file.filename, url: file.url, x: file.x })) } : {}),
+  }
 }
 
 /**
@@ -572,49 +621,7 @@ export const fileApp: AgentApp = {
       summary: 'comment on any file by its address, or reply in one of its threads, in that thread’s place',
       usage: 'comment <kind:pubkey:d> --body "..." [--reply <comment id|phrase>] [--mention <key|npub|handle>[,…]] [--attach <path>[,…]]',
       async run(context, args) {
-        const address = addressArg(args, 'comment')
-        const text = flagValue(args, 'body')
-        if (!text) throw new BadRequest('comment needs --body.')
-        const mention = flagValue(args, 'mention')
-        const mentioned = mention === undefined ? [] : await mentionedKeys(mention, { relayUrl: context.relayUrl, members: () => relayMembers(context) })
-        const body = withMentions(text, mentioned)
-
-        const cache = createProjectionCache()
-        const file = await readFile(context, address, cache)
-        const title = file.slots.title?.value ?? address
-        await refuseIfArchived(context, address, await archiveOfFile(context, address, cache), cache)
-        const replyRef = flagValue(args, 'reply')
-        let thread: Conversation | undefined
-        if (replyRef !== undefined) {
-          const { conversations, edits } = await readConversation(context, { address }, cache)
-          if (!conversations.length) throw new BadRequest(`${title} has no comments to reply to. Nothing was published.`)
-          thread = findThread(
-            conversations.map((conversation) => ({ id: conversation.root.id, opening: edited(edits, conversation.root).body, conversation })),
-            replyRef,
-          ).conversation
-        }
-
-        /*
-          A reply always answers the thread's opening comment, and copies its
-          place — its blocks and quoted words — so the thread keeps its place on
-          the page if that comment is deleted. Leaf's and Peek's panes read one
-          level, so a reply to a reply would be on no page.
-        */
-        // Uploaded before the comment names them: the relay refuses a comment naming a file it does not hold.
-        const attach = flagValue(args, 'attach')
-        const files = attach === undefined ? [] : await uploadFiles(context, attach)
-        const result = await actOnFile(context, { address, title }, commentAction, body, KIND.COMMENT, thread ? replyToOf(thread.root) : undefined, undefined, undefined, files)
-        published(result, thread ? `a reply on ${title}` : `a comment on ${title}`)
-        return {
-          [thread ? 'repliedTo' : 'commented']: {
-            file: title,
-            url: await fileLinkOf(context, address, file.slots.title?.value, file.openUrl),
-            ...(thread ? { comment: thread.root.id, opening: thread.root.body.slice(0, 80), ...placeOn(thread.root, textOf(file)) } : {}),
-          },
-          eventId: result.eventId,
-          ...(mentioned.length ? { mentioned } : {}),
-          ...(files.length ? { attached: files.map((file) => ({ filename: file.filename, url: file.url, x: file.x })) } : {}),
-        }
+        return commentOnFile(context, addressArg(args, 'comment'), args)
       },
     },
     {

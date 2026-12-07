@@ -23083,7 +23083,7 @@ import { dirname, join as join2 } from "node:path";
 var plugin_default = {
   name: "estiva",
   description: "Read and act on the Estiva workspace \u2014 Ship issues and Peek topics \u2014 as your own service identity.",
-  version: "0.49.0",
+  version: "0.50.0",
   author: {
     name: "Estiva",
     url: "https://github.com/estiva-app"
@@ -31365,8 +31365,571 @@ var addToInitiativeCommand = {
   }
 };
 
+// lib/agent/apps/file.ts
+import { createHash, randomUUID } from "node:crypto";
+var ADDRESS7 = /^\d+:[0-9a-f]{64}:[^\s]+$/;
+var KIND_FOLDER2 = 39e3;
+var appliesTo2 = (action, kind) => (Array.isArray(action.appliesTo) ? action.appliesTo : [action.appliesTo]).includes(String(kind));
+var describeAction = (manifest, kind) => manifest.actions?.find((action) => action.emits?.field === "description" && appliesTo2(action, kind))?.id;
+var commentAction = (manifest, kind) => manifest.actions?.find((action) => action.emits?.kind === KIND.COMMENT && appliesTo2(action, kind))?.id;
+var archiveAction = (manifest, kind) => manifest.actions?.find((action) => action.emits?.field === "archived" && appliesTo2(action, kind))?.id;
+async function nameOf2(context2, address, cache) {
+  if (!ADDRESS7.test(address)) return "its team";
+  const above = await resolveForeignObject(addrToNaddr(address), relayQuery(context2), async () => ({}), void 0, cache).catch(() => void 0);
+  const title = above?.slots.title?.value;
+  return title ? `\u201C${title}\u201D` : address;
+}
+function addressArg(args2, command2) {
+  const address = args2.positional[0];
+  if (!address || !ADDRESS7.test(address)) {
+    throw new BadRequest(`${command2} needs a file's address, kind:pubkey:d, as \`file create\`, \`ship show\` and \`peek topics\` print it.`);
+  }
+  return address;
+}
+async function commentOnFile(context2, address, args2) {
+  const text2 = flagValue(args2, "body");
+  if (!text2) throw new BadRequest("comment needs --body.");
+  const mention = flagValue(args2, "mention");
+  const mentioned = mention === void 0 ? [] : await mentionedKeys(mention, { relayUrl: context2.relayUrl, members: () => relayMembers(context2) });
+  const body = withMentions(text2, mentioned);
+  const cache = createProjectionCache();
+  const file = await readFile2(context2, address, cache);
+  const title = file.slots.title?.value ?? address;
+  await refuseIfArchived(context2, address, await archiveOfFile(context2, address, cache), cache);
+  const replyRef = flagValue(args2, "reply");
+  let thread;
+  if (replyRef !== void 0) {
+    const { conversations, edits } = await readConversation(context2, { address }, cache);
+    if (!conversations.length) throw new BadRequest(`${title} has no comments to reply to. Nothing was published.`);
+    thread = findThread(
+      conversations.map((conversation) => ({ id: conversation.root.id, opening: edited(edits, conversation.root).body, conversation })),
+      replyRef
+    ).conversation;
+  }
+  const attach = flagValue(args2, "attach");
+  const files = attach === void 0 ? [] : await uploadFiles(context2, attach);
+  const result = await actOnFile(context2, { address, title }, commentAction, body, KIND.COMMENT, thread ? replyToOf(thread.root) : void 0, void 0, void 0, files);
+  published(result, thread ? `a reply on ${title}` : `a comment on ${title}`);
+  return {
+    [thread ? "repliedTo" : "commented"]: {
+      file: title,
+      url: await fileLinkOf(context2, address, file.slots.title?.value, file.openUrl),
+      ...thread ? { comment: thread.root.id, opening: thread.root.body.slice(0, 80), ...placeOn(thread.root, textOf4(file)) } : {}
+    },
+    eventId: result.eventId,
+    ...mentioned.length ? { mentioned } : {},
+    ...files.length ? { attached: files.map((file2) => ({ filename: file2.filename, url: file2.url, x: file2.x })) } : {}
+  };
+}
+async function fileArg(context2, args2, command2) {
+  const link = args2.positional[0];
+  if (!link || !/^https?:\/\//i.test(link)) return addressArg(args2, command2);
+  const found = await addressesOfUrl(context2, link);
+  if (found.length === 1) return found[0];
+  if (found.length > 1) throw new BadRequest(`${link} names more than one file, so it names none: ${found.join(", ")}.`);
+  throw new BadRequest(`${link} is not a link to a file this key can read: no app's manifest declares it, or nothing readable holds its id. Pass the file's address, kind:pubkey:d, instead.`);
+}
+function changeShape(address, field, meant, extra = {}) {
+  return (tags, folder, written) => {
+    const value = written ?? meant;
+    const type = changeTypeOf(address);
+    const expected = { a: address, O: address.split(":").slice(2).join(":"), ...type ? { K: type } : {}, field, value, h: folder, ...extra };
+    const names2 = tags.map((tag3) => tag3[0]);
+    for (const [name, wanted] of Object.entries(expected)) {
+      const found = tags.filter((tag3) => tag3[0] === name);
+      if (found.length !== 1 || found[0][1] !== wanted) return `with ${name} not "${wanted.slice(0, 60)}"`;
+    }
+    const files = JSON.stringify(attachmentsInDocument(value, extra[CONTENT_FORMAT_TAG]).map(imetaTag));
+    if (JSON.stringify(tags.filter((tag3) => tag3[0] === "imeta")) !== files) return `with imeta tags that are not the files its text places`;
+    const stray = names2.find((name) => !(name in expected) && name !== "ts" && name !== "imeta");
+    return stray ? `with a "${stray}" tag a ${field} change does not carry` : void 0;
+  };
+}
+var formatTag = (format) => format ? { [CONTENT_FORMAT_TAG]: format } : {};
+async function readFile2(context2, address, cache) {
+  const file = await resolveForeignObject(addrToNaddr(address), relayQuery(context2), async () => ({}), void 0, cache);
+  if (!file) throw new BadRequest(`Nothing readable at ${address}: no such file, or one in a team this key cannot read.`);
+  return file;
+}
+function textOf4(file) {
+  const body = file.slots.body;
+  return { value: body?.value ?? "", format: body?.format };
+}
+var versionOf = (text2) => createHash("sha256").update(`${text2.format ?? ""}
+${text2.value}`).digest("hex").slice(0, 12);
+var SAVE_ID = /^[0-9a-f]{64}$/;
+var handleOf = (address) => {
+  const pointer = pointerOf(address);
+  return { kind: pointer.kind, pubkey: pointer.pubkey, d: pointer.identifier };
+};
+async function textHead(context2, address) {
+  const query = relayQuery(context2);
+  const handle = handleOf(address);
+  const opened = await openFile(query, handle, { text: true });
+  return opened && (opened.fields[TEXT_FIELD]?.id ?? opened.root.id);
+}
+async function textAtVersion(context2, address, title, version2) {
+  const [event] = await relayQuery(context2)([{ ids: [version2] }]);
+  const handle = handleOf(address);
+  const first = (name) => event?.tags.find((tag3) => tag3[0] === name)?.[1];
+  const [root] = event?.kind === handle.kind ? await relayQuery(context2)([{ kinds: [handle.kind], authors: [handle.pubkey], "#d": [handle.d], limit: 1 }]) : [];
+  const isRoot = !!root && event?.id === root.id;
+  const inLine = event?.kind === KIND_CHANGE && first("a") === address && (first("O") === void 0 || first("O") === handle.d) && first("h") === await folderOfFile(context2, address) && fieldsSetBy(event).some((set) => set.field === TEXT_FIELD);
+  const text2 = event?.id === version2 && (isRoot || inLine) ? isRoot ? textOf3(event) ?? { value: "" } : textOf3(event) : void 0;
+  if (!text2) throw new BadRequest(`--version ${version2} is not a saved version of the text of ${title}. Pass the \`version\` \`file show\` printed for it. Nothing was published.`);
+  return { value: text2.value, format: text2.format === BLOCK_DOCUMENT_FORMAT ? "blocks" : "marker" };
+}
+function blockLine(block) {
+  const words = inlineTextOf(block).replace(/\s+/g, " ").trim();
+  const line = words || `[${block.type}]`;
+  return line.length > 120 ? `${line.slice(0, 119)}\u2026` : line;
+}
+function placeOn(event, text2) {
+  const anchor2 = resolveCommentAnchor(event, text2.value, text2.format ?? "marker");
+  const quote = event.tags.find((tag3) => tag3[0] === "quote")?.[1];
+  switch (anchor2.state) {
+    case "unanchored":
+      return { on: "the whole file" };
+    case "resolved":
+      return { on: "blocks", blocks: anchor2.blocks.map((block) => ({ id: block.id, text: blockLine(block) })), ...quote ? { quote } : {} };
+    case "reworded":
+      return { on: "blocks, reworded since", blocks: anchor2.blocks.map((block) => ({ id: block.id, text: blockLine(block) })), quoted: anchor2.quote.start };
+    case "detached":
+      return { on: "blocks no longer in the text", blocks: anchor2.ids.map((id) => ({ id })) };
+    case "unaddressable":
+      return { on: "blocks of a text with none", blocks: anchor2.ids.map((id) => ({ id })) };
+  }
+}
+function detachedBy(conversations, before, after) {
+  const now = { value: after, format: "blocks" };
+  return conversations.filter((thread) => {
+    const was = resolveCommentAnchor(thread.root, before.value, before.format ?? "marker").state;
+    return (was === "resolved" || was === "reworded") && resolveCommentAnchor(thread.root, now.value, now.format).state === "detached";
+  });
+}
+function findFolder(folders, reference) {
+  return resolveOne(folders, reference, {
+    noun: "team",
+    exact: (folder) => [folder.id, folder.name ?? ""],
+    text: (folder) => folder.name ?? "",
+    label: (folder) => `${folder.name ?? "unnamed"} (${folder.id.slice(0, 8)}\u2026)`,
+    hint: "Pass a team name or id."
+  });
+}
+async function creatorOf(context2, channel, type, cache) {
+  const query = relayQuery(context2);
+  const pointer = pointerOf(channel);
+  const folder = await resolveForeignObject(addrToNaddr(channel), query, async () => ({}), void 0, cache);
+  const nouns = /* @__PURE__ */ new Set();
+  const found = /* @__PURE__ */ new Map();
+  for (const offered of folder?.actions ?? []) {
+    if (offered.control !== "form" || !offered.declaredBy) continue;
+    const acting = await resolveActingManifest(pointer, offered.declaredBy.address, query, cache);
+    const action = acting?.manifest.actions?.find((candidate) => candidate.id === offered.id);
+    const kind2 = action?.emits?.kind;
+    if (!acting || kind2 === void 0 || !action?.emits?.listed) continue;
+    const noun = acting.manifest.projections?.[kind2]?.noun;
+    if (!noun) continue;
+    nouns.add(noun);
+    if (noun.toLowerCase() === type.toLowerCase() && !found.has(kind2)) found.set(kind2, { actionId: offered.id, manifest: acting.manifest });
+  }
+  if (found.size === 0) {
+    throw new BadRequest(`No app offers a way to start a "${type}" in this team. The types that can be: ${[...nouns].sort().join(", ") || "none"}. Nothing was published.`);
+  }
+  if (found.size > 1) throw new BadRequest(`More than one kind of file is called "${type}" (${[...found.keys()].join(", ")}), so which one is meant is unclear. Nothing was published.`);
+  const [[kind, creator]] = [...found];
+  return { kind, ...creator };
+}
+async function printedComments(context2, address, cache, text2) {
+  const { conversations, edits, resolved } = await readConversation(context2, { address }, cache);
+  const directory = await profilesOf(
+    relayQuery(context2),
+    conversations.flatMap((thread) => [thread.root, ...thread.replies].map((message) => message.author))
+  );
+  const who3 = (pubkey) => directory.get(pubkey)?.name ?? `${pubkey.slice(0, 8)}\u2026`;
+  return conversations.map((thread) => ({
+    // What `comment --reply` takes.
+    id: thread.root.id,
+    ...placeOn(thread.root, text2),
+    resolved: resolved.has(thread.root.id) || void 0,
+    messages: [thread.root, ...thread.replies].map((message) => ({
+      id: message.id,
+      by: who3(message.author),
+      at: new Date(message.createdAt * 1e3).toISOString(),
+      ...edited(edits, message)
+    }))
+  }));
+}
+var fileApp = {
+  name: "file",
+  summary: "any file by its address, through its own app\u2019s manifest",
+  commands: [
+    {
+      name: "create",
+      // The file's own kind is the manifest's, so it is checked once the action is built.
+      signs: [KIND.FOLDER_COMMAND],
+      summary: "start a file of any app\u2019s type in a team \u2014 a Leaf document included",
+      usage: 'create --folder <name|id> --type <noun> --title "..." [--summary "..."] [--description "..."] [--mention <key|npub|handle>[,\u2026]]',
+      async run(context2, args2) {
+        const folderRef = flagValue(args2, "folder");
+        if (!folderRef) throw new BadRequest("create needs --folder: the team the file goes in.");
+        const type = flagValue(args2, "type");
+        if (!type) throw new BadRequest(`create needs --type, what the file's app calls it: "document" for a Leaf page.`);
+        const title = flagValue(args2, "title");
+        if (!title) throw new BadRequest("create needs --title.");
+        const summary = summaryText(flagValue(args2, "summary") ?? "");
+        const description = flagValue(args2, "description");
+        if (flagValue(args2, "mention") !== void 0 && description === void 0) {
+          throw new BadRequest("--mention goes with --description: it names the people the new text mentions. Nothing was published.");
+        }
+        const asked = await askedToMention(context2, flagValue(args2, "mention"));
+        const query = relayQuery(context2);
+        const folder = findFolder(await listFolderRecords(query), folderRef);
+        if (!folder.hasState) throw new BadRequest(`${folder.name ?? folder.id} is not a team that lists files, so nothing can be started in it. Nothing was published.`);
+        const channel = folder.channel ?? `${KIND_CHANNEL_METADATA}::${folder.id}`;
+        const { kind, actionId, manifest: creator } = await creatorOf(context2, channel, type, createProjectionCache());
+        const id = randomUUID();
+        const address = `${kind}:${context2.signer.pubkey}:${id}`;
+        const resolved = await resolveManifest(pointerOf(address), query);
+        if (!resolved?.manifest.actions?.some((action) => action.id === actionId)) {
+          throw new BadRequest(`The app that owns a ${type} declares no "${actionId}" for this key's files. Nothing was published.`);
+        }
+        const route = summary ? summaryRoute(resolved.manifest, actionId, kind) : void 0;
+        if (summary && !route) throw new BadRequest(`A ${type} takes no summary yet, so --summary has nowhere to go. Nothing was published.`);
+        if (description && !describeAction(resolved.manifest, kind)) throw new BadRequest(`A ${type} takes no text, so --description has nowhere to go. Nothing was published.`);
+        const body = description ? await describePlacing(context2, "", void 0, description) : void 0;
+        const adds = body ? mentionAdds(context2.signer.pubkey, { file: address, folder: folder.id, saved: fileText(body.value, body.contentFormat), editedFrom: null, asked }) : NO_MENTIONS;
+        const built = buildActionEvents({
+          manifest: creator,
+          kind: KIND_CHANNEL_METADATA,
+          address: channel,
+          objectAuthor: pointerOf(channel).pubkey,
+          folder: folder.id,
+          actionId,
+          value: { title, ...route === "seed" ? { summary } : {} },
+          newId: id,
+          folderHasState: folder.hasState,
+          pubkey: context2.signer.pubkey,
+          createdAtMs: Date.now()
+        });
+        if (typeof built === "string") throw new BadRequest(built);
+        if (built[0]?.kind !== kind) throw new BadRequest(`Starting a ${type} here would not write one. Nothing was published.`);
+        const stray = built.find((event, i) => i > 0 && event.kind !== KIND.FOLDER_COMMAND);
+        if (stray) throw new BadRequest(`Starting a ${type} here would write a kind:${stray.kind}, which create does not write. Nothing was published.`);
+        const unsignable = refuseUnsignable(
+          { name: "create", summary: "", run: async () => void 0, signs: [kind, ...body || route === "change" ? [KIND_CHANGE] : []] },
+          context2.allowedKinds
+        );
+        if (unsignable) throw new BadRequest(`${unsignable} Nothing was published.`);
+        const [unsignedFile, ...placement] = built;
+        const signed = await context2.signer.sign(unsignedFile);
+        published(await context2.relay.publish(signed), `a new ${type} "${title}"`);
+        for (const unsigned of placement) {
+          const result = await context2.relay.publish(await context2.signer.sign(unsigned));
+          if (!result.ok) {
+            throw new BadRequest(`Created "${title}" (${address}) but ${folder.name ?? folder.id} refused to list it: ${result.reason ?? "no reason given"}`);
+          }
+        }
+        const named = { address, title };
+        const first = { prev: signed.id };
+        if (route === "change") {
+          published(
+            await actOnFile(context2, named, summaryAction, summary, KIND_CHANGE, void 0, changeShape(address, "summary", summary), void 0, [], void 0, "summary", first),
+            `the summary of "${title}" \u2014 the file itself was created, ${address}, without one`
+          );
+        }
+        if (body) {
+          const result = await actOnFile(
+            context2,
+            named,
+            describeAction,
+            body.value,
+            KIND_CHANGE,
+            void 0,
+            changeShape(address, "description", body.value, formatTag(body.contentFormat)),
+            body.contentFormat,
+            [],
+            void 0,
+            TEXT_FIELD,
+            first
+          );
+          published(result, `the text of "${title}" \u2014 the file itself was created, ${address}, without it`);
+        }
+        const mentioned = await publishMentionAdds(context2, adds, `The text of "${title}" (${address})`);
+        const file = await resolveForeignObject(addrToNaddr(address), query, async () => ({}));
+        return {
+          created: { title, type, address, folder: folder.name ?? folder.id, ...summary ? { summary } : {}, url: await fileLinkOf(context2, address, title, file?.openUrl) },
+          eventId: signed.id,
+          ...body?.blocks ? { blocks: body.blocks.added } : {},
+          ...mentioned,
+          ...summaryWarning(summary) ? { note: summaryWarning(summary) } : {}
+        };
+      }
+    },
+    {
+      name: "show",
+      summary: "one file by its address: its text, one chunk per block, and its comments with the block each is on",
+      usage: "show <kind:pubkey:d | app link>",
+      async run(context2, args2) {
+        const address = await fileArg(context2, args2, "show");
+        const cache = createProjectionCache();
+        const [file, folderId, head, initiatives] = await Promise.all([
+          readFile2(context2, address, cache),
+          folderOfFile(context2, address),
+          textHead(context2, address),
+          // A topic's list names any file by its id (SPEC §6.14), so a page or a topic is in initiatives as a project is.
+          printedInitiatives(context2, pointerOf(address).identifier, cache)
+        ]);
+        const text2 = textOf4(file);
+        const [channel] = folderId ? await relayQuery(context2)([{ kinds: [KIND_FOLDER2], "#d": [folderId], limit: 1 }]) : [];
+        const folder = channel ? { name: channel.tags.find((tag3) => tag3[0] === "name")?.[1] } : void 0;
+        return {
+          title: file.slots.title?.value ?? address,
+          summary: file.slots.subtitle?.value,
+          folder: folder?.name ?? folderId,
+          // `file create --folder` takes it, where two Folders can share a name.
+          folderId,
+          address,
+          url: await fileLinkOf(context2, address, file.slots.title?.value, file.openUrl),
+          // The initiatives whose list names it (CLA-1), or "none".
+          initiatives,
+          /*
+            The text as `describe` takes it back: one chunk per block, a blank
+            line apart. `version` is the save that text is (§6.2); pass it to
+            `describe`, so a change saved in between is merged with yours, never
+            overwritten.
+          */
+          format: formatName(text2.format),
+          version: head ?? versionOf(text2),
+          text: descriptionText(text2.value, text2.format),
+          // How each link in it draws — chip, row, card or a link on words — which the text cannot say (WBD-9).
+          links: await printedLinks(context2, text2.value, text2.format),
+          comments: await printedComments(context2, address, cache, text2)
+        };
+      }
+    },
+    {
+      name: "describe",
+      signs: [KIND_CHANGE],
+      summary: "change a file\u2019s text by its address, keeping every block the new text leaves unchanged",
+      usage: 'describe <kind:pubkey:d> --version <from show> --description "..." [--mention <key|npub|handle>[,\u2026]]',
+      async run(context2, args2) {
+        const address = addressArg(args2, "describe");
+        const version2 = flagValue(args2, "version");
+        if (!version2) throw new BadRequest("describe needs --version, as `file show` printed it, so a change saved since you read the text is not overwritten.");
+        const text2 = flagValue(args2, "description");
+        if (text2 === void 0) throw new BadRequest("describe needs --description: the whole text, as `file show` printed it, with your change.");
+        const asked = await askedToMention(context2, flagValue(args2, "mention"));
+        const cache = createProjectionCache();
+        const file = await readFile2(context2, address, cache);
+        const title = file.slots.title?.value ?? address;
+        const head = await textHead(context2, address);
+        if (!head) throw new BadRequest(`The text of ${title} could not be read again just now. Nothing was published.`);
+        let before = textOf4(file);
+        let prev = head;
+        if (SAVE_ID.test(version2)) {
+          if (version2 !== head) {
+            before = await textAtVersion(context2, address, title, version2);
+            prev = version2;
+          }
+        } else if (versionOf(before) !== version2) {
+          throw new BadRequest(
+            `The text of ${title} changed since you read it (version ${version2}, now ${head}): somebody saved an edit in between. Read it again with \`file show\` and make your change on what it says now. Nothing was published.`
+          );
+        }
+        const next = await describePlacing(context2, before.value, before.format, text2);
+        const folder = await folderOfFile(context2, address);
+        if (!folder) throw new BadRequest(`${title} has no team on the relay, so there is nowhere to write. Nothing was published.`);
+        const adds = mentionAdds(context2.signer.pubkey, { file: address, folder, saved: fileText(next.value, next.contentFormat), editedFrom: fileText(before.value, before.format), asked });
+        const result = await actOnFile(
+          context2,
+          { address, title },
+          describeAction,
+          next.value,
+          KIND_CHANGE,
+          void 0,
+          changeShape(address, "description", next.value, formatTag(next.contentFormat)),
+          next.contentFormat,
+          [],
+          void 0,
+          TEXT_FIELD,
+          { prev }
+        );
+        if (!result.ok && result.written && "asks" in result.written) throw await textAsks(context2, title, result.written.asks, result.written.theirs, [], "file");
+        published(result, `the text of ${title}`);
+        const merged = result.written ? await mergedLine(context2, result.written) : void 0;
+        const mentioned = await publishMentionAdds(context2, adds, `The text of ${title}`);
+        const detached = next.blocks?.removed.length ? detachedBy((await readConversation(context2, { address }, cache)).conversations, before, next.value) : [];
+        return {
+          // The save this one made is the version the next `describe` takes.
+          changed: { file: title, address, url: await fileLinkOf(context2, address, file.slots.title?.value, file.openUrl), version: result.eventId },
+          ...next.blocks ? { blocks: next.blocks } : {},
+          eventId: result.eventId,
+          ...merged ? { merged } : {},
+          ...mentioned,
+          ...detached.length ? {
+            detached: detached.map((thread) => ({ id: thread.root.id, opening: thread.root.body.slice(0, 80) })),
+            note: `${detached.length} comment(s) were on blocks this text removed; they now show as detached.`
+          } : {}
+        };
+      }
+    },
+    {
+      name: "comment",
+      signs: [KIND.COMMENT],
+      summary: "comment on any file by its address, or reply in one of its threads, in that thread\u2019s place",
+      usage: 'comment <kind:pubkey:d> --body "..." [--reply <comment id|phrase>] [--mention <key|npub|handle>[,\u2026]] [--attach <path>[,\u2026]]',
+      async run(context2, args2) {
+        return commentOnFile(context2, addressArg(args2, "comment"), args2);
+      }
+    },
+    {
+      name: "summarize",
+      signs: [KIND_CHANGE],
+      summary: "change any file's summary \u2014 a Leaf page's included \u2014 by its address",
+      usage: 'summarize <kind:pubkey:d> --summary "..."',
+      async run(context2, args2) {
+        const address = args2.positional[0];
+        if (!address || !ADDRESS7.test(address)) {
+          throw new BadRequest("summarize needs a file's address, kind:pubkey:d, as `ship show` and `peek topics` print it.");
+        }
+        const text2 = flagValue(args2, "summary");
+        if (text2 === void 0) throw new BadRequest("summarize needs --summary. An empty one clears it.");
+        const summary = summaryText(text2);
+        const file = await resolveForeignObject(addrToNaddr(address), relayQuery(context2), async () => ({}));
+        const title = file?.slots.title?.value ?? address;
+        const result = await actOnFile(context2, { address, title }, summaryAction, summary, KIND_CHANGE, void 0, changeShape(address, "summary", summary), void 0, [], void 0, "summary");
+        published(result, `the summary of ${title}`);
+        return {
+          changed: { file: title, address, from: file?.slots.subtitle?.value ?? "", to: summary },
+          eventId: result.eventId,
+          ...summaryWarning(summary) ? { note: summaryWarning(summary) } : {}
+        };
+      }
+    },
+    {
+      /*
+        Any file, archived the way its own app's Archive does it (AGE-21): the
+        manifest's action setting `archived`, `true` or empty, in the file's own
+        Folder, the resolution as the change's content (FOL-46) — Leaf's
+        `archiveDocument` and Peek's topic menu write the same event. Nothing
+        is written to what is beneath it; every reader hides that with it.
+      */
+      name: "archive",
+      signs: [KIND_CHANGE],
+      summary: "archive any file by its address \u2014 a Leaf page or a Peek topic included \u2014 with a resolution, or bring it back",
+      usage: "archive <kind:pubkey:d> [--resolution <text>] [--unarchive]",
+      async run(context2, args2) {
+        const address = addressArg(args2, "archive");
+        const archived = !args2.flags.unarchive;
+        const resolution = args2.flags.resolution;
+        if (resolution === true) throw new BadRequest("--resolution takes the text to show, in quotes.");
+        if (!archived && resolution !== void 0) throw new BadRequest("--resolution goes with an archive; bringing a file back takes none.");
+        if (pointerOf(address).kind === KIND_FOLDER2) {
+          throw new BadRequest("A team is archived with `ship archive`, which checks that this identity is one of its owners or admins. Nothing was published.");
+        }
+        const cache = createProjectionCache();
+        const file = await readFile2(context2, address, cache);
+        const title = file.slots.title?.value ?? address;
+        const own2 = Boolean(file.archived);
+        const unchanged = { file: title, address };
+        if (archived && own2) return { unchanged, note: "That file is already archived. Pass --unarchive to bring it back." };
+        if (!archived && !own2) {
+          const above = (await archiveOfFile(context2, address, cache))?.with;
+          return {
+            unchanged,
+            note: above ? `That file is not archived itself; it is hidden with ${await nameOf2(context2, above, cache)}, and is listed again only when that is unarchived. Nothing was published.` : "That file is not archived, so there is nothing to bring back."
+          };
+        }
+        const value = archived ? "true" : "";
+        const note = archived && typeof resolution === "string" ? resolution : void 0;
+        const result = await actOnFile(context2, { address, title }, archiveAction, value, KIND_CHANGE, void 0, changeShape(address, "archived", value), void 0, [], note, "archived");
+        published(result, `${archived ? "archiving" : "unarchiving"} ${title}`);
+        return {
+          changed: { file: title, address, url: await fileLinkOf(context2, address, file.slots.title?.value, file.openUrl) },
+          archived,
+          ...note ? { resolution: note } : {},
+          eventId: result.eventId,
+          note: archived ? "Hidden from its app's lists, with what sits under it. A link still opens it, with the resolution first. Reverse with --unarchive; nothing is deleted." : "Back in the lists, with what was hidden with it \u2014 unless a file above it is archived too, which hides it until that is unarchived."
+        };
+      }
+    },
+    {
+      name: "resolve",
+      signs: [KIND.ASSERTION],
+      summary: "resolve a comment thread on any file by its address, or reopen one, as Resolve and Reopen do in every app",
+      usage: 'resolve <kind:pubkey:d> --thread <comment id|phrase> --note "..." [--reopen]',
+      async run(context2, args2) {
+        const address = addressArg(args2, "resolve");
+        const threadRef = flagValue(args2, "thread");
+        if (!threadRef) throw new BadRequest("resolve needs --thread: a thread's opening comment id, as `file show` prints it, or a phrase from it.");
+        const action = args2.flags.reopen ? "reopened" : "resolved";
+        const note = typeof args2.flags.note === "string" ? args2.flags.note.trim() : "";
+        if (!note) throw new BadRequest(`resolve needs --note: why the thread is ${action}, in words a person can check, such as "Miky agreed this in the session". Nothing was published.`);
+        const cache = createProjectionCache();
+        const file = await readFile2(context2, address, cache);
+        const title = file.slots.title?.value ?? address;
+        const archive = await archiveOfFile(context2, address, cache);
+        if (archive) {
+          const above = archive.with ? `, with ${await nameOf2(context2, archive.with, cache)},` : "";
+          throw new BadRequest(`${title} is archived${above} so its threads can be neither resolved nor reopened. Nothing was published.`);
+        }
+        const { conversations, edits, states } = await readConversation(context2, { address }, cache);
+        if (!conversations.length) throw new BadRequest(`${title} has no comment threads. Nothing was published.`);
+        const ref = threadRef.toLowerCase();
+        const isIdPrefix = /^[0-9a-f]{8,64}$/.test(ref);
+        const reply = isIdPrefix ? conversations.find((thread2) => thread2.replies.some((message) => message.id.startsWith(ref))) : void 0;
+        if (reply) {
+          throw new BadRequest(`That id is a reply in the thread ${reply.root.id} ("${edited(edits, reply.root).body.slice(0, 60)}"). Pass that thread's id. Nothing was published.`);
+        }
+        const thread = findThread(
+          conversations.map((conversation) => ({ id: conversation.root.id, opening: edited(edits, conversation.root).body, conversation })),
+          threadRef
+        ).conversation;
+        if (!thread.root.folder) throw new BadRequest("That thread names no team, so a resolution of it has nowhere to be published. Nothing was published.");
+        const opening = edited(edits, thread.root).body.slice(0, 80);
+        const fileUrl = await fileLinkOf(context2, address, file.slots.title?.value, file.openUrl);
+        const place = placeOn(thread.root, textOf4(file));
+        const current = states[thread.root.id];
+        const isResolved = current?.action === "resolved";
+        if (isResolved === (action === "resolved")) {
+          const by = current ? (await profilesOf(relayQuery(context2), [current.by])).get(current.by)?.name ?? `${current.by.slice(0, 8)}\u2026` : void 0;
+          const when = current ? `${new Date(current.at * 1e3).toUTCString().slice(5, 22)} UTC` : "";
+          return {
+            unchanged: { file: title, url: fileUrl, thread: thread.root.id, opening, ...place },
+            note: isResolved ? `That thread is already resolved, by ${by} on ${when}. Reopening it is a separate request. Nothing was published.` : "That thread is open, so there is nothing to reopen. Nothing was published."
+          };
+        }
+        const now = Date.now();
+        if (current && current.orderMs >= now) {
+          throw new BadRequest(`That thread's last ${current.action === "resolved" ? "resolve" : "reopen"} is dated after now, so a new one would not count yet. Try again in a minute. Nothing was published.`);
+        }
+        if (Buffer.byteLength(note) > MAX_RATIONALE_BYTES) {
+          throw new BadRequest(`--note is longer than a resolution carries (${MAX_RATIONALE_BYTES} bytes). Nothing was published.`);
+        }
+        const event = buildResolution(context2.signer.pubkey, now, {
+          channelUuid: thread.root.folder,
+          targetEventId: thread.root.id,
+          action,
+          rationale: note
+        });
+        const signed = await context2.signer.sign(event);
+        const result = await context2.relay.publish(signed);
+        published(result, `${action === "resolved" ? "resolving" : "reopening"} a thread on ${title}`);
+        return {
+          [action]: { file: title, url: fileUrl, thread: thread.root.id, opening, ...place },
+          note,
+          eventId: result.eventId ?? signed.id
+        };
+      }
+    },
+    initiativesCommand,
+    addToInitiativeCommand
+  ]
+};
+
 // lib/agent/apps/journal.ts
-import { randomUUID } from "node:crypto";
+import { randomUUID as randomUUID2 } from "node:crypto";
 var KIND_HIGHLIGHT2 = 30852;
 var KIND_COMMENT4 = 1111;
 var TYPE = "osnova.highlight";
@@ -31515,7 +32078,7 @@ var journalCommand = {
     }
     const decider = word === "decision" ? by ?? me : void 0;
     const status2 = word === "update" || by ? "accepted" : void 0;
-    const id = randomUUID();
+    const id = randomUUID2();
     const address = `${KIND_HIGHLIGHT2}:${me}:${id}`;
     const head = (ms) => [["a", address], ["O", id], ["K", TYPE], ["h", team.id], ["ts", String(ms)]];
     const root = await context2.signer.sign({
@@ -31704,7 +32267,7 @@ function aboutOf(workspace, reference) {
 }
 
 // lib/agent/apps/ship.ts
-import { randomUUID as randomUUID2 } from "node:crypto";
+import { randomUUID as randomUUID3 } from "node:crypto";
 var NOT_HOME = "it is in no team yet, so it can go only to the team it was started in, or to the Company team";
 var MOVE_REFUSED = {
   "team-archived": "one of the teams is archived",
@@ -32287,7 +32850,7 @@ async function openedWithText(query, state, file) {
     state: { ...state, activity: [...state.activity.filter((change) => change.target !== file.addr), ...opened.activity] }
   };
 }
-async function textAtVersion(context2, file, version2) {
+async function textAtVersion2(context2, file, version2) {
   const [event] = await relayQuery(context2)([{ ids: [version2] }]);
   const first = (name) => event?.tags.find((tag3) => tag3[0] === name)?.[1];
   const inLine = event?.kind === KIND_CHANGE && first("a") === file.addr && (first("O") === void 0 || first("O") === file.addr.split(":").slice(2).join(":")) && first("h") === homeOf(file) && fieldsSetBy(event).some((set) => set.field === TEXT_FIELD);
@@ -32298,7 +32861,7 @@ async function textAtVersion(context2, file, version2) {
 }
 var homeOf = (file) => "contentFolder" in file ? file.contentFolder : file.folder;
 var nounOf3 = (file) => "contentFolder" in file ? "project" : "issue";
-var nameOf2 = (file) => "contentFolder" in file ? `\u201C${file.title}\u201D` : file.ref ?? file.addr;
+var nameOf3 = (file) => "contentFolder" in file ? `\u201C${file.title}\u201D` : file.ref ?? file.addr;
 async function writeAfter(context2, state, file, target, field, value, note, contentFormat) {
   if (!file.heads) return setField(context2, state, target, field, value, note, contentFormat);
   const written = await writeField(context2, state, target, field, value, note, file.heads[field] ?? file.rootId, contentFormat);
@@ -32309,11 +32872,11 @@ async function textBase(context2, file, description, version2, command2) {
   if (description === void 0 || file.version === void 0) return { subject: file };
   if (!version2) {
     throw new BadRequest(
-      `${command2} --description needs --version, as \`ship show\` printed it for ${nameOf2(file)}: a change made on an older text is merged onto what was saved since, never written over it. Nothing was published.`
+      `${command2} --description needs --version, as \`ship show\` printed it for ${nameOf3(file)}: a change made on an older text is merged onto what was saved since, never written over it. Nothing was published.`
     );
   }
   if (version2 === file.version) return { subject: file };
-  const read = await textAtVersion(context2, file, version2);
+  const read = await textAtVersion2(context2, file, version2);
   return { subject: { ...file, description: read.description, descriptionFormat: read.descriptionFormat }, made: version2 };
 }
 async function writeFirstChanges(context2, state, target, rootId, noun, title, writes) {
@@ -32349,14 +32912,14 @@ async function writeEdits(context2, state, file, target, edits, made, plan) {
       if (!result.ok && "asks" in result) {
         throw await textAsks(context2, file.title, result.asks, result.theirs, ordered.slice(1).map((other) => other.field), nounOf3(file));
       }
-      if (!result.ok) throw refused(`${edit.field} on ${nameOf2(file)}`, result.refused, standing);
+      if (!result.ok) throw refused(`${edit.field} on ${nameOf3(file)}`, result.refused, standing);
       applied.push({ ...appliedEdit(edit, result.id), merged: await mergedLine(context2, result) });
     } else {
       const result = await writeAfter(context2, state, file, target, edit.field, edit.value, edit.note, edit.contentFormat);
-      if (!result.ok) throw refused(`${edit.field} on ${nameOf2(file)}`, result.reason, standing);
+      if (!result.ok) throw refused(`${edit.field} on ${nameOf3(file)}`, result.reason, standing);
       applied.push(appliedEdit(edit, result.eventId));
     }
-    if (edit.field === "description") mentioned = await publishMentionAdds(context2, plan, `The description of ${nameOf2(file)}`);
+    if (edit.field === "description") mentioned = await publishMentionAdds(context2, plan, `The description of ${nameOf3(file)}`);
   }
   return { applied, mentioned };
 }
@@ -32554,11 +33117,11 @@ async function archiveFile(context2, args2, command2) {
 }
 async function setDeleted2(context2, state, file, deleted, reason) {
   const folder = homeOf(file);
-  if (!folder) throw new BadRequest(`${nameOf2(file)} names no team, so there is nowhere to write its ${deleted ? "delete" : "restore"}. Nothing was published.`);
+  if (!folder) throw new BadRequest(`${nameOf3(file)} names no team, so there is nowhere to write its ${deleted ? "delete" : "restore"}. Nothing was published.`);
   const target = { addr: file.addr, author: file.author, folder };
   const prev = file.heads?.[DELETED_FIELD3] ?? file.rootId;
   const result = await writeField(context2, state, target, DELETED_FIELD3, deleted ? "true" : "", reason ?? (deleted ? "Delete" : "Restore"), prev);
-  if (!result.ok) throw refused(`${deleted ? "deleting" : "restoring"} ${nameOf2(file)}`, "refused" in result ? result.refused : void 0);
+  if (!result.ok) throw refused(`${deleted ? "deleting" : "restoring"} ${nameOf3(file)}`, "refused" in result ? result.refused : void 0);
   const changed = { ..."ref" in file && file.ref ? { ref: file.ref } : {}, title: file.title, addr: file.addr };
   const keeps = nounOf3(file) === "project" ? "its record, its issues and every change" : "its record, its number, its conversation and every change";
   return deleted ? {
@@ -33202,18 +33765,36 @@ Pass a ref, a title, or the first 8 characters of an id.`);
     {
       name: "comment",
       signs: [KIND_COMMENT],
-      summary: "add a comment to one issue",
-      usage: 'comment <ref> --body "..." [--mention <key|npub|handle>[,\u2026]] [--attach <path>[,\u2026]]',
+      summary: "add a comment to one issue, or to a To-do by its link or address",
+      usage: 'comment <ref | To-do link or address> --body "..." [--mention <key|npub|handle>[,\u2026]] [--attach <path>[,\u2026]]',
       async run(context2, args2) {
         const reference = args2.positional[0];
         if (!reference) throw new BadRequest("comment needs an issue reference.");
         const text2 = flagValue(args2, "body");
         if (!text2) throw new BadRequest("comment needs --body.");
+        let address = addressOfReference(reference);
+        const link = reference.trim();
+        if (!address && /^https?:\/\//i.test(link)) {
+          const found = (await addressesOfUrl(context2, link)).filter((one) => fileIdOfReference(one));
+          if (found.length > 1) throw new BadRequest(`${link} names more than one file, so it names none: ${found.join(", ")}. Nothing was published.`);
+          address = found[0];
+        }
+        const id = fileIdOfReference(address ?? reference);
+        let named = id ?? reference;
+        if (address) {
+          const file = await openByAddress(loadQuery(context2), address);
+          if (file && isTodo(file, file.root)) return commentOnFile(context2, file.address, args2);
+          if (file) named = file.address;
+          if (file && file.root.kind !== KIND2.ISSUE) {
+            const title = file.fields.title?.value ?? file.root.tags.find((t) => t[0] === "set" && t[1] === "title")?.[2] ?? file.address;
+            throw new BadRequest(`\u201C${title}\u201D is a ${typeNameOf(file.address, file)}, not an issue or a To-do. Nothing was published.`);
+          }
+        }
         const mention = flagValue(args2, "mention");
         const mentioned = mention === void 0 ? [] : await mentionedKeys(mention, { relayUrl: context2.relayUrl, members: () => relayMembers(context2) });
         const body = withMentions(text2, mentioned);
         const { state } = await loadWithFolders(context2);
-        const issue2 = findIssue(state.issues, reference);
+        const issue2 = findIssue(state.issues, named);
         await refuseIfArchived(context2, issue2.addr, issue2.archive, state.cache);
         const attach = flagValue(args2, "attach");
         const files = attach === void 0 ? [] : await uploadFiles(context2, attach);
@@ -33574,7 +34155,7 @@ Pass an address to say which.`
           if (holder) throw new BadRequest(`--key ${key} is used by "${holder.title}". Pick another.`);
           if (state.issues.some((issue2) => issue2.ref?.startsWith(`${key}-`))) throw new BadRequest(`--key ${key} is already used by older issues' refs. Pick another.`);
         }
-        const id = randomUUID2();
+        const id = randomUUID3();
         const description = flagValue(args2, "description");
         const body = description ? await describePlacing(context2, "", void 0, description) : void 0;
         const adds = body ? mentionAdds(context2.signer.pubkey, { file: `${KIND2.PROJECT}:${context2.signer.pubkey}:${id}`, folder: team.id, saved: fileText(body.value, body.contentFormat), editedFrom: null, asked }) : NO_MENTIONS;
@@ -33632,7 +34213,7 @@ Pass an address to say which.`
         const project = await findProjectIn(context2, state.projects, projectRef, { writes: true });
         const folder = project.contentFolder;
         if (!folder) throw new BadRequest(`\u201C${project.title}\u201D names no team of its own, so a new issue has nowhere to be filed. Nothing was published.`);
-        const id = randomUUID2();
+        const id = randomUUID3();
         const description = flagValue(args2, "description");
         const body = description ? await describePlacing(context2, "", void 0, description) : void 0;
         const addr2 = `${KIND2.ISSUE}:${context2.signer.pubkey}:${id}`;
@@ -33673,7 +34254,7 @@ var noPeople2 = async () => ({});
 var TOPIC_TREE_KINDS = [KIND_BARE_FILE, KIND_CHANNEL_METADATA];
 async function loadTopics(context2, cache, folderRef, includeArchived = false, query = loadQuery(context2)) {
   const all = await listFolders(query, { recordChannels: false });
-  let level = folderRef ? [findFolder(all, folderRef)] : topLevelFolders(all);
+  let level = folderRef ? [findFolder2(all, folderRef)] : topLevelFolders(all);
   const byId2 = new Map(all.map((folder) => [folder.id, folder]));
   const visited = new Set(level.map((folder) => folder.id));
   const topics = /* @__PURE__ */ new Map();
@@ -33797,7 +34378,7 @@ var TOPIC_BY = {
   label: (topic) => `${topic.title} (in ${topic.folder.name ?? topic.folder.id.slice(0, 8)}, ${topic.address.split(":")[2].slice(0, 8)})`,
   hint: "Pass a topic title, or its id from `peek topics`."
 };
-function findFolder(folders, reference) {
+function findFolder2(folders, reference) {
   return resolveOne(folders, reference, {
     noun: "team",
     exact: (folder) => [folder.id, folder.name ?? ""],
@@ -34034,7 +34615,7 @@ var peekApp = {
         if (!title) throw new BadRequest("create-topic needs --title.");
         const summary = summaryText(flagValue(args2, "summary") ?? "");
         const query = relayQuery(context2);
-        const folder = findFolder(topLevelFolders(await listFolders(loadQuery(context2), { recordChannels: false })), folderRef);
+        const folder = findFolder2(topLevelFolders(await listFolders(loadQuery(context2), { recordChannels: false })), folderRef);
         const channel = folder.channel ?? `${KIND_CHANNEL_METADATA}::${folder.id}`;
         const pointer = pointerOf(channel);
         const creator = await resolveActingManifest(pointer, FOLDER_ACTIONS_ADDRESS, query);
@@ -34099,567 +34680,6 @@ var peekApp = {
         };
       }
     }
-  ]
-};
-
-// lib/agent/apps/file.ts
-import { createHash, randomUUID as randomUUID3 } from "node:crypto";
-var ADDRESS7 = /^\d+:[0-9a-f]{64}:[^\s]+$/;
-var KIND_FOLDER2 = 39e3;
-var appliesTo2 = (action, kind) => (Array.isArray(action.appliesTo) ? action.appliesTo : [action.appliesTo]).includes(String(kind));
-var describeAction = (manifest, kind) => manifest.actions?.find((action) => action.emits?.field === "description" && appliesTo2(action, kind))?.id;
-var commentAction = (manifest, kind) => manifest.actions?.find((action) => action.emits?.kind === KIND.COMMENT && appliesTo2(action, kind))?.id;
-var archiveAction = (manifest, kind) => manifest.actions?.find((action) => action.emits?.field === "archived" && appliesTo2(action, kind))?.id;
-async function nameOf3(context2, address, cache) {
-  if (!ADDRESS7.test(address)) return "its team";
-  const above = await resolveForeignObject(addrToNaddr(address), relayQuery(context2), async () => ({}), void 0, cache).catch(() => void 0);
-  const title = above?.slots.title?.value;
-  return title ? `\u201C${title}\u201D` : address;
-}
-function addressArg(args2, command2) {
-  const address = args2.positional[0];
-  if (!address || !ADDRESS7.test(address)) {
-    throw new BadRequest(`${command2} needs a file's address, kind:pubkey:d, as \`file create\`, \`ship show\` and \`peek topics\` print it.`);
-  }
-  return address;
-}
-async function fileArg(context2, args2, command2) {
-  const link = args2.positional[0];
-  if (!link || !/^https?:\/\//i.test(link)) return addressArg(args2, command2);
-  const found = await addressesOfUrl(context2, link);
-  if (found.length === 1) return found[0];
-  if (found.length > 1) throw new BadRequest(`${link} names more than one file, so it names none: ${found.join(", ")}.`);
-  throw new BadRequest(`${link} is not a link to a file this key can read: no app's manifest declares it, or nothing readable holds its id. Pass the file's address, kind:pubkey:d, instead.`);
-}
-function changeShape(address, field, meant, extra = {}) {
-  return (tags, folder, written) => {
-    const value = written ?? meant;
-    const type = changeTypeOf(address);
-    const expected = { a: address, O: address.split(":").slice(2).join(":"), ...type ? { K: type } : {}, field, value, h: folder, ...extra };
-    const names2 = tags.map((tag3) => tag3[0]);
-    for (const [name, wanted] of Object.entries(expected)) {
-      const found = tags.filter((tag3) => tag3[0] === name);
-      if (found.length !== 1 || found[0][1] !== wanted) return `with ${name} not "${wanted.slice(0, 60)}"`;
-    }
-    const files = JSON.stringify(attachmentsInDocument(value, extra[CONTENT_FORMAT_TAG]).map(imetaTag));
-    if (JSON.stringify(tags.filter((tag3) => tag3[0] === "imeta")) !== files) return `with imeta tags that are not the files its text places`;
-    const stray = names2.find((name) => !(name in expected) && name !== "ts" && name !== "imeta");
-    return stray ? `with a "${stray}" tag a ${field} change does not carry` : void 0;
-  };
-}
-var formatTag = (format) => format ? { [CONTENT_FORMAT_TAG]: format } : {};
-async function readFile2(context2, address, cache) {
-  const file = await resolveForeignObject(addrToNaddr(address), relayQuery(context2), async () => ({}), void 0, cache);
-  if (!file) throw new BadRequest(`Nothing readable at ${address}: no such file, or one in a team this key cannot read.`);
-  return file;
-}
-function textOf4(file) {
-  const body = file.slots.body;
-  return { value: body?.value ?? "", format: body?.format };
-}
-var versionOf = (text2) => createHash("sha256").update(`${text2.format ?? ""}
-${text2.value}`).digest("hex").slice(0, 12);
-var SAVE_ID = /^[0-9a-f]{64}$/;
-var handleOf = (address) => {
-  const pointer = pointerOf(address);
-  return { kind: pointer.kind, pubkey: pointer.pubkey, d: pointer.identifier };
-};
-async function textHead(context2, address) {
-  const query = relayQuery(context2);
-  const handle = handleOf(address);
-  const opened = await openFile(query, handle, { text: true });
-  return opened && (opened.fields[TEXT_FIELD]?.id ?? opened.root.id);
-}
-async function textAtVersion2(context2, address, title, version2) {
-  const [event] = await relayQuery(context2)([{ ids: [version2] }]);
-  const handle = handleOf(address);
-  const first = (name) => event?.tags.find((tag3) => tag3[0] === name)?.[1];
-  const [root] = event?.kind === handle.kind ? await relayQuery(context2)([{ kinds: [handle.kind], authors: [handle.pubkey], "#d": [handle.d], limit: 1 }]) : [];
-  const isRoot = !!root && event?.id === root.id;
-  const inLine = event?.kind === KIND_CHANGE && first("a") === address && (first("O") === void 0 || first("O") === handle.d) && first("h") === await folderOfFile(context2, address) && fieldsSetBy(event).some((set) => set.field === TEXT_FIELD);
-  const text2 = event?.id === version2 && (isRoot || inLine) ? isRoot ? textOf3(event) ?? { value: "" } : textOf3(event) : void 0;
-  if (!text2) throw new BadRequest(`--version ${version2} is not a saved version of the text of ${title}. Pass the \`version\` \`file show\` printed for it. Nothing was published.`);
-  return { value: text2.value, format: text2.format === BLOCK_DOCUMENT_FORMAT ? "blocks" : "marker" };
-}
-function blockLine(block) {
-  const words = inlineTextOf(block).replace(/\s+/g, " ").trim();
-  const line = words || `[${block.type}]`;
-  return line.length > 120 ? `${line.slice(0, 119)}\u2026` : line;
-}
-function placeOn(event, text2) {
-  const anchor2 = resolveCommentAnchor(event, text2.value, text2.format ?? "marker");
-  const quote = event.tags.find((tag3) => tag3[0] === "quote")?.[1];
-  switch (anchor2.state) {
-    case "unanchored":
-      return { on: "the whole file" };
-    case "resolved":
-      return { on: "blocks", blocks: anchor2.blocks.map((block) => ({ id: block.id, text: blockLine(block) })), ...quote ? { quote } : {} };
-    case "reworded":
-      return { on: "blocks, reworded since", blocks: anchor2.blocks.map((block) => ({ id: block.id, text: blockLine(block) })), quoted: anchor2.quote.start };
-    case "detached":
-      return { on: "blocks no longer in the text", blocks: anchor2.ids.map((id) => ({ id })) };
-    case "unaddressable":
-      return { on: "blocks of a text with none", blocks: anchor2.ids.map((id) => ({ id })) };
-  }
-}
-function detachedBy(conversations, before, after) {
-  const now = { value: after, format: "blocks" };
-  return conversations.filter((thread) => {
-    const was = resolveCommentAnchor(thread.root, before.value, before.format ?? "marker").state;
-    return (was === "resolved" || was === "reworded") && resolveCommentAnchor(thread.root, now.value, now.format).state === "detached";
-  });
-}
-function findFolder2(folders, reference) {
-  return resolveOne(folders, reference, {
-    noun: "team",
-    exact: (folder) => [folder.id, folder.name ?? ""],
-    text: (folder) => folder.name ?? "",
-    label: (folder) => `${folder.name ?? "unnamed"} (${folder.id.slice(0, 8)}\u2026)`,
-    hint: "Pass a team name or id."
-  });
-}
-async function creatorOf(context2, channel, type, cache) {
-  const query = relayQuery(context2);
-  const pointer = pointerOf(channel);
-  const folder = await resolveForeignObject(addrToNaddr(channel), query, async () => ({}), void 0, cache);
-  const nouns = /* @__PURE__ */ new Set();
-  const found = /* @__PURE__ */ new Map();
-  for (const offered of folder?.actions ?? []) {
-    if (offered.control !== "form" || !offered.declaredBy) continue;
-    const acting = await resolveActingManifest(pointer, offered.declaredBy.address, query, cache);
-    const action = acting?.manifest.actions?.find((candidate) => candidate.id === offered.id);
-    const kind2 = action?.emits?.kind;
-    if (!acting || kind2 === void 0 || !action?.emits?.listed) continue;
-    const noun = acting.manifest.projections?.[kind2]?.noun;
-    if (!noun) continue;
-    nouns.add(noun);
-    if (noun.toLowerCase() === type.toLowerCase() && !found.has(kind2)) found.set(kind2, { actionId: offered.id, manifest: acting.manifest });
-  }
-  if (found.size === 0) {
-    throw new BadRequest(`No app offers a way to start a "${type}" in this team. The types that can be: ${[...nouns].sort().join(", ") || "none"}. Nothing was published.`);
-  }
-  if (found.size > 1) throw new BadRequest(`More than one kind of file is called "${type}" (${[...found.keys()].join(", ")}), so which one is meant is unclear. Nothing was published.`);
-  const [[kind, creator]] = [...found];
-  return { kind, ...creator };
-}
-async function printedComments(context2, address, cache, text2) {
-  const { conversations, edits, resolved } = await readConversation(context2, { address }, cache);
-  const directory = await profilesOf(
-    relayQuery(context2),
-    conversations.flatMap((thread) => [thread.root, ...thread.replies].map((message) => message.author))
-  );
-  const who3 = (pubkey) => directory.get(pubkey)?.name ?? `${pubkey.slice(0, 8)}\u2026`;
-  return conversations.map((thread) => ({
-    // What `comment --reply` takes.
-    id: thread.root.id,
-    ...placeOn(thread.root, text2),
-    resolved: resolved.has(thread.root.id) || void 0,
-    messages: [thread.root, ...thread.replies].map((message) => ({
-      id: message.id,
-      by: who3(message.author),
-      at: new Date(message.createdAt * 1e3).toISOString(),
-      ...edited(edits, message)
-    }))
-  }));
-}
-var fileApp = {
-  name: "file",
-  summary: "any file by its address, through its own app\u2019s manifest",
-  commands: [
-    {
-      name: "create",
-      // The file's own kind is the manifest's, so it is checked once the action is built.
-      signs: [KIND.FOLDER_COMMAND],
-      summary: "start a file of any app\u2019s type in a team \u2014 a Leaf document included",
-      usage: 'create --folder <name|id> --type <noun> --title "..." [--summary "..."] [--description "..."] [--mention <key|npub|handle>[,\u2026]]',
-      async run(context2, args2) {
-        const folderRef = flagValue(args2, "folder");
-        if (!folderRef) throw new BadRequest("create needs --folder: the team the file goes in.");
-        const type = flagValue(args2, "type");
-        if (!type) throw new BadRequest(`create needs --type, what the file's app calls it: "document" for a Leaf page.`);
-        const title = flagValue(args2, "title");
-        if (!title) throw new BadRequest("create needs --title.");
-        const summary = summaryText(flagValue(args2, "summary") ?? "");
-        const description = flagValue(args2, "description");
-        if (flagValue(args2, "mention") !== void 0 && description === void 0) {
-          throw new BadRequest("--mention goes with --description: it names the people the new text mentions. Nothing was published.");
-        }
-        const asked = await askedToMention(context2, flagValue(args2, "mention"));
-        const query = relayQuery(context2);
-        const folder = findFolder2(await listFolderRecords(query), folderRef);
-        if (!folder.hasState) throw new BadRequest(`${folder.name ?? folder.id} is not a team that lists files, so nothing can be started in it. Nothing was published.`);
-        const channel = folder.channel ?? `${KIND_CHANNEL_METADATA}::${folder.id}`;
-        const { kind, actionId, manifest: creator } = await creatorOf(context2, channel, type, createProjectionCache());
-        const id = randomUUID3();
-        const address = `${kind}:${context2.signer.pubkey}:${id}`;
-        const resolved = await resolveManifest(pointerOf(address), query);
-        if (!resolved?.manifest.actions?.some((action) => action.id === actionId)) {
-          throw new BadRequest(`The app that owns a ${type} declares no "${actionId}" for this key's files. Nothing was published.`);
-        }
-        const route = summary ? summaryRoute(resolved.manifest, actionId, kind) : void 0;
-        if (summary && !route) throw new BadRequest(`A ${type} takes no summary yet, so --summary has nowhere to go. Nothing was published.`);
-        if (description && !describeAction(resolved.manifest, kind)) throw new BadRequest(`A ${type} takes no text, so --description has nowhere to go. Nothing was published.`);
-        const body = description ? await describePlacing(context2, "", void 0, description) : void 0;
-        const adds = body ? mentionAdds(context2.signer.pubkey, { file: address, folder: folder.id, saved: fileText(body.value, body.contentFormat), editedFrom: null, asked }) : NO_MENTIONS;
-        const built = buildActionEvents({
-          manifest: creator,
-          kind: KIND_CHANNEL_METADATA,
-          address: channel,
-          objectAuthor: pointerOf(channel).pubkey,
-          folder: folder.id,
-          actionId,
-          value: { title, ...route === "seed" ? { summary } : {} },
-          newId: id,
-          folderHasState: folder.hasState,
-          pubkey: context2.signer.pubkey,
-          createdAtMs: Date.now()
-        });
-        if (typeof built === "string") throw new BadRequest(built);
-        if (built[0]?.kind !== kind) throw new BadRequest(`Starting a ${type} here would not write one. Nothing was published.`);
-        const stray = built.find((event, i) => i > 0 && event.kind !== KIND.FOLDER_COMMAND);
-        if (stray) throw new BadRequest(`Starting a ${type} here would write a kind:${stray.kind}, which create does not write. Nothing was published.`);
-        const unsignable = refuseUnsignable(
-          { name: "create", summary: "", run: async () => void 0, signs: [kind, ...body || route === "change" ? [KIND_CHANGE] : []] },
-          context2.allowedKinds
-        );
-        if (unsignable) throw new BadRequest(`${unsignable} Nothing was published.`);
-        const [unsignedFile, ...placement] = built;
-        const signed = await context2.signer.sign(unsignedFile);
-        published(await context2.relay.publish(signed), `a new ${type} "${title}"`);
-        for (const unsigned of placement) {
-          const result = await context2.relay.publish(await context2.signer.sign(unsigned));
-          if (!result.ok) {
-            throw new BadRequest(`Created "${title}" (${address}) but ${folder.name ?? folder.id} refused to list it: ${result.reason ?? "no reason given"}`);
-          }
-        }
-        const named = { address, title };
-        const first = { prev: signed.id };
-        if (route === "change") {
-          published(
-            await actOnFile(context2, named, summaryAction, summary, KIND_CHANGE, void 0, changeShape(address, "summary", summary), void 0, [], void 0, "summary", first),
-            `the summary of "${title}" \u2014 the file itself was created, ${address}, without one`
-          );
-        }
-        if (body) {
-          const result = await actOnFile(
-            context2,
-            named,
-            describeAction,
-            body.value,
-            KIND_CHANGE,
-            void 0,
-            changeShape(address, "description", body.value, formatTag(body.contentFormat)),
-            body.contentFormat,
-            [],
-            void 0,
-            TEXT_FIELD,
-            first
-          );
-          published(result, `the text of "${title}" \u2014 the file itself was created, ${address}, without it`);
-        }
-        const mentioned = await publishMentionAdds(context2, adds, `The text of "${title}" (${address})`);
-        const file = await resolveForeignObject(addrToNaddr(address), query, async () => ({}));
-        return {
-          created: { title, type, address, folder: folder.name ?? folder.id, ...summary ? { summary } : {}, url: await fileLinkOf(context2, address, title, file?.openUrl) },
-          eventId: signed.id,
-          ...body?.blocks ? { blocks: body.blocks.added } : {},
-          ...mentioned,
-          ...summaryWarning(summary) ? { note: summaryWarning(summary) } : {}
-        };
-      }
-    },
-    {
-      name: "show",
-      summary: "one file by its address: its text, one chunk per block, and its comments with the block each is on",
-      usage: "show <kind:pubkey:d | app link>",
-      async run(context2, args2) {
-        const address = await fileArg(context2, args2, "show");
-        const cache = createProjectionCache();
-        const [file, folderId, head, initiatives] = await Promise.all([
-          readFile2(context2, address, cache),
-          folderOfFile(context2, address),
-          textHead(context2, address),
-          // A topic's list names any file by its id (SPEC §6.14), so a page or a topic is in initiatives as a project is.
-          printedInitiatives(context2, pointerOf(address).identifier, cache)
-        ]);
-        const text2 = textOf4(file);
-        const [channel] = folderId ? await relayQuery(context2)([{ kinds: [KIND_FOLDER2], "#d": [folderId], limit: 1 }]) : [];
-        const folder = channel ? { name: channel.tags.find((tag3) => tag3[0] === "name")?.[1] } : void 0;
-        return {
-          title: file.slots.title?.value ?? address,
-          summary: file.slots.subtitle?.value,
-          folder: folder?.name ?? folderId,
-          // `file create --folder` takes it, where two Folders can share a name.
-          folderId,
-          address,
-          url: await fileLinkOf(context2, address, file.slots.title?.value, file.openUrl),
-          // The initiatives whose list names it (CLA-1), or "none".
-          initiatives,
-          /*
-            The text as `describe` takes it back: one chunk per block, a blank
-            line apart. `version` is the save that text is (§6.2); pass it to
-            `describe`, so a change saved in between is merged with yours, never
-            overwritten.
-          */
-          format: formatName(text2.format),
-          version: head ?? versionOf(text2),
-          text: descriptionText(text2.value, text2.format),
-          // How each link in it draws — chip, row, card or a link on words — which the text cannot say (WBD-9).
-          links: await printedLinks(context2, text2.value, text2.format),
-          comments: await printedComments(context2, address, cache, text2)
-        };
-      }
-    },
-    {
-      name: "describe",
-      signs: [KIND_CHANGE],
-      summary: "change a file\u2019s text by its address, keeping every block the new text leaves unchanged",
-      usage: 'describe <kind:pubkey:d> --version <from show> --description "..." [--mention <key|npub|handle>[,\u2026]]',
-      async run(context2, args2) {
-        const address = addressArg(args2, "describe");
-        const version2 = flagValue(args2, "version");
-        if (!version2) throw new BadRequest("describe needs --version, as `file show` printed it, so a change saved since you read the text is not overwritten.");
-        const text2 = flagValue(args2, "description");
-        if (text2 === void 0) throw new BadRequest("describe needs --description: the whole text, as `file show` printed it, with your change.");
-        const asked = await askedToMention(context2, flagValue(args2, "mention"));
-        const cache = createProjectionCache();
-        const file = await readFile2(context2, address, cache);
-        const title = file.slots.title?.value ?? address;
-        const head = await textHead(context2, address);
-        if (!head) throw new BadRequest(`The text of ${title} could not be read again just now. Nothing was published.`);
-        let before = textOf4(file);
-        let prev = head;
-        if (SAVE_ID.test(version2)) {
-          if (version2 !== head) {
-            before = await textAtVersion2(context2, address, title, version2);
-            prev = version2;
-          }
-        } else if (versionOf(before) !== version2) {
-          throw new BadRequest(
-            `The text of ${title} changed since you read it (version ${version2}, now ${head}): somebody saved an edit in between. Read it again with \`file show\` and make your change on what it says now. Nothing was published.`
-          );
-        }
-        const next = await describePlacing(context2, before.value, before.format, text2);
-        const folder = await folderOfFile(context2, address);
-        if (!folder) throw new BadRequest(`${title} has no team on the relay, so there is nowhere to write. Nothing was published.`);
-        const adds = mentionAdds(context2.signer.pubkey, { file: address, folder, saved: fileText(next.value, next.contentFormat), editedFrom: fileText(before.value, before.format), asked });
-        const result = await actOnFile(
-          context2,
-          { address, title },
-          describeAction,
-          next.value,
-          KIND_CHANGE,
-          void 0,
-          changeShape(address, "description", next.value, formatTag(next.contentFormat)),
-          next.contentFormat,
-          [],
-          void 0,
-          TEXT_FIELD,
-          { prev }
-        );
-        if (!result.ok && result.written && "asks" in result.written) throw await textAsks(context2, title, result.written.asks, result.written.theirs, [], "file");
-        published(result, `the text of ${title}`);
-        const merged = result.written ? await mergedLine(context2, result.written) : void 0;
-        const mentioned = await publishMentionAdds(context2, adds, `The text of ${title}`);
-        const detached = next.blocks?.removed.length ? detachedBy((await readConversation(context2, { address }, cache)).conversations, before, next.value) : [];
-        return {
-          // The save this one made is the version the next `describe` takes.
-          changed: { file: title, address, url: await fileLinkOf(context2, address, file.slots.title?.value, file.openUrl), version: result.eventId },
-          ...next.blocks ? { blocks: next.blocks } : {},
-          eventId: result.eventId,
-          ...merged ? { merged } : {},
-          ...mentioned,
-          ...detached.length ? {
-            detached: detached.map((thread) => ({ id: thread.root.id, opening: thread.root.body.slice(0, 80) })),
-            note: `${detached.length} comment(s) were on blocks this text removed; they now show as detached.`
-          } : {}
-        };
-      }
-    },
-    {
-      name: "comment",
-      signs: [KIND.COMMENT],
-      summary: "comment on any file by its address, or reply in one of its threads, in that thread\u2019s place",
-      usage: 'comment <kind:pubkey:d> --body "..." [--reply <comment id|phrase>] [--mention <key|npub|handle>[,\u2026]] [--attach <path>[,\u2026]]',
-      async run(context2, args2) {
-        const address = addressArg(args2, "comment");
-        const text2 = flagValue(args2, "body");
-        if (!text2) throw new BadRequest("comment needs --body.");
-        const mention = flagValue(args2, "mention");
-        const mentioned = mention === void 0 ? [] : await mentionedKeys(mention, { relayUrl: context2.relayUrl, members: () => relayMembers(context2) });
-        const body = withMentions(text2, mentioned);
-        const cache = createProjectionCache();
-        const file = await readFile2(context2, address, cache);
-        const title = file.slots.title?.value ?? address;
-        await refuseIfArchived(context2, address, await archiveOfFile(context2, address, cache), cache);
-        const replyRef = flagValue(args2, "reply");
-        let thread;
-        if (replyRef !== void 0) {
-          const { conversations, edits } = await readConversation(context2, { address }, cache);
-          if (!conversations.length) throw new BadRequest(`${title} has no comments to reply to. Nothing was published.`);
-          thread = findThread(
-            conversations.map((conversation) => ({ id: conversation.root.id, opening: edited(edits, conversation.root).body, conversation })),
-            replyRef
-          ).conversation;
-        }
-        const attach = flagValue(args2, "attach");
-        const files = attach === void 0 ? [] : await uploadFiles(context2, attach);
-        const result = await actOnFile(context2, { address, title }, commentAction, body, KIND.COMMENT, thread ? replyToOf(thread.root) : void 0, void 0, void 0, files);
-        published(result, thread ? `a reply on ${title}` : `a comment on ${title}`);
-        return {
-          [thread ? "repliedTo" : "commented"]: {
-            file: title,
-            url: await fileLinkOf(context2, address, file.slots.title?.value, file.openUrl),
-            ...thread ? { comment: thread.root.id, opening: thread.root.body.slice(0, 80), ...placeOn(thread.root, textOf4(file)) } : {}
-          },
-          eventId: result.eventId,
-          ...mentioned.length ? { mentioned } : {},
-          ...files.length ? { attached: files.map((file2) => ({ filename: file2.filename, url: file2.url, x: file2.x })) } : {}
-        };
-      }
-    },
-    {
-      name: "summarize",
-      signs: [KIND_CHANGE],
-      summary: "change any file's summary \u2014 a Leaf page's included \u2014 by its address",
-      usage: 'summarize <kind:pubkey:d> --summary "..."',
-      async run(context2, args2) {
-        const address = args2.positional[0];
-        if (!address || !ADDRESS7.test(address)) {
-          throw new BadRequest("summarize needs a file's address, kind:pubkey:d, as `ship show` and `peek topics` print it.");
-        }
-        const text2 = flagValue(args2, "summary");
-        if (text2 === void 0) throw new BadRequest("summarize needs --summary. An empty one clears it.");
-        const summary = summaryText(text2);
-        const file = await resolveForeignObject(addrToNaddr(address), relayQuery(context2), async () => ({}));
-        const title = file?.slots.title?.value ?? address;
-        const result = await actOnFile(context2, { address, title }, summaryAction, summary, KIND_CHANGE, void 0, changeShape(address, "summary", summary), void 0, [], void 0, "summary");
-        published(result, `the summary of ${title}`);
-        return {
-          changed: { file: title, address, from: file?.slots.subtitle?.value ?? "", to: summary },
-          eventId: result.eventId,
-          ...summaryWarning(summary) ? { note: summaryWarning(summary) } : {}
-        };
-      }
-    },
-    {
-      /*
-        Any file, archived the way its own app's Archive does it (AGE-21): the
-        manifest's action setting `archived`, `true` or empty, in the file's own
-        Folder, the resolution as the change's content (FOL-46) — Leaf's
-        `archiveDocument` and Peek's topic menu write the same event. Nothing
-        is written to what is beneath it; every reader hides that with it.
-      */
-      name: "archive",
-      signs: [KIND_CHANGE],
-      summary: "archive any file by its address \u2014 a Leaf page or a Peek topic included \u2014 with a resolution, or bring it back",
-      usage: "archive <kind:pubkey:d> [--resolution <text>] [--unarchive]",
-      async run(context2, args2) {
-        const address = addressArg(args2, "archive");
-        const archived = !args2.flags.unarchive;
-        const resolution = args2.flags.resolution;
-        if (resolution === true) throw new BadRequest("--resolution takes the text to show, in quotes.");
-        if (!archived && resolution !== void 0) throw new BadRequest("--resolution goes with an archive; bringing a file back takes none.");
-        if (pointerOf(address).kind === KIND_FOLDER2) {
-          throw new BadRequest("A team is archived with `ship archive`, which checks that this identity is one of its owners or admins. Nothing was published.");
-        }
-        const cache = createProjectionCache();
-        const file = await readFile2(context2, address, cache);
-        const title = file.slots.title?.value ?? address;
-        const own2 = Boolean(file.archived);
-        const unchanged = { file: title, address };
-        if (archived && own2) return { unchanged, note: "That file is already archived. Pass --unarchive to bring it back." };
-        if (!archived && !own2) {
-          const above = (await archiveOfFile(context2, address, cache))?.with;
-          return {
-            unchanged,
-            note: above ? `That file is not archived itself; it is hidden with ${await nameOf3(context2, above, cache)}, and is listed again only when that is unarchived. Nothing was published.` : "That file is not archived, so there is nothing to bring back."
-          };
-        }
-        const value = archived ? "true" : "";
-        const note = archived && typeof resolution === "string" ? resolution : void 0;
-        const result = await actOnFile(context2, { address, title }, archiveAction, value, KIND_CHANGE, void 0, changeShape(address, "archived", value), void 0, [], note, "archived");
-        published(result, `${archived ? "archiving" : "unarchiving"} ${title}`);
-        return {
-          changed: { file: title, address, url: await fileLinkOf(context2, address, file.slots.title?.value, file.openUrl) },
-          archived,
-          ...note ? { resolution: note } : {},
-          eventId: result.eventId,
-          note: archived ? "Hidden from its app's lists, with what sits under it. A link still opens it, with the resolution first. Reverse with --unarchive; nothing is deleted." : "Back in the lists, with what was hidden with it \u2014 unless a file above it is archived too, which hides it until that is unarchived."
-        };
-      }
-    },
-    {
-      name: "resolve",
-      signs: [KIND.ASSERTION],
-      summary: "resolve a comment thread on any file by its address, or reopen one, as Resolve and Reopen do in every app",
-      usage: 'resolve <kind:pubkey:d> --thread <comment id|phrase> --note "..." [--reopen]',
-      async run(context2, args2) {
-        const address = addressArg(args2, "resolve");
-        const threadRef = flagValue(args2, "thread");
-        if (!threadRef) throw new BadRequest("resolve needs --thread: a thread's opening comment id, as `file show` prints it, or a phrase from it.");
-        const action = args2.flags.reopen ? "reopened" : "resolved";
-        const note = typeof args2.flags.note === "string" ? args2.flags.note.trim() : "";
-        if (!note) throw new BadRequest(`resolve needs --note: why the thread is ${action}, in words a person can check, such as "Miky agreed this in the session". Nothing was published.`);
-        const cache = createProjectionCache();
-        const file = await readFile2(context2, address, cache);
-        const title = file.slots.title?.value ?? address;
-        const archive = await archiveOfFile(context2, address, cache);
-        if (archive) {
-          const above = archive.with ? `, with ${await nameOf3(context2, archive.with, cache)},` : "";
-          throw new BadRequest(`${title} is archived${above} so its threads can be neither resolved nor reopened. Nothing was published.`);
-        }
-        const { conversations, edits, states } = await readConversation(context2, { address }, cache);
-        if (!conversations.length) throw new BadRequest(`${title} has no comment threads. Nothing was published.`);
-        const ref = threadRef.toLowerCase();
-        const isIdPrefix = /^[0-9a-f]{8,64}$/.test(ref);
-        const reply = isIdPrefix ? conversations.find((thread2) => thread2.replies.some((message) => message.id.startsWith(ref))) : void 0;
-        if (reply) {
-          throw new BadRequest(`That id is a reply in the thread ${reply.root.id} ("${edited(edits, reply.root).body.slice(0, 60)}"). Pass that thread's id. Nothing was published.`);
-        }
-        const thread = findThread(
-          conversations.map((conversation) => ({ id: conversation.root.id, opening: edited(edits, conversation.root).body, conversation })),
-          threadRef
-        ).conversation;
-        if (!thread.root.folder) throw new BadRequest("That thread names no team, so a resolution of it has nowhere to be published. Nothing was published.");
-        const opening = edited(edits, thread.root).body.slice(0, 80);
-        const fileUrl = await fileLinkOf(context2, address, file.slots.title?.value, file.openUrl);
-        const place = placeOn(thread.root, textOf4(file));
-        const current = states[thread.root.id];
-        const isResolved = current?.action === "resolved";
-        if (isResolved === (action === "resolved")) {
-          const by = current ? (await profilesOf(relayQuery(context2), [current.by])).get(current.by)?.name ?? `${current.by.slice(0, 8)}\u2026` : void 0;
-          const when = current ? `${new Date(current.at * 1e3).toUTCString().slice(5, 22)} UTC` : "";
-          return {
-            unchanged: { file: title, url: fileUrl, thread: thread.root.id, opening, ...place },
-            note: isResolved ? `That thread is already resolved, by ${by} on ${when}. Reopening it is a separate request. Nothing was published.` : "That thread is open, so there is nothing to reopen. Nothing was published."
-          };
-        }
-        const now = Date.now();
-        if (current && current.orderMs >= now) {
-          throw new BadRequest(`That thread's last ${current.action === "resolved" ? "resolve" : "reopen"} is dated after now, so a new one would not count yet. Try again in a minute. Nothing was published.`);
-        }
-        if (Buffer.byteLength(note) > MAX_RATIONALE_BYTES) {
-          throw new BadRequest(`--note is longer than a resolution carries (${MAX_RATIONALE_BYTES} bytes). Nothing was published.`);
-        }
-        const event = buildResolution(context2.signer.pubkey, now, {
-          channelUuid: thread.root.folder,
-          targetEventId: thread.root.id,
-          action,
-          rationale: note
-        });
-        const signed = await context2.signer.sign(event);
-        const result = await context2.relay.publish(signed);
-        published(result, `${action === "resolved" ? "resolving" : "reopening"} a thread on ${title}`);
-        return {
-          [action]: { file: title, url: fileUrl, thread: thread.root.id, opening, ...place },
-          note,
-          eventId: result.eventId ?? signed.id
-        };
-      }
-    },
-    initiativesCommand,
-    addToInitiativeCommand
   ]
 };
 
@@ -34840,11 +34860,11 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
     },
     {
       name: "ship_comment",
-      description: "Add a comment to one Estiva Ship issue. The comment appears in the issue's conversation and in Peek, attributed to this agent. " + WRITE_NOTE,
+      description: "Add a comment to one Estiva Ship issue, or to a To-do by its link or address. An issue's comment appears in its conversation in Ship and in Peek; a To-do's under its Comments in Ship; each attributed to this agent. " + WRITE_NOTE,
       inputSchema: {
         type: "object",
         properties: {
-          ref: { type: "string", description: "Display ref, address, or a distinctive fragment of the title." },
+          ref: { type: "string", description: "An issue's display ref, address, or a distinctive fragment of its title; or a To-do's link or address, as `ship_get_issue` lists it under `todos`." },
           body: { type: "string", description: "The comment text." },
           mention: {
             type: "string",
