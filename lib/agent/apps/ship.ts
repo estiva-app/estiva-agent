@@ -47,6 +47,7 @@ import {
 } from './ship-workspace'
 import { convertCommand, isTodo as isTodoForm } from './convert'
 import { headsOf, suggestionsAbout, suggestionsOfOne } from './suggestions'
+import { printedInitiatives } from './initiatives'
 import { journalAndTodos, journalCommand, journalOf } from './journal'
 import { addressOfReference, convertLine, everyChange, fileIdOfReference, hasConvert, openByAddress, openById, showOtherForm } from './converted'
 import { randomUUID } from 'node:crypto'
@@ -1825,6 +1826,8 @@ async function showProject(
   threads?: Promise<Map<string, Conversation[]>>,
 ) {
   const issues = state.issues.filter((issue) => issue.projectAddr === project.addr)
+  // The initiatives it is in, as its page lists them (CLA-1): read beside the rest.
+  const initiatives = printedInitiatives(context, project.id)
   const { directory, historyNote, history, conversation } = await timelineFor(
     context,
     state,
@@ -1852,6 +1855,7 @@ async function showProject(
     status: status(state.vocab.project, project.status),
     lead: who(directory, project.lead),
     author: who(directory, project.author),
+    initiatives: await initiatives,
     archived: archiveSummary(directory, project.archive),
     // SPEC §6.5: off every list and out of search, and still opened by its id.
     ...(project.deleted
@@ -1889,6 +1893,8 @@ async function showIssue(
   readMore?: (addresses: string[]) => Promise<Workspace>,
   threads?: Promise<Map<string, Conversation[]>>,
 ) {
+  // The initiatives it is in, as its page lists them (CLA-1): read beside the rest.
+  const initiatives = printedInitiatives(context, issue.id)
   const { directory, historyNote, history, conversation } = await timelineFor(
     context,
     state,
@@ -1916,6 +1922,7 @@ async function showIssue(
     kind: 'issue' as const,
     ...issueSummary(issue, directory, state.vocab.issue),
     url,
+    initiatives: await initiatives,
     // SPEC §6.5, as a project's: off every list and out of search, still opened by its id, and who deleted it.
     ...(issue.deleted
       ? {

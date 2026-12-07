@@ -243,6 +243,22 @@ as its note — how a Leaf page or a Peek topic is archived, which `ship archive
 does not reach. `--unarchive` brings it back; one hidden only with a file above
 it is said so, with nothing published.
 
+**Initiatives** (CLA-1; an initiative is the apps' word for a topic,
+`kind:30840`). `ship show` and `file show` print `initiatives`: the ones whose
+list names the file (title, address, link), or `"none"`. `file initiatives`
+(MCP `file_initiatives`) lists the ones this key can add a file to, as Ship's
+Add to initiative offers them: `yours`, then `others`, none archived.
+`file add-to-initiative <kind:pubkey:d> <initiative> [--remove]` (MCP
+`file_add_to_initiative`) puts any file — a project, an issue, a Leaf page, a
+Peek topic — in one, or takes it out: the `kind:1851` on the topic setting
+`lists:<file id>`, in the topic's team, following the entry before it (SPEC
+§6.14), the event Ship's Add writes (`setListedInTopic`), built by interop's
+`planListInTopic`. The initiative is named by its title, id prefix or address.
+The relay takes it from anyone in the company in an open team; a private
+team's initiative may refuse, in the relay's words. Ship's project page reads
+its initiatives when it opens, so a page already open shows the change after a
+reload.
+
 **A description saved from Ship's editor is a block document** (§13.3), and
 comments can be anchored to its blocks (§13.6). `show` prints it as text, one
 chunk per block, with `descriptionFormat: "estiva-blocks-1"`; edit that text and

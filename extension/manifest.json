@@ -163,6 +163,14 @@
     {
       "name": "file_archive",
       "description": "Archive any file by its address, or bring it back"
+    },
+    {
+      "name": "file_initiatives",
+      "description": "List the initiatives a file can be added to"
+    },
+    {
+      "name": "file_add_to_initiative",
+      "description": "Put any file in an initiative, or take it out"
     }
   ],
   "keywords": [
