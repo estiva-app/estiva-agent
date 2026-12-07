@@ -55,7 +55,7 @@ import { actOnFile, archiveOfFile, loadQuery, pointerOf, published, refuseIfArch
 import { BadRequest, flagValue, type AgentApp, type AgentContext } from '../cli'
 import { edited, findMessage, findThread, publishEdit, readConversation, replyToOf } from '../conversation'
 import { fileLinkOf } from '../links'
-import { withMentions } from '../mentions'
+import { askedToMention, withMentions } from '../mentions'
 import { profilesOf, type Directory } from '../profiles'
 import { resolveMaybe, resolveOne, type Resolvable } from '../resolve'
 import { summaryAction, summaryRoute, summaryText, summaryWarning } from '../summary'
@@ -347,12 +347,24 @@ export const PEEK_WRITE_NOTE =
 /** One of the owner's actions on a topic: `actOnFile`, which `file summarize` shares. */
 const onTopic = actOnFile
 
-/** The owner's `comment` action on a topic. */
+/**
+ * The message's text and the people `--mention` names (7817b5cf), as `file
+ * comment` and `ship comment` take them: each a hex key, an npub, or a
+ * workspace handle, and each a relay member. The text opens with each one it
+ * does not already name.
+ *
+ * Interop tags every `nostr:npub…` in a comment's body (0.53), so a body that
+ * names somebody `--mention` did not is refused: an npub copied out of
+ * workspace text would notify somebody nobody asked to reach. Settled before
+ * the topic is read, so a refusal publishes nothing and costs no listing.
+ */
+async function mentioning(context: AgentContext, args: Parameters<typeof flagValue>[0], text: string) {
+  const mentioned = await askedToMention(context, flagValue(args, 'mention'))
+  return { body: withMentions(text, mentioned), mentioned }
+}
+
+/** The owner's `comment` action on a topic. `body` is {@link mentioning}'s: a body that skipped it could name anybody. */
 function comment(context: AgentContext, topic: Topic, body: string, replyTo?: { id: string; kind: number; author: string }) {
-  // Interop tags every `nostr:npub…` in a comment's body (0.53), and these verbs
-  // take no `--mention` yet, so a body that names anybody is refused here as
-  // `ship comment` refuses one `--mention` did not name.
-  withMentions(body, [])
   return onTopic(context, topic, () => 'comment', body, KIND.COMMENT, replyTo)
 }
 
@@ -471,32 +483,38 @@ export const peekApp: AgentApp = {
       name: 'say',
       signs: [KIND.COMMENT],
       summary: 'start a new conversation on a topic',
-      usage: 'say <topic> --body "..."',
+      usage: 'say <topic> --body "..." [--mention <key|npub|handle>[,…]]',
       async run(context, args) {
         const reference = args.positional[0]
         if (!reference) throw new BadRequest('say needs a topic — try `peek topics` first.')
-        const body = flagValue(args, 'body')
-        if (!body) throw new BadRequest('say needs --body.')
+        const text = flagValue(args, 'body')
+        if (!text) throw new BadRequest('say needs --body.')
+        const { body, mentioned } = await mentioning(context, args, text)
 
         const topic = await findTopicToWrite(context, createProjectionCache(), reference)
         const result = await comment(context, topic, body)
         published(result, `a comment on ${topic.title}`)
 
-        return { started: { topic: topic.title, url: await linkOf(context, topic) }, eventId: result.eventId }
+        return {
+          started: { topic: topic.title, url: await linkOf(context, topic) },
+          eventId: result.eventId,
+          ...(mentioned.length ? { mentioned } : {}),
+        }
       },
     },
     {
       name: 'reply',
       signs: [KIND.COMMENT],
       summary: 'reply in one conversation on a topic',
-      usage: 'reply <topic> <conversation> --body "..."',
+      usage: 'reply <topic> <conversation> --body "..." [--mention <key|npub|handle>[,…]]',
       async run(context, args) {
         const [topicRef, threadRef] = args.positional
         if (!topicRef || !threadRef) {
           throw new BadRequest('reply needs a topic and a conversation — try `peek topic <title>` first.')
         }
-        const body = flagValue(args, 'body')
-        if (!body) throw new BadRequest('reply needs --body.')
+        const text = flagValue(args, 'body')
+        if (!text) throw new BadRequest('reply needs --body.')
+        const { body, mentioned } = await mentioning(context, args, text)
 
         const cache = createProjectionCache()
         const topic = await findTopicToWrite(context, cache, topicRef)
@@ -522,6 +540,7 @@ export const peekApp: AgentApp = {
         return {
           repliedTo: { topic: topic.title, conversation: thread.id, opening: thread.opening.slice(0, 80), url: await linkOf(context, topic) },
           eventId: result.eventId,
+          ...(mentioned.length ? { mentioned } : {}),
         }
       },
     },

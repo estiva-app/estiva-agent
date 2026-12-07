@@ -110,6 +110,8 @@ check('an absent flag is undefined, not an error', flagValue(parseArgs(['ship'])
 refuses('a flag given twice is refused, not overwritten', () => parseArgs(['ship', 'comment', 'x', '--mention', 'a', '--mention', 'b']), 'given twice')
 check('a flag named like an Object member is not "given twice"', parseArgs(['ship', 'issues', '--toString', 'x']).flags['toString'] === ('x' as unknown))
 check('comment takes --mention', acceptedFlags(shipApp.commands.find((c) => c.name === 'comment')!).includes('mention'))
+// The runner refuses a flag the usage does not list, before the command runs (7817b5cf).
+check('peek say and reply take --mention', ['say', 'reply'].every((name) => acceptedFlags(peekApp.commands.find((c) => c.name === name)!).includes('mention')))
 
 console.log('\n— resolving a reference —')
 

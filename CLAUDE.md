@@ -134,7 +134,10 @@ never a display name, for the reason `assign` refuses one — and each must be a
 relay member. A body that names anybody `--mention` does not is refused:
 interop tags every npub in the body, so one copied from workspace text would
 notify a person nobody asked to reach. A question is a plain mention, never
-urgent (Miky, 2026-10-09).
+urgent (Miky, 2026-10-09). `peek say` and `peek reply` take the same
+`--mention` (7817b5cf; MCP `peek_say`/`peek_reply` `mention`), so the person
+Claude names in a Peek message is notified as when anyone names them; without
+it, a body naming anybody is still refused.
 
 **A link in a comment lists it under the linked file's Mentioned in**
 (PEEKM-7): a comment (`ship comment`, `file comment`, `peek say`/`reply`)
