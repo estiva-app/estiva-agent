@@ -53,6 +53,14 @@ npx tsx scripts/agent.ts ship show PEE-1
 npx tsx scripts/agent.ts ship status 42d82497   # where it is now, in a few lines
 ```
 
+**`ship`, `peek` and `file` are commands of their own** after `npm link` in
+a clone kept at `main` (ANA-1; `docs/claude-desktop-setup.md`): `ship show
+<addr>` is `npx tsx scripts/agent.ts ship show <addr>`, from any directory.
+`file` is the agent only for its own commands (`file show|describe|…`); any
+other `file …` is the system's file(1). A command under the wrong app, `ship
+file show …` or `peek describe …`, is answered in one line naming the right
+one (`unknownCommand` in `lib/agent/cli.ts`).
+
 **Name an issue by its `short` id** — the first eight characters of its `d`,
 printed in every listing and on every write. Any unique prefix of four or more
 characters resolves; one that two issues share is refused with both listed

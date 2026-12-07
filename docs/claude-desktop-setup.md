@@ -201,6 +201,19 @@ npm run probe:agent
 The probe walks the same four hops `estiva_ping` does and prints them. Expect
 four ticks and a count of events.
 
+### The `ship`, `peek` and `file` commands, for Claude Code
+
+```bash
+npm link
+```
+
+in the clone puts `ship`, `peek` and `file` on your path, run from that clone
+with `~/.estiva-agent.env` (ANA-1). `file` shares its name with the system's
+`file`: an agent command (`file show <link>`) goes to the agent, anything else
+(`file photo.png`) to the system's, so nothing you used it for changes.
+`estiva-file` always means the agent. Run it from a clone kept at `main`
+(`ship --update` moves it there), not from one you develop on.
+
 ### Pin the tree the server runs from
 
 ```bash

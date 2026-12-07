@@ -1,0 +1,74 @@
+#!/bin/sh
+# estiva-cli — run the agent CLI from this checkout, with its credentials, from any directory.
+#
+# Installed by `npm link` in this checkout (package.json "bin"), as `ship`, `peek`, `file` and
+# `estiva-file`. The name it was run by is the app:
+#
+#   ship show <addr>    ==  cd <this checkout> && npx tsx scripts/agent.ts ship show <addr>
+#
+# `file` shares its name with the system's file(1) (ANA-1, Miky 2026-12-07): an agent command
+# (`file show …`) goes to the agent, and anything else (`file photo.png`, `file -b x`) to the
+# system's `file`. `estiva-file` always means the agent.
+#
+# Credentials: ~/.estiva-agent.env, or ESTIVA_AGENT_ENV. `<name> --update` moves this checkout to
+# origin/main and reinstalls its dependencies — meant for a checkout kept only for running it.
+set -e
+
+# The agent's `file` commands. scripts/agent-cli.test.ts checks this list against the app's own.
+FILE_COMMANDS="create show describe comment summarize archive resolve initiatives add-to-initiative"
+
+# This script's own path, through the links npm made (no `readlink -f`: older macOS lacks it).
+resolve() {
+  p="$1"
+  while [ -L "$p" ]; do
+    t="$(readlink "$p")"
+    case "$t" in /*) p="$t" ;; *) p="$(dirname "$p")/$t" ;; esac
+  done
+  echo "$(cd "$(dirname "$p")" && pwd -P)/$(basename "$p")"
+}
+self="$(resolve "$0")"
+DIR="$(cd "$(dirname "$self")/.." && pwd)"
+ENVFILE="${ESTIVA_AGENT_ENV:-$HOME/.estiva-agent.env}"
+app="$(basename "$0")"
+
+case "$app" in
+  ship|peek) ;;
+  estiva-file) app=file ;;
+  file)
+    agent=
+    for word in $FILE_COMMANDS; do [ "$1" = "$word" ] && agent=1; done
+    if [ -z "$agent" ] && [ "$1" != "--update" ]; then
+      # Any other `file` on PATH that is not this script.
+      IFS=:
+      for d in $PATH; do
+        [ -n "$d" ] || d=.
+        if [ -x "$d/file" ] && [ "$(resolve "$d/file")" != "$self" ]; then exec "$d/file" "$@"; fi
+      done
+      echo "file: no system file(1) on PATH; the agent's commands are: $FILE_COMMANDS" >&2
+      exit 127
+    fi
+    ;;
+  *) echo "estiva-cli: run it as ship, peek or file, not $app" >&2; exit 64 ;;
+esac
+
+if [ "$1" = "--update" ]; then
+  # Only a checkout kept for running it: never move a branch somebody develops on.
+  branch="$(git -C "$DIR" branch --show-current)"
+  if [ -n "$branch" ] && [ "$branch" != main ]; then
+    echo "$app --update: $DIR is on branch $branch, so it was left as it is. It moves a checkout kept at main, or a detached one." >&2
+    exit 1
+  fi
+  git -C "$DIR" fetch -q origin && git -C "$DIR" checkout -q --detach origin/main \
+    && (cd "$DIR" && npm ci --no-audit --no-fund >/dev/null 2>&1) \
+    && echo "$DIR at $(git -C "$DIR" log --oneline -1)"
+  exit
+fi
+
+# Run from the caller's directory, so a relative path (`--attach shot.png`) means what it says.
+[ -x "$DIR/node_modules/.bin/tsx" ] || { echo "$app: $DIR has no dependencies installed (npm ci there)." >&2; exit 66; }
+if [ -f "$ENVFILE" ]; then
+  set -a; . "$ENVFILE"; set +a
+elif [ -z "$ESTIVA_ID_CLIENT_ID" ]; then
+  echo "$app: no credential: $ENVFILE is missing and ESTIVA_ID_CLIENT_ID is not set." >&2; exit 66
+fi
+exec "$DIR/node_modules/.bin/tsx" --tsconfig "$DIR/tsconfig.json" "$DIR/scripts/agent.ts" "$app" "$@"

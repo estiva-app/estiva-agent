@@ -177,6 +177,31 @@ export function flagValue(args: ParsedArgs, name: string): string | undefined {
   return value
 }
 
+/**
+ * The one line a command the app does not have is answered with.
+ *
+ * A guess usually names the right command under the wrong app: `ship file show
+ * …` or `peek describe …` (21 such guesses, 6–20 Nov; ANA-1). When the guessed
+ * word is another app, or one of another app's commands, the line names the
+ * command to run instead of listing this app's own.
+ */
+export function unknownCommand(apps: AgentApp[], app: AgentApp, words: string[]): string {
+  const [commandName, next] = words
+  if (!commandName) return `"${app.name}" needs a command. Available: ${app.commands.map((c) => c.name).join(', ')}`
+  const named = apps.find((other) => other !== app && other.name === commandName)
+  if (named) {
+    const sub = named.commands.find((c) => c.name === next)
+    return sub
+      ? `"${app.name} ${commandName}" is not a command: run \`${named.name} ${sub.name} …\`.`
+      : `"${app.name} ${commandName}" is not a command: \`${named.name}\` is its own command. Its commands: ${named.commands.map((c) => c.name).join(', ')}`
+  }
+  const owners = apps.filter((other) => other !== app && other.commands.some((c) => c.name === commandName))
+  if (owners.length > 0) {
+    return `"${app.name} ${commandName}" is not a command: run ${owners.map((o) => `\`${o.name} ${commandName} …\``).join(' or ')}.`
+  }
+  return `Unknown command "${app.name} ${commandName}". Available: ${app.commands.map((c) => c.name).join(', ')}`
+}
+
 function usage(apps: AgentApp[]): string {
   const lines = ['Read the Estiva workspace as a service identity.', '']
   for (const app of apps) {
@@ -703,12 +728,7 @@ export async function run(apps: AgentApp[], argv: string[]): Promise<never> {
 
   const command = app.commands.find((candidate) => candidate.name === commandName)
   if (!command) {
-    console.error(
-      commandName
-        ? `Unknown command "${appName} ${commandName}".`
-        : `"${appName}" needs a command.`,
-    )
-    console.error(`Available: ${app.commands.map((c) => c.name).join(', ')}`)
+    console.error(unknownCommand(apps, app, args.positional.slice(1)))
     process.exit(1)
   }
 
