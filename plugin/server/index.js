@@ -31191,8 +31191,12 @@ async function initiativesOf(context2, file, cache) {
   return lines.sort((a, b) => a.title.localeCompare(b.title));
 }
 async function printedInitiatives(context2, file, cache) {
-  const lines = await initiativesOf(context2, file, cache);
-  return lines.length ? lines : "none";
+  try {
+    const lines = await initiativesOf(context2, file, cache);
+    return lines.length ? lines : "none";
+  } catch (error2) {
+    return `not read: ${error2 instanceof Error ? error2.message : String(error2)}`;
+  }
 }
 async function choicesOf(context2, cache) {
   const query = relayQuery(context2);
@@ -31262,10 +31266,12 @@ var addToInitiativeCommand = {
     const file = idOf(address);
     const query = relayQuery(context2);
     const cache = createProjectionCache();
-    await refuseIfArchived(context2, address, await archiveOfFile(context2, address, cache), cache);
     const [object3] = await resolveForeignRoots([address], query, cache);
     if (!object3 || object3.unreachable) throw new BadRequest(`Nothing readable at ${address}: no such file, or one in a team this key cannot read. Nothing was published.`);
     const fileTitle = object3.slots.title?.value;
+    if (await archiveOfFile(context2, address, cache)) {
+      throw new BadRequest(`${fileTitle ?? address} is archived, so it is not put in or taken out of an initiative. Unarchive it first. Nothing was published.`);
+    }
     const current = await initiativesOf(context2, file, cache);
     const target = listed ? resolveOne(await offeredFor(context2, reference, cache), reference, BY_INITIATIVE) : (() => {
       const found = resolveMaybe(current, reference, BY_INITIATIVE);
@@ -31276,11 +31282,10 @@ var addToInitiativeCommand = {
     })();
     if (target.address === address) throw new BadRequest("An initiative cannot list itself. Nothing was published.");
     if ("archived" in target && target.archived) throw new BadRequest(`${target.title} is archived, so its list is read-only. Nothing was published.`);
-    const inIt = current.some((line) => line.address === target.address);
-    if (inIt === listed) {
+    if (listed && current.some((line) => line.address === target.address)) {
       return {
         unchanged: { file: fileTitle ?? address, initiative: target.title },
-        note: listed ? "It is already in that initiative. Nothing was published." : "It is not in that initiative, so there is nothing to take out. Nothing was published.",
+        note: "It is already in that initiative. Nothing was published.",
         initiatives: current.length ? current : "none"
       };
     }
@@ -31308,7 +31313,7 @@ var addToInitiativeCommand = {
     if (!written.ok) throw refused(`${listed ? "putting" : "taking"} ${fileTitle ?? address} ${listed ? "in" : "out of"} ${target.title}`, "refused" in written ? written.refused : void 0);
     const after = await initiativesOf(context2, file, cache);
     return {
-      changed: { file: fileTitle ?? address, address, initiative: target.title, ..."url" in target && target.url ? { url: target.url } : {} },
+      changed: { file: fileTitle ?? address, address, initiative: target.title, url: after.find((line) => line.address === target.address)?.url ?? await fileLinkOf(context2, target.address, target.title) },
       listed,
       eventId: written.id,
       // Read back from the relay: what Ship's and Peek's lists now show.

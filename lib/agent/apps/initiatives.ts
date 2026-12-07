@@ -34,7 +34,7 @@ import {
   type ReadTopic,
 } from '@estiva-app/interop'
 import { KIND_CHANGE } from '@estiva-app/conversation'
-import { archiveOfFile, pointerOf, refuseIfArchived, refused, relayQuery } from '../act-on-file'
+import { archiveOfFile, pointerOf, refused, relayQuery } from '../act-on-file'
 import { BadRequest, type AgentCommand, type AgentContext } from '../cli'
 import { fileLinkOf } from '../links'
 import { resolveMaybe, resolveOne, short } from '../resolve'
@@ -83,10 +83,17 @@ export async function initiativesOf(context: AgentContext, file: string, cache?:
   return lines.sort((a, b) => a.title.localeCompare(b.title))
 }
 
-/** `show`'s line: the initiatives, or "none" said in words, so an empty answer is never read as an unread one. */
-export async function printedInitiatives(context: AgentContext, file: string, cache?: ProjectionCache): Promise<InitiativeLine[] | 'none'> {
-  const lines = await initiativesOf(context, file, cache)
-  return lines.length ? lines : 'none'
+/**
+ * `show`'s line: the initiatives, or "none" said in words, so an empty answer is never read as an unread one.
+ * Never rejects: a read that fails is said in the line, and the rest of `show` still prints.
+ */
+export async function printedInitiatives(context: AgentContext, file: string, cache?: ProjectionCache): Promise<InitiativeLine[] | string> {
+  try {
+    const lines = await initiativesOf(context, file, cache)
+    return lines.length ? lines : 'none'
+  } catch (error) {
+    return `not read: ${error instanceof Error ? error.message : String(error)}`
+  }
 }
 
 /** What Add to initiative offers this key: yours first, then the rest (interop's `addableTopics`, as Ship's picker). */
@@ -182,11 +189,13 @@ export const addToInitiativeCommand: AgentCommand = {
     const query = relayQuery(context)
     const cache = createProjectionCache()
 
-    // Nothing is written on an archived file (PEEKM-8), here or in the apps.
-    await refuseIfArchived(context, address, await archiveOfFile(context, address, cache), cache)
     const [object] = await resolveForeignRoots([address], query, cache)
     if (!object || object.unreachable) throw new BadRequest(`Nothing readable at ${address}: no such file, or one in a team this key cannot read. Nothing was published.`)
     const fileTitle = object.slots.title?.value
+    // Nothing is written about an archived file (PEEKM-8), itself or with a file above it: said for this act, not a comment's.
+    if (await archiveOfFile(context, address, cache)) {
+      throw new BadRequest(`${fileTitle ?? address} is archived, so it is not put in or taken out of an initiative. Unarchive it first. Nothing was published.`)
+    }
 
     const current = await initiativesOf(context, file, cache)
     // Taken out of one it is in; put in one Add to initiative offers.
@@ -202,11 +211,11 @@ export const addToInitiativeCommand: AgentCommand = {
 
     if (target.address === address) throw new BadRequest('An initiative cannot list itself. Nothing was published.')
     if ('archived' in target && target.archived) throw new BadRequest(`${target.title} is archived, so its list is read-only. Nothing was published.`)
-    const inIt = current.some((line) => line.address === target.address)
-    if (inIt === listed) {
+    // A remove names one it is in (resolved from `current`), so only an add can find nothing to do.
+    if (listed && current.some((line) => line.address === target.address)) {
       return {
         unchanged: { file: fileTitle ?? address, initiative: target.title },
-        note: listed ? 'It is already in that initiative. Nothing was published.' : 'It is not in that initiative, so there is nothing to take out. Nothing was published.',
+        note: 'It is already in that initiative. Nothing was published.',
         initiatives: current.length ? current : 'none',
       }
     }
@@ -237,7 +246,7 @@ export const addToInitiativeCommand: AgentCommand = {
 
     const after = await initiativesOf(context, file, cache)
     return {
-      changed: { file: fileTitle ?? address, address, initiative: target.title, ...('url' in target && target.url ? { url: target.url } : {}) },
+      changed: { file: fileTitle ?? address, address, initiative: target.title, url: after.find((line) => line.address === target.address)?.url ?? (await fileLinkOf(context, target.address, target.title)) },
       listed,
       eventId: written.id,
       // Read back from the relay: what Ship's and Peek's lists now show.
