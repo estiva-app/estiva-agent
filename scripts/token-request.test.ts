@@ -5,7 +5,7 @@
  * why: https://github.com/estiva-app/estiva-docs/blob/main/decisions/sign-in-is-plain-oauth.md
  */
 import { SignRefused } from '@estiva-app/identity'
-import { clientCredentialsToken, type CredentialSource } from '../lib/agent/credentials'
+import { clientCredentialsToken, serviceIdentitySigner, type CredentialSource } from '../lib/agent/credentials'
 import { failureLine } from '../lib/agent/cli'
 
 let failures = 0
@@ -87,6 +87,67 @@ console.log('\n— a refusal —')
 {
   const { message } = await exchange(500, 'Something went wrong')
   check("a plain-text 500 keeps the service's own words", message === 'POST /token → 500 Something went wrong', message ?? 'resolved')
+}
+
+console.log('\n— Estiva ID not reachable at all (ANA-5) —')
+{
+  /** The real fetch against `base`: what Node itself says when nothing answers. */
+  const reach = async (base: string) => {
+    try {
+      await clientCredentialsToken({ clientId: 'claude-miky', clientSecret: 's', base })
+      return 'resolved'
+    } catch (error) {
+      return failureLine(error)
+    }
+  }
+  const { createServer } = await import('node:net')
+  const port = await new Promise<number>((resolve) => {
+    const server = createServer().listen(0, '127.0.0.1', () => {
+      const { port } = server.address() as { port: number }
+      server.close(() => resolve(port))
+    })
+  })
+  const closed = await reach(`http://127.0.0.1:${port}`)
+  check(
+    'a refused connection says Estiva ID could not be reached and why, in one line',
+    closed === `Failed: Estiva ID could not be reached at 127.0.0.1:${port} (the connection was refused); check the connection or try again in a minute.`,
+    closed,
+  )
+  // Node's own shape for a name that does not resolve, without asking this machine's resolver.
+  const original = globalThis.fetch
+  const failing = (cause: object) =>
+    (async () => {
+      throw new TypeError('fetch failed', { cause })
+    }) as typeof fetch
+  globalThis.fetch = failing({ code: 'ENOTFOUND', message: 'getaddrinfo ENOTFOUND estiva-id.invalid' })
+  const nowhere = await reach('https://estiva-id.invalid')
+  check(
+    'a name that does not resolve says so, not "fetch failed"',
+    nowhere === 'Failed: Estiva ID could not be reached at estiva-id.invalid (its name does not resolve); check the connection or try again in a minute.',
+    nowhere,
+  )
+  globalThis.fetch = failing({ code: 'CERT_HAS_EXPIRED' })
+  const expired = await reach('https://id.test')
+  check('a refused certificate is not told to check the connection', expired === 'Failed: Estiva ID at https://id.test answered with a certificate this machine refuses (CERT_HAS_EXPIRED).', expired)
+  // Signed in, then Estiva ID drops: a held token's next `/sign` meets the outage (the MCP server's case).
+  globalThis.fetch = (async (input: string | URL | Request) => {
+    if (String(input).endsWith('/token')) {
+      return { ok: true, status: 200, text: async () => JSON.stringify({ access_token: 't', token_type: 'Bearer', pubkey: 'a'.repeat(64), expires_in: 600 }) } as Response
+    }
+    throw new TypeError('fetch failed', { cause: { code: 'ECONNREFUSED' } })
+  }) as typeof fetch
+  const { signer } = await serviceIdentitySigner({ clientId: 'claude-miky', clientSecret: 's', base: 'https://id.test' })
+  const mid = await signer
+    .sign({ kind: 1, created_at: 1, tags: [], content: '', pubkey: signer.pubkey })
+    .then(() => 'resolved', (error: unknown) => failureLine(error))
+  check(
+    'an outage after sign-in says the same line when signing, not "fetch failed"',
+    mid === 'Failed: Estiva ID could not be reached at id.test (the connection was refused); check the connection or try again in a minute.',
+    mid,
+  )
+  globalThis.fetch = original
+  const bad = await reach('id.estiva.app')
+  check('an address with no scheme says the address is wrong, not the network', bad === 'Failed: Estiva ID\'s address "id.estiva.app" is not a URL; it needs to start with https://.', bad)
 }
 
 console.log('\n— a failure after sign-in —')

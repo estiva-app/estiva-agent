@@ -22946,14 +22946,19 @@ async function clientCredentialsToken({
 }) {
   const encode3 = (part) => new URLSearchParams({ p: part }).toString().slice(2);
   const basic = Buffer.from(`${encode3(clientId)}:${encode3(clientSecret)}`).toString("base64");
-  const response = await fetch(`${trimSlashes(base)}/token`, {
-    method: "POST",
-    headers: {
-      "content-type": "application/x-www-form-urlencoded",
-      authorization: `Basic ${basic}`
-    },
-    body: new URLSearchParams({ grant_type: "client_credentials" }).toString()
-  });
+  let response;
+  try {
+    response = await fetch(`${trimSlashes(base)}/token`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/x-www-form-urlencoded",
+        authorization: `Basic ${basic}`
+      },
+      body: new URLSearchParams({ grant_type: "client_credentials" }).toString()
+    });
+  } catch (error2) {
+    throw new Error(unreachable(base, error2), { cause: error2 });
+  }
   const text2 = await response.text();
   if (!response.ok) {
     const unanswered = notAnswered(response.status, text2);
@@ -22995,6 +23000,32 @@ function notAnswered(status2, body) {
   if (isMarkup(body)) return `Something in front of Estiva ID refused the request (${status2}) with a web page, not Estiva ID's own answer.`;
   return void 0;
 }
+var NETWORK_CAUSES = {
+  ECONNREFUSED: "the connection was refused",
+  ECONNRESET: "the connection was cut",
+  ENOTFOUND: "its name does not resolve",
+  EAI_AGAIN: "its name could not be looked up",
+  ETIMEDOUT: "the connection timed out",
+  UND_ERR_CONNECT_TIMEOUT: "the connection timed out",
+  ENETUNREACH: "the network is unreachable",
+  EHOSTUNREACH: "the host is unreachable",
+  UND_ERR_SOCKET: "the connection was cut"
+};
+function unreachable(base, error2) {
+  const cause = error2?.cause;
+  const code = typeof cause?.code === "string" ? cause.code : void 0;
+  if (code === "ERR_INVALID_URL") return `Estiva ID's address "${oneLine(base)}" is not a URL; it needs to start with https://.`;
+  if (code && /CERT|SSL|TLS|SELF_SIGNED/.test(code)) {
+    return `Estiva ID at ${base} answered with a certificate this machine refuses (${code}).`;
+  }
+  let host = base;
+  try {
+    host = new URL(base).host;
+  } catch {
+  }
+  const why = (code && NETWORK_CAUSES[code]) ?? code ?? (typeof cause?.message === "string" && cause.message ? oneLine(cause.message) : void 0) ?? oneLine(error2 instanceof Error ? error2.message : String(error2));
+  return `Estiva ID could not be reached at ${host} (${why}); check the connection or try again in a minute.`;
+}
 function plainFailure(error2) {
   const message = error2 instanceof Error ? error2.message : String(error2);
   const status2 = error2?.status;
@@ -23022,6 +23053,10 @@ async function serviceIdentitySigner(credentials, { onRenew } = {}) {
   let attestation = first.owner_attestation;
   const signer = estivaIdSigner({
     base,
+    // A long-lived MCP server signs on a held token: an outage after sign-in meets `/sign`, not `/token` (ANA-5).
+    fetch: (input, init) => fetch(input, init).catch((error2) => {
+      throw new Error(unreachable(base, error2), { cause: error2 });
+    }),
     pubkey: first.pubkey,
     token: first.access_token,
     /*
@@ -23132,7 +23167,7 @@ import { dirname, join as join2 } from "node:path";
 var plugin_default = {
   name: "estiva",
   description: "Read and act on the Estiva workspace \u2014 Ship issues and Peek topics \u2014 as your own service identity.",
-  version: "0.55.1",
+  version: "0.55.2",
   author: {
     name: "Estiva",
     url: "https://github.com/estiva-app"
@@ -33129,12 +33164,12 @@ async function coverage(query, reachable) {
     if (d) everything.add(`${KIND2.ISSUE}:${event.pubkey}:${d}`);
   }
   for (const issue2 of reachable) everything.add(issue2.addr);
-  const unreachable = everything.size - reachable.length;
+  const unreachable2 = everything.size - reachable.length;
   return {
     reachable: reachable.length,
-    unreachable,
+    unreachable: unreachable2,
     total: everything.size,
-    note: unreachable > 0 ? `${unreachable} issue(s) exist that discovery cannot reach, because the project they belong to no longer resolves. They are invisible to ship.estiva.app too. Do not describe this list as complete.` : void 0
+    note: unreachable2 > 0 ? `${unreachable2} issue(s) exist that discovery cannot reach, because the project they belong to no longer resolves. They are invisible to ship.estiva.app too. Do not describe this list as complete.` : void 0
   };
 }
 var ISSUE_BY = {

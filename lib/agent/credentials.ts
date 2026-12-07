@@ -139,14 +139,19 @@ export async function clientCredentialsToken({
 }: ServiceCredentials): Promise<TokenResponse> {
   const encode = (part: string) => new URLSearchParams({ p: part }).toString().slice(2)
   const basic = Buffer.from(`${encode(clientId)}:${encode(clientSecret)}`).toString('base64')
-  const response = await fetch(`${trimSlashes(base)}/token`, {
-    method: 'POST',
-    headers: {
-      'content-type': 'application/x-www-form-urlencoded',
-      authorization: `Basic ${basic}`,
-    },
-    body: new URLSearchParams({ grant_type: 'client_credentials' }).toString(),
-  })
+  let response: Response
+  try {
+    response = await fetch(`${trimSlashes(base)}/token`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/x-www-form-urlencoded',
+        authorization: `Basic ${basic}`,
+      },
+      body: new URLSearchParams({ grant_type: 'client_credentials' }).toString(),
+    })
+  } catch (error) {
+    throw new Error(unreachable(base, error), { cause: error })
+  }
 
   const text = await response.text()
   if (!response.ok) {
@@ -218,6 +223,46 @@ export function notAnswered(status: number, body: string): string | undefined {
   // waiting will not fix it, and it says nothing about the credential.
   if (isMarkup(body)) return `Something in front of Estiva ID refused the request (${status}) with a web page, not Estiva ID's own answer.`
   return undefined
+}
+
+/** The network causes a request that never reached Estiva ID ends in, in words. */
+const NETWORK_CAUSES: Record<string, string> = {
+  ECONNREFUSED: 'the connection was refused',
+  ECONNRESET: 'the connection was cut',
+  ENOTFOUND: 'its name does not resolve',
+  EAI_AGAIN: 'its name could not be looked up',
+  ETIMEDOUT: 'the connection timed out',
+  UND_ERR_CONNECT_TIMEOUT: 'the connection timed out',
+  ENETUNREACH: 'the network is unreachable',
+  EHOSTUNREACH: 'the host is unreachable',
+  UND_ERR_SOCKET: 'the connection was cut',
+}
+
+/**
+ * The line for a token request that never reached Estiva ID: offline, a name
+ * that does not resolve, a refused connection. Node's fetch says only `fetch
+ * failed` and keeps the reason in `cause` (ANA-5).
+ */
+export function unreachable(base: string, error: unknown): string {
+  const cause = (error as { cause?: { code?: unknown; message?: unknown } } | null)?.cause
+  const code = typeof cause?.code === 'string' ? cause.code : undefined
+  // Not the network: the address itself is wrong, and waiting will not fix it.
+  if (code === 'ERR_INVALID_URL') return `Estiva ID's address "${oneLine(base)}" is not a URL; it needs to start with https://.`
+  if (code && /CERT|SSL|TLS|SELF_SIGNED/.test(code)) {
+    return `Estiva ID at ${base} answered with a certificate this machine refuses (${code}).`
+  }
+  let host = base
+  try {
+    host = new URL(base).host
+  } catch {
+    // keep the base as given
+  }
+  const why =
+    (code && NETWORK_CAUSES[code]) ??
+    code ??
+    (typeof cause?.message === 'string' && cause.message ? oneLine(cause.message) : undefined) ??
+    oneLine(error instanceof Error ? error.message : String(error))
+  return `Estiva ID could not be reached at ${host} (${why}); check the connection or try again in a minute.`
 }
 
 /**
@@ -332,6 +377,11 @@ export async function serviceIdentitySigner(
 
   const signer = estivaIdSigner({
     base,
+    // A long-lived MCP server signs on a held token: an outage after sign-in meets `/sign`, not `/token` (ANA-5).
+    fetch: (input, init) =>
+      fetch(input, init).catch((error: unknown) => {
+        throw new Error(unreachable(base, error), { cause: error })
+      }),
     pubkey: first.pubkey,
     token: first.access_token,
     /*
