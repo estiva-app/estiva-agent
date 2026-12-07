@@ -118,7 +118,8 @@ console.log('— one command, one budget —')
   const relay = agentRelay(fetch, waits)
   await relay.query([{ kinds: [1] }])
   const failed = await relay.publish(EVENT).then(() => undefined, (error: unknown) => error)
-  check('the second wait fails at once instead of outlasting the command', waits.length === 1 && asked.length === 3 && failureLine(failed).includes('30 s'), failureLine(failed))
+  check('the second wait fails at once instead of outlasting the command', waits.length === 1 && asked.length === 3 && failureLine(failed).includes('30 s more'), failureLine(failed))
+  check('and says how long the command already waited', /already waited 5\d s of the 70 s/.test(failureLine(failed)), failureLine(failed))
 }
 {
   // Eight reads refused together, as a paged read sends them: one wait, one line.

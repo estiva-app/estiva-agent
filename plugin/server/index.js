@@ -23132,7 +23132,7 @@ import { dirname, join as join2 } from "node:path";
 var plugin_default = {
   name: "estiva",
   description: "Read and act on the Estiva workspace \u2014 Ship issues and Peek topics \u2014 as your own service identity.",
-  version: "0.55.0",
+  version: "0.55.1",
   author: {
     name: "Estiva",
     url: "https://github.com/estiva-app"
@@ -23191,9 +23191,11 @@ var RATE_LIMIT_WAIT_MS = 7e4;
 var UNNAMED_WAIT_MS = 5e3;
 var RATE_LIMITED = /rate-limited:[^\n]*/;
 var RateLimitTooLong = class extends Error {
-  constructor(waitMs, capMs = RATE_LIMIT_WAIT_MS) {
+  constructor(waitMs, capMs = RATE_LIMIT_WAIT_MS, waitedMs = 0) {
+    const asks = `The relay's rate limit asks for a wait of ${Math.ceil(waitMs / 1e3)} s`;
+    const cap = `${Math.round(capMs / 1e3)} s`;
     super(
-      `The relay's rate limit asks for a wait of ${Math.ceil(waitMs / 1e3)} s, longer than the agent waits in one command (${Math.round(capMs / 1e3)} s): run it again after that.`
+      waitedMs > 0 ? `${asks} more, and this command has already waited ${Math.round(waitedMs / 1e3)} s of the ${cap} the agent waits in one: run it again after that.` : `${asks}, longer than the agent waits in one command (${cap}): run it again after that.`
     );
     this.waitMs = waitMs;
     this.name = "RateLimitTooLong";
@@ -23244,7 +23246,7 @@ var AgentRelay = class extends Relay {
   async waitOut(refusal) {
     if (this.pending) return this.pending;
     const named = rateLimitHintMs(refusal) ?? UNNAMED_WAIT_MS;
-    if (this.waited + named > this.waitCapMs) throw new RateLimitTooLong(named, this.waitCapMs);
+    if (this.waited + named > this.waitCapMs) throw new RateLimitTooLong(named, this.waitCapMs, this.waited);
     const wait = Math.min(named + Math.random() * 1e3, this.waitCapMs - this.waited);
     this.waited += wait;
     this.onWait(wait);

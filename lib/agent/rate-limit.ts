@@ -47,10 +47,15 @@ export class RateLimitTooLong extends Error {
   constructor(
     readonly waitMs: number,
     capMs = RATE_LIMIT_WAIT_MS,
+    waitedMs = 0,
   ) {
+    const asks = `The relay's rate limit asks for a wait of ${Math.ceil(waitMs / 1_000)} s`
+    const cap = `${Math.round(capMs / 1_000)} s`
+    // Said apart, as the live check on 7 Dec showed: "51 s, longer than … 70 s" read as wrong.
     super(
-      `The relay's rate limit asks for a wait of ${Math.ceil(waitMs / 1_000)} s, longer than the agent waits ` +
-        `in one command (${Math.round(capMs / 1_000)} s): run it again after that.`,
+      waitedMs > 0
+        ? `${asks} more, and this command has already waited ${Math.round(waitedMs / 1_000)} s of the ${cap} the agent waits in one: run it again after that.`
+        : `${asks}, longer than the agent waits in one command (${cap}): run it again after that.`,
     )
     this.name = 'RateLimitTooLong'
   }
@@ -118,7 +123,7 @@ export class AgentRelay extends Relay {
   private async waitOut(refusal: string): Promise<void> {
     if (this.pending) return this.pending
     const named = rateLimitHintMs(refusal) ?? UNNAMED_WAIT_MS
-    if (this.waited + named > this.waitCapMs) throw new RateLimitTooLong(named, this.waitCapMs)
+    if (this.waited + named > this.waitCapMs) throw new RateLimitTooLong(named, this.waitCapMs, this.waited)
     // A jitter, so calls told the same seconds do not all come back at the same instant.
     const wait = Math.min(named + Math.random() * 1_000, this.waitCapMs - this.waited)
     this.waited += wait
