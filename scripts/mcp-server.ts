@@ -274,7 +274,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
         properties: {
           ref: {
             type: 'string',
-            description: 'Display ref, project name, address, or a distinctive fragment of a title.',
+            description: 'Display ref, short id, project name, address, its Ship or Peek link, or a distinctive fragment of a title.',
           },
           history: {
             type: 'boolean',
@@ -803,7 +803,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
       inputSchema: {
         type: 'object',
         properties: {
-          address: { type: 'string', description: "The file's address, `kind:pubkey:d`." },
+          address: { type: 'string', description: "The file's address, `kind:pubkey:d`, or its link (a Leaf, Peek or Ship link)." },
           summary: { type: 'string', description: `${SUMMARY_NOTE.replace('Optional. ', '')} An empty string clears it.` },
         },
         required: ['address', 'summary'],
@@ -849,7 +849,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
       inputSchema: {
         type: 'object',
         properties: {
-          address: { type: 'string', description: "The file's address, `kind:pubkey:d`." },
+          address: { type: 'string', description: "The file's address, `kind:pubkey:d`, or its link (a Leaf, Peek or Ship link)." },
           version: { type: 'string', description: '`version` from `file_show`.' },
           description: { type: 'string', description: 'The whole new text.' },
           mention: MENTION_PROPERTY,
@@ -866,7 +866,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
       inputSchema: {
         type: 'object',
         properties: {
-          address: { type: 'string', description: "The file's address, `kind:pubkey:d`." },
+          address: { type: 'string', description: "The file's address, `kind:pubkey:d`, or its link (a Leaf, Peek or Ship link)." },
           body: { type: 'string' },
           reply: { type: 'string', description: "Optional. The `id` of a thread's opening comment, from `file_show`." },
           mention: { type: 'string', description: 'Optional. Who it asks, comma-separated: hex keys, npubs or handles such as "miky", never a display name.' },
@@ -883,7 +883,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
       inputSchema: {
         type: 'object',
         properties: {
-          address: { type: 'string', description: "The file's address, `kind:pubkey:d`." },
+          address: { type: 'string', description: "The file's address, `kind:pubkey:d`, or its link (a Leaf, Peek or Ship link)." },
           resolution: { type: 'string', description: 'Optional. What happened to it, in a sentence or two — shown first when somebody opens it. Not with `unarchive`.' },
           unarchive: { type: 'boolean', description: 'Optional. Bring an archived file back instead.' },
         },
@@ -899,7 +899,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
       inputSchema: {
         type: 'object',
         properties: {
-          address: { type: 'string', description: "The file's address, `kind:pubkey:d`." },
+          address: { type: 'string', description: "The file's address, `kind:pubkey:d`, or its link (a Leaf, Peek or Ship link)." },
           thread: { type: 'string', description: "The `id` of the thread's opening comment, from `file_show`, or a distinctive phrase from it. Not a reply's id." },
           reopen: { type: 'boolean', description: 'Optional. Reopen a resolved thread instead.' },
           note: { type: 'string', description: 'Why it is resolved or reopened, in words a person can check ("Miky agreed this in the session"). Shown beside it in every app.' },
@@ -922,7 +922,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
       inputSchema: {
         type: 'object',
         properties: {
-          address: { type: 'string', description: "The file's address, `kind:pubkey:d`, as `ship_get_issue`, `file_show` and `peek_list_topics` print it." },
+          address: { type: 'string', description: "The file's address, `kind:pubkey:d`, as `ship_get_issue`, `file_show` and `peek_list_topics` print it, or its link." },
           initiative: { type: 'string', description: "The initiative: its title, the first 8 characters of its id, or its address, from `file_initiatives` (or, to remove, from the file's `initiatives`)." },
           remove: { type: 'boolean', description: 'Optional. Take the file out of the initiative instead.' },
         },

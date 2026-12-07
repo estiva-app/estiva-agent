@@ -405,12 +405,15 @@ with the title again as a heading. Claude Desktop and the plugin reach them as
 `file_show`, `file_create`, `file_describe` and `file_comment` (e0e3e907),
 and `file archive` as `file_archive` (AGE-21).
 
-- **`show`** takes the file's link as well as its address — a Leaf
+- **Every command that takes a file takes its link** (ANA-2): `file show`,
+  `describe`, `comment`, `summarize`, `archive`, `resolve`, `add-to-initiative`
+  (and their MCP tools' `address`), and `ship show` — a Leaf
   `/document/<slug>-<d>` link, or any app's, read as `links` reads one: the
   host and type against the published manifests' `urls` (§7.7,
-  `addressesOfUrl` in `lib/agent/links.ts`), so no app's route is known here.
-  A link no manifest declares, or one nothing readable holds, is refused. It
-  prints the file's Folder too. `show` prints the text one chunk per block, exactly as `describe` takes
+  `fileOfLink` in `lib/agent/links.ts`), so no app's route is known here.
+  A link no manifest declares, one nothing readable holds, or one two authors
+  hold is refused in one line, with nothing published. A Peek message's link
+  names no file. `show` prints the file's Folder too, and prints the text one chunk per block, exactly as `describe` takes
   it back (the same round-trip as `ship edit-*`), and every comment thread with
   the blocks it is on, by id and first words, or `blocks no longer in the
   text` when they were deleted — never as a remark about the whole file.

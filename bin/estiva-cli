@@ -38,11 +38,14 @@ case "$app" in
     agent=
     for word in $FILE_COMMANDS; do [ "$1" = "$word" ] && agent=1; done
     if [ -z "$agent" ] && [ "$1" != "--update" ]; then
-      # Any other `file` on PATH that is not this script.
+      # Any other `file` on PATH that is not this script, nor another checkout's copy of it:
+      # two copies would hand the call to each other for ever (ANA-2).
       IFS=:
       for d in $PATH; do
         [ -n "$d" ] || d=.
-        if [ -x "$d/file" ] && [ "$(resolve "$d/file")" != "$self" ]; then exec "$d/file" "$@"; fi
+        if [ -x "$d/file" ]; then
+          case "$(resolve "$d/file")" in */bin/estiva-cli) ;; *) exec "$d/file" "$@" ;; esac
+        fi
       done
       echo "file: no system file(1) on PATH; the agent's commands are: $FILE_COMMANDS" >&2
       exit 127

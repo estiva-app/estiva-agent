@@ -243,6 +243,21 @@ export async function addressesOfUrl(context: Pick<AgentContext, 'relay'>, url: 
   return found.length >= limit && names.length === 1 ? [] : names
 }
 
+/**
+ * The one file an app link names, as `kind:pubkey:d`, or a one-line refusal (ANA-2): what every
+ * command that takes a file does with a link pasted in place of its address.
+ */
+export async function fileOfLink(context: Pick<AgentContext, 'relay'>, link: string): Promise<string> {
+  const found = await addressesOfUrl(context, link)
+  if (found.length === 1) return found[0]
+  // A file's id names one file; two authors holding it names none, as `links` reads it.
+  if (found.length > 1) throw new BadRequest(`${link} names more than one file, so it names none: ${found.join(', ')}.`)
+  throw new BadRequest(`${link} is not a link to a file this key can read: no app's manifest declares it, or nothing readable holds its id. Pass the file's address, kind:pubkey:d, instead.`)
+}
+
+/** Whether a command's argument is a link rather than an address. */
+export const isLink = (value: string | undefined): value is string => Boolean(value && /^https?:\/\//i.test(value.trim()))
+
 /** A block as one line of words, for saying where a link is. */
 function firstWords(block: RenderBlock): string {
   const words = (block.inline ?? []).map((run) => run.text).join('').replace(/\s+/g, ' ').trim()

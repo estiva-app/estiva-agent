@@ -18,7 +18,7 @@ import { describePlacing, placeFiles, uploadFiles, type PlacedFiles } from '../a
 import { BadRequest, flagValue, type AgentApp, type AgentContext, type ParsedArgs } from '../cli'
 import { edited, findMessage, publishEdit } from '../conversation'
 import { describe, descriptionText, formatName } from '../descriptions'
-import { addressesOfUrl, commentLinkTags, fileLinkOf, printedLinks } from '../links'
+import { addressesOfUrl, commentLinkTags, fileLinkOf, fileOfLink, isLink, printedLinks } from '../links'
 import { askedToMention, fileText, mentionAdds, mentionedKeys, NO_MENTIONS, publishMentionAdds, relayMembers, withMentions } from '../mentions'
 import { profilesOf, type Directory } from '../profiles'
 import { resolveMaybe, resolveOne, short } from '../resolve'
@@ -2572,6 +2572,9 @@ export const shipApp: AgentApp = {
             const listed = [...projects.map((project) => `  project ${PROJECT_BY.label(project)}`), ...issues.map((issue) => `  issue   ${ISSUE_BY.label(issue)}`)]
             throw new BadRequest(`"${reference}" is in the words of ${listed.length} files:\n${listed.slice(0, 8).join('\n')}\nPass a ref, a title, or the first 8 characters of an id.`)
           }
+          // A link to another app's file (ANA-2) is `file show`'s, which opens any file.
+          if (isLink(reference) && address) throw new BadRequest(`${reference.trim()} is a file but not an issue or project: \`file show\` opens it.`)
+          if (isLink(reference)) await fileOfLink(context, reference.trim())
           throw new BadRequest(`No issue or project matches "${reference}".`)
         }
 
