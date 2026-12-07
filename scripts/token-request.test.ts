@@ -4,7 +4,9 @@
  * dropping its own JSON format, so a JSON request would stop working.
  * why: https://github.com/estiva-app/estiva-docs/blob/main/decisions/sign-in-is-plain-oauth.md
  */
-import { clientCredentialsToken } from '../lib/agent/credentials'
+import { SignRefused } from '@estiva-app/identity'
+import { clientCredentialsToken, plainFailure, type CredentialSource } from '../lib/agent/credentials'
+import { failureLine } from '../lib/agent/cli'
 
 let failures = 0
 function check(label: string, condition: boolean, detail = '') {
@@ -13,17 +15,23 @@ function check(label: string, condition: boolean, detail = '') {
 }
 
 /** One token request against a service answering `status` with `payload`: what was sent, and the error's message. */
-async function exchange(status: number, payload: unknown, clientSecret = 's', base = 'http://id.test') {
+async function exchange(
+  status: number,
+  payload: unknown,
+  clientSecret = 's',
+  base = 'http://id.test',
+  source?: CredentialSource,
+) {
   const calls: { url: string; headers: Record<string, string>; body: string }[] = []
   const original = globalThis.fetch
   globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
     const headers: Record<string, string> = {}
     for (const [k, v] of Object.entries((init?.headers ?? {}) as Record<string, string>)) headers[k.toLowerCase()] = v
     calls.push({ url: String(input), headers, body: String(init?.body ?? '') })
-    return { ok: status < 400, status, text: async () => JSON.stringify(payload) } as Response
+    return { ok: status < 400, status, text: async () => (typeof payload === 'string' ? payload : JSON.stringify(payload)) } as Response
   }) as typeof fetch
   try {
-    await clientCredentialsToken({ clientId: 'claude-miky', clientSecret, base })
+    await clientCredentialsToken({ clientId: 'claude-miky', clientSecret, base, source })
     return { calls, message: null }
   } catch (error) {
     return { calls, message: (error as Error).message }
@@ -50,9 +58,54 @@ console.log('— the request —')
 
 console.log('\n— a refusal —')
 {
-  const { message } = await exchange(401, { error: 'invalid_client', error_description: 'Unknown or disabled app' })
+  const source: CredentialSource = { from: 'file', file: '/home/x/.estiva-agent.env', fileState: 'read' }
+  const { message } = await exchange(401, { error: 'invalid_client', error_description: 'Unknown or disabled app' }, 'wrong', 'http://id.test', source)
   // `doctor` tells a rotated secret apart by this word.
-  check('a rotated secret still says invalid_client', message === 'POST /token → 401 invalid_client: Unknown or disabled app', message ?? 'resolved')
+  check(
+    'a wrong secret prints one line naming the credential and where it was read, still saying invalid_client',
+    message ===
+      'Estiva ID refused the credential claude-miky from /home/x/.estiva-agent.env (invalid_client): its secret is wrong or was re-issued, and the current one belongs there.',
+    message ?? 'resolved',
+  )
+  const fromEnv = await exchange(401, { error: 'invalid_client' }, 'wrong', 'http://id.test', { ...source, from: 'environment' })
+  check('a secret from the environment says so', fromEnv.message?.includes('from the environment variable ESTIVA_ID_CLIENT_SECRET (invalid_client)') === true, fromEnv.message ?? 'resolved')
+}
+{
+  // What 17 Nov – 5 Dec printed: Cloudflare's page in front of Estiva ID (ANA-3).
+  const page = '<!doctype html>\n<!--[if lt IE 7]> <html class="no-js ie6 oldie" lang="en-US"> <![endif]-->\n<head><title>Origin is unreachable</title></head>'
+  const { message } = await exchange(530, page)
+  check('a proxy page reads as Estiva ID not answering, with no markup', message === 'Estiva ID did not answer (530); try again in a minute.', message ?? 'resolved')
+  check('and prints as one line', failureLine(new Error(message ?? '')) === 'Failed: Estiva ID did not answer (530); try again in a minute.')
+  const empty = await exchange(502, '')
+  check('an empty 502 is not answering too', empty.message === 'Estiva ID did not answer (502); try again in a minute.', empty.message ?? 'resolved')
+}
+{
+  const { message } = await exchange(500, 'Something went wrong')
+  check("a plain-text 500 keeps the service's own words", message === 'POST /token → 500 Something went wrong', message ?? 'resolved')
+}
+
+console.log('\n— a failure after sign-in —')
+{
+  const refused = new SignRefused(530, 'Estiva ID refused to sign kind:27235 — <!DOCTYPE html>\n<html lang="en-US"><head>')
+  check('a /sign refused with a proxy page reads as Estiva ID not answering', failureLine(refused) === 'Failed: Estiva ID did not answer (530); try again in a minute.', failureLine(refused))
+  const words = new SignRefused(403, 'Estiva ID refused to sign kind:9 — kind not allowed')
+  check("a /sign refusal in the service's words is kept", failureLine(words) === 'Failed: Estiva ID refused to sign kind:9 — kind not allowed', failureLine(words))
+}
+{
+  const skew = new Error('relay 401: NIP-98 auth failed: event timestamp outside ±60s window (delta: 68s)')
+  check(
+    'a clock-skew refusal says how far off and what to do',
+    plainFailure(skew) ===
+      "The relay refused a sign-in signed 68 s off its clock (it allows 60 s): this machine's clock is wrong, or signing waited behind a burst of calls; run it again, and if it repeats, set the clock.",
+    plainFailure(skew),
+  )
+  const bare = new Error('relay 401: auth event timestamp outside ±60s window')
+  check('the wording without a delta still reads as the clock', plainFailure(bare).startsWith('The relay refused a sign-in signed off its clock (it allows 60 s)'), plainFailure(bare))
+}
+{
+  const other = new Error('GET https://relay.test/x → 502 <html><body>Bad gateway</body></html>')
+  const line = plainFailure(other)
+  check('any other failure carrying a page is cut before the markup', !line.includes('<') && line.startsWith('GET https://relay.test/x → 502'), line)
 }
 {
   // A 500 still comes back in the service's own shape.

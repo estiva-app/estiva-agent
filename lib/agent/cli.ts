@@ -24,7 +24,7 @@ import { readFileSync, statSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { Relay, RELAY_BUSY_MESSAGE, RelayBusyError } from '@estiva-app/protocol'
-import { clientCredentialsToken, loadCredentials, serviceIdentitySigner } from './credentials'
+import { clientCredentialsToken, loadCredentials, plainFailure, serviceIdentitySigner } from './credentials'
 import { refuseOutdated } from './minimum-version'
 
 /** What every command is handed. Deliberately free of app concepts. */
@@ -139,8 +139,9 @@ export class BadRequest extends Error {
 
 /** The line a failed command prints: a BadRequest as written, anything else as `Failed: …`. */
 export function failureLine(error: unknown): string {
-  const message = error instanceof Error ? error.message : String(error)
-  return error instanceof BadRequest ? message : `Failed: ${message}`
+  if (error instanceof BadRequest) return error.message
+  // One line, with no web page's markup in it, whatever the failure carried (ANA-3).
+  return `Failed: ${plainFailure(error)}`
 }
 
 export function parseArgs(argv: string[]): ParsedArgs {

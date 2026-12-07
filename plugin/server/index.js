@@ -22941,7 +22941,8 @@ var trimSlashes = (url) => url.replace(/\/+$/, "");
 async function clientCredentialsToken({
   clientId,
   clientSecret,
-  base = DEFAULT_ID_BASE
+  base = DEFAULT_ID_BASE,
+  source
 }) {
   const encode3 = (part) => new URLSearchParams({ p: part }).toString().slice(2);
   const basic = Buffer.from(`${encode3(clientId)}:${encode3(clientSecret)}`).toString("base64");
@@ -22955,17 +22956,64 @@ async function clientCredentialsToken({
   });
   const text2 = await response.text();
   if (!response.ok) {
-    let detail = text2.slice(0, 200);
+    const unanswered = notAnswered(response.status, text2);
+    if (unanswered) throw new Error(unanswered);
+    let detail = oneLine(text2);
+    let code;
     try {
       const body = JSON.parse(text2);
-      if (typeof body.error === "string")
+      if (typeof body.error === "string") {
+        code = body.error;
         detail = [body.error, body.error_description].filter(Boolean).join(": ");
-      else detail = body.error?.message ?? detail;
+      } else detail = body.error?.message ?? detail;
     } catch {
+    }
+    if (code === "invalid_client") {
+      throw new Error(
+        `Estiva ID refused the credential ${clientId}${source ? ` from ${describeSource(source)}` : ""} (invalid_client): its secret is wrong or was re-issued, and the current one belongs there.`
+      );
     }
     throw new Error(`POST /token \u2192 ${response.status} ${detail}`);
   }
   return JSON.parse(text2);
+}
+function describeSource(source) {
+  if (source.from === "environment") return "the environment variable ESTIVA_ID_CLIENT_SECRET";
+  if (source.from === "mixed") return `the environment and ${source.file}`;
+  return source.file;
+}
+function oneLine(text2) {
+  return text2.replace(/\s+/g, " ").trim().slice(0, 200);
+}
+function isMarkup(text2) {
+  return /^\s*(<!doctype html|<html|<!--|<\?xml|<head|<body)/i.test(text2);
+}
+function notAnswered(status2, body) {
+  const proxy = status2 === 502 || status2 === 503 || status2 === 504 || status2 >= 520 && status2 <= 530;
+  if (isMarkup(body) || proxy && !body.trim().startsWith("{") || status2 >= 500 && !body.trim()) {
+    return `Estiva ID did not answer (${status2}); try again in a minute.`;
+  }
+  return void 0;
+}
+function plainFailure(error2) {
+  const message = error2 instanceof Error ? error2.message : String(error2);
+  const status2 = error2?.status;
+  if (error2 instanceof Error && error2.name === "SignRefused" && typeof status2 === "number") {
+    const reason = message.split(" \u2014 ").slice(1).join(" \u2014 ");
+    const unanswered = notAnswered(status2, reason);
+    if (unanswered) return unanswered;
+  }
+  const skew = /timestamp outside ±(\d+)s window(?: \(delta: (-?\d+)s\))?/.exec(message);
+  if (skew) {
+    const off = skew[2] === void 0 ? "off" : `${Math.abs(Number(skew[2]))} s off`;
+    return `The relay refused a sign-in signed ${off} its clock (it allows ${skew[1]} s): this machine's clock is wrong, or signing waited behind a burst of calls; run it again, and if it repeats, set the clock.`;
+  }
+  const markup = /<(!doctype html|html|!--|head|body)\b/i.exec(message);
+  if (markup) {
+    const before = message.slice(0, markup.index).replace(/[\s—:-]+$/, "");
+    return `${before} (a web page, not the service's own error)`;
+  }
+  return message.replace(/\s*\n\s*/g, " ");
 }
 var AUTH_TAG_HEADER = "x-auth-tag";
 async function serviceIdentitySigner(credentials, { onRenew } = {}) {
@@ -23083,7 +23131,7 @@ import { dirname, join as join2 } from "node:path";
 var plugin_default = {
   name: "estiva",
   description: "Read and act on the Estiva workspace \u2014 Ship issues and Peek topics \u2014 as your own service identity.",
-  version: "0.52.0",
+  version: "0.53.0",
   author: {
     name: "Estiva",
     url: "https://github.com/estiva-app"
@@ -35572,7 +35620,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
         return failure2(`No such tool: ${request.params.name}`);
     }
   } catch (error2) {
-    const message = error2 instanceof Error ? error2.message : String(error2);
+    const message = error2 instanceof BadRequest ? error2.message : plainFailure(error2);
     if (error2 instanceof BadRequest) return failure2(message);
     if (message.includes("relay_membership_required")) {
       return failure2(
