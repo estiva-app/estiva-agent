@@ -19,16 +19,25 @@
 import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { filesOf, fieldsSetBy, planAddMilestone, planIssueMilestone } from '@estiva-app/interop'
-import type { SignedEvent, UnsignedEvent } from '@estiva-app/protocol'
+import { fieldsSetBy } from '@estiva-app/interop'
+import type { SignedEvent } from '@estiva-app/protocol'
 import { FOLDER, QA1, addressOf, check, fieldChange, finish, mine, relay, run, signed, tag } from './fields-relay'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const manifest = JSON.parse(readFileSync(join(here, '..', 'conformance', 'ship-manifest.json'), 'utf8')) as { event: SignedEvent }
 
-const sign = (event: UnsignedEvent) => signed(QA1, event.kind, event.tags, event.content)
-const fieldsOf = (events: SignedEvent[], addr: string) => filesOf(events).find((file) => file.address === addr)!
 const sets = (event: SignedEvent | undefined) => (event ? fieldsSetBy(event) : [])
+
+/**
+ * A milestone as TYPES `osnova.project` writes one, by hand so the fixture
+ * reads on any code: one change listing it and naming it, each field's first
+ * change following the project's first record.
+ */
+const milestoneOn = (project: SignedEvent, id: string, name: string) =>
+  signed(QA1, 1851, [
+    ['a', addressOf(project)], ['O', tag(project, 'd')!], ['K', 'osnova.project'], ['h', FOLDER],
+    ['set', `milestones:${id}`, 'true', project.id], ['set', `milestone-name:${id}`, name, project.id],
+  ])
 
 /**
  * "Launch plan" with milestones 1. Build and 2. Ship; LAU-1 open and LAU-3
@@ -41,21 +50,19 @@ function workspace() {
   const other = signed(QA1, 30850, [['d', 'c0ffee00-0000-4000-8000-000000000002'], ['name', 'Other plan'], ['buzz-channel', FOLDER]])
   const flat = signed(QA1, 30850, [['d', 'c0ffee00-0000-4000-8000-000000000003'], ['name', 'Flat plan'], ['buzz-channel', FOLDER]])
   events.push(project, other, flat)
-  const add = (holder: SignedEvent, name: string) => {
-    const planned = planAddMilestone(QA1, Date.now(), { project: fieldsOf(events, addressOf(holder)), folder: FOLDER, name, why: 'probe' })
-    events.push(sign(planned.change))
-    return planned.id
+  const add = (holder: SignedEvent, id: string, name: string) => {
+    events.push(milestoneOn(holder, id, name))
+    return id
   }
-  const build = add(project, 'Build')
-  const ship = add(project, 'Ship')
-  const polish = add(other, 'Polish')
+  const build = add(project, 'build0000001', 'Build')
+  const ship = add(project, 'ship00000002', 'Ship')
+  const polish = add(other, 'polish000003', 'Polish')
   const issue = (n: number, title: string, under = project) => {
     const root = signed(QA1, 30851, [['d', `beef0000-0000-4000-8000-00000000000${n}`], ['title', title], ['h', FOLDER], ['a', addressOf(under)], ['ref', `LAU-${n}`]])
     events.push(root, fieldChange(QA1, addressOf(root), 'status', 'todo', root.id))
     return root
   }
-  const into = (root: SignedEvent, id: string, under = project) =>
-    events.push(sign(planIssueMilestone(QA1, Date.now(), { issue: fieldsOf(events, addressOf(root)), folder: FOLDER, project: fieldsOf(events, addressOf(under)), id, why: 'probe' })!))
+  const into = (root: SignedEvent, id: string) => events.push(fieldChange(QA1, addressOf(root), 'milestone', id, root.id))
   const lau3 = issue(3, 'Write the tests')
   into(lau3, build)
   const lau1 = issue(1, 'Login is slow')
@@ -64,6 +71,10 @@ function workspace() {
   const done = events.filter((e) => tag(e, 'a') === addressOf(lau3) && tag(e, 'field') === 'status').at(-1)!
   events.push(signed(QA1, 1851, [['a', addressOf(lau3)], ['O', tag(lau3, 'd')!], ['field', 'status'], ['value', 'done'], ['stage', 'status', 'done'], ['h', FOLDER], ['prev', done.id]]))
   const lone = issue(4, 'In a flat project', flat)
+  // An open issue in Ship, archived: off every list, so off the plan too.
+  const lau5 = issue(5, 'Archived while open')
+  into(lau5, ship)
+  events.push(fieldChange(QA1, addressOf(lau5), 'archived', 'true', lau5.id))
   const setup = relay(events, { search: ['osnova.project', 'osnova.issue'] })
   return { ...setup, project, other, flat, build, ship, polish, lau1, lau2, lau3, lone }
 }
@@ -75,7 +86,8 @@ function workspace() {
   const plan = (shown.ok ? shown.answer.plan : undefined) as { milestone: string; state?: string; progress?: string; issues: { ref: string }[] }[] | undefined
   check('show prints the plan: each milestone in order, then No milestone', JSON.stringify(plan?.map((group) => group.milestone)) === JSON.stringify(['1. Build', '2. Ship', 'No milestone']), shown.ok ? JSON.stringify(plan?.map((g) => g.milestone)) : shown.message)
   check('inside a milestone open issues come first, then closed ones', JSON.stringify(plan?.[0].issues.map((i) => i.ref)) === JSON.stringify(['LAU-1', 'LAU-3']), JSON.stringify(plan?.[0].issues.map((i) => i.ref)))
-  check('the first milestone with open work is the one being built, with how far it is', plan?.[0].state === 'being built' && plan?.[0].progress === '1 of 2 closed', JSON.stringify(plan?.[0]))
+  check('the first milestone with open work is the one being built, with how far it is', plan?.[0].state === 'being built' && plan?.[0].progress === '1 of 2 done', JSON.stringify(plan?.[0]))
+  check('an archived issue is off the plan and counts nowhere', plan?.[1].progress === '0 of 0 done' && plan?.[1].state === undefined && !JSON.stringify(plan).includes('LAU-5'), JSON.stringify(plan?.[1]))
   check('the issue in none is under No milestone', JSON.stringify(plan?.[2].issues.map((i) => i.ref)) === JSON.stringify(['LAU-2']), JSON.stringify(plan?.[2]))
   check('a project with milestones prints the plan in place of the flat list', shown.ok && !('issues' in shown.answer), shown.ok ? Object.keys(shown.answer).join(',') : '')
   const issue = await run(context, 'show', [addressOf(lau1)])
@@ -100,6 +112,12 @@ function workspace() {
   const { context, published, project } = workspace()
   const created = await run(context, 'create-issue', [], { project: addressOf(project), title: 'Release notes', milestone: 'Launch' })
   check('a milestone the project lacks is refused with the list it has, nothing published', !created.ok && /no milestone “Launch”\. It has: 1\. Build, 2\. Ship\./.test(created.message) && mine(published).length === 0, created.ok ? 'it was created' : created.message)
+}
+{
+  const { context, published, project, events } = workspace()
+  events.push(milestoneOn(project, 'q30000000003', 'Q3'))
+  const created = await run(context, 'create-issue', [], { project: addressOf(project), title: 'Release notes', milestone: '4' })
+  check('a number past the plan is refused, never matched to a name holding that digit', !created.ok && /no milestone “4”\. It has: 1\. Build, 2\. Ship, 3\. Q3\./.test(created.message) && mine(published).length === 0, created.ok ? JSON.stringify(created.answer.created) : created.message)
 }
 
 // — edit-issue --milestone: by name, by number, none —

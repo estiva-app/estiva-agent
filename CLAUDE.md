@@ -449,8 +449,9 @@ a-milestone-is-a-property-of-its-project-and-an-issue-names-the-one-it-is-in).
 A milestone is a few fields of its project, not a file, and an issue names the
 one it is in. `show <project>` prints `plan` in place of `issues` when the
 project has milestones: each in order (`1. Name`, its note, `being built` or
-`finished`, `n of m closed`) with its issues, open ones first in the order they
-were put in, then `No milestone`. A project with none lists its issues flat, as
+`finished`, `n of m done`, cancelled counted as done) with its issues, open
+ones first in the order they were put in, then `No milestone`; an archived issue
+is off the plan. A project with none lists its issues flat, as
 before. `show <issue>` and `issues --json` print an issue's `milestone`.
 
 ```bash

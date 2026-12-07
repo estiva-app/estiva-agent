@@ -2979,15 +2979,27 @@ export const shipApp: AgentApp = {
         }
 
         if (move && beside !== undefined) {
-          const at = Date.now()
-          const moveChange = fieldChange(context, state, target, 'project', move.value, move.note, issue.heads?.project ?? issue.rootId, at)
-          if (typeof moveChange === 'string') throw new BadRequest(`${moveChange} ${standing()}`)
-          const combined = combineChanges([moveChange, milestoneBeside(moveChange, beside, issueFields, issue.rootId)])
-          if (typeof combined === 'string') throw new BadRequest(`The move could not be written with its milestone: ${combined}. ${standing()}`)
-          const signed = await context.signer.sign(combined)
-          const answer = await context.relay.publish(signed)
-          if (!answer.ok) throw refused(`project on ${nameOf(issue)}`, answer.reason, standing())
+          // Each try follows the fields as read; a `conflict:` (someone changed one since) reads the issue again and tries once more.
+          let fields = issueFields
+          let answer: { ok: boolean; reason?: string } = { ok: false }
+          let signed: SignedEvent | undefined
+          for (let attempt = 0; attempt < 2 && !answer.ok; attempt++) {
+            if (attempt > 0) {
+              if (!/^conflict:/.test(answer.reason ?? '')) break
+              fields = await openIssue(context, issue.addr, issue.title)
+            }
+            const prev = fields?.fields.project?.id ?? issue.heads?.project ?? fields?.forms[0]?.id ?? issue.rootId
+            const moveChange = fieldChange(context, state, target, 'project', move.value, move.note, prev, Date.now())
+            if (typeof moveChange === 'string') throw new BadRequest(`${moveChange} ${standing()}`)
+            const combined = combineChanges([moveChange, milestoneBeside(moveChange, beside, fields, issue.rootId)])
+            if (typeof combined === 'string') throw new BadRequest(`The move could not be written with its milestone: ${combined}. ${standing()}`)
+            signed = await context.signer.sign(combined)
+            answer = await context.relay.publish(signed)
+          }
+          if (!answer.ok || !signed) throw refused(`project on ${nameOf(issue)}`, answer.reason, standing())
           applied.push(appliedEdit(move, signed.id), { field: 'milestone', from, to: label(beside), eventId: signed.id })
+        } else if (milestoneId !== undefined && !destination) {
+          applied.push({ field: 'milestone', from, to: '', note: 'It is in no project, so in no milestone: nothing was sent.' } as never)
         } else if (milestoneId !== undefined && destination && issueFields) {
           const projectFields = state.fieldsOf(destination.addr)
           if (!projectFields) throw new BadRequest(`“${destination.title}” could not be read by its fields. ${standing()}`)

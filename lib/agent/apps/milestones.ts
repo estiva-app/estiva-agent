@@ -62,7 +62,14 @@ export function findMilestone(project: Pick<Project, 'title'>, milestones: Miles
         : `“${project.title}” has no milestones, so there is none to name. Nothing was published.`,
     )
   }
-  const found = resolveMaybe(milestones, reference.trim(), MILESTONE_BY)
+  const wanted = reference.trim()
+  // A number names a place in the plan, never a part of a name: `4` on a plan of three is refused, not matched to "Q4".
+  if (/^\d+$/.test(wanted)) {
+    const exact = milestones.find((milestone) => (milestone.number && String(milestone.number) === wanted) || milestone.name === wanted)
+    if (exact) return exact
+    throw new BadRequest(`“${project.title}” has no ${removed ? 'removed ' : ''}milestone “${reference}”. It has: ${listed}. Nothing was published.`)
+  }
+  const found = resolveMaybe(milestones, wanted, MILESTONE_BY)
   if ('found' in found) return found.found
   if ('ambiguous' in found) throw new BadRequest(`${found.ambiguous}\nNothing was published.`)
   throw new BadRequest(`“${project.title}” has no ${removed ? 'removed ' : ''}milestone “${reference}”. It has: ${listed}. Nothing was published.`)
@@ -96,7 +103,8 @@ export function planOf<T>(project: Pick<Project, 'milestones'>, issues: Issue[],
   if (milestones.length === 0) return undefined
   const into = new Map(milestones.map((milestone) => [milestone.id, [] as Issue[]]))
   const none: Issue[] = []
-  for (const issue of issues) {
+  // An archived issue is off the plan, as it is off every list: it neither counts nor makes a milestone the one being built.
+  for (const issue of issues.filter((one) => !one.archived)) {
     const group = issue.milestone ? into.get(issue.milestone.id) : undefined
     if (group) group.push(issue)
     else none.push(issue)
@@ -113,7 +121,8 @@ export function planOf<T>(project: Pick<Project, 'milestones'>, issues: Issue[],
       milestone: milestoneLabel(milestone),
       ...(milestone.note ? { note: milestone.note } : {}),
       ...(state ? { state } : {}),
-      progress: `${done.length} of ${held.length} closed`,
+      // Ship's word for it: done and cancelled issues together, as its milestone ring counts them.
+      progress: `${done.length} of ${held.length} done`,
       issues: [...open, ...done].map(print),
     }
   })

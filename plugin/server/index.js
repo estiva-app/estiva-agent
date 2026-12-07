@@ -32670,7 +32670,13 @@ function findMilestone(project, milestones, reference, removed = false) {
       removed ? `\u201C${project.title}\u201D has no removed milestone to put back. Nothing was published.` : `\u201C${project.title}\u201D has no milestones, so there is none to name. Nothing was published.`
     );
   }
-  const found = resolveMaybe(milestones, reference.trim(), MILESTONE_BY);
+  const wanted = reference.trim();
+  if (/^\d+$/.test(wanted)) {
+    const exact = milestones.find((milestone) => milestone.number && String(milestone.number) === wanted || milestone.name === wanted);
+    if (exact) return exact;
+    throw new BadRequest(`\u201C${project.title}\u201D has no ${removed ? "removed " : ""}milestone \u201C${reference}\u201D. It has: ${listed}. Nothing was published.`);
+  }
+  const found = resolveMaybe(milestones, wanted, MILESTONE_BY);
   if ("found" in found) return found.found;
   if ("ambiguous" in found) throw new BadRequest(`${found.ambiguous}
 Nothing was published.`);
@@ -32688,7 +32694,7 @@ function planOf(project, issues, print) {
   if (milestones.length === 0) return void 0;
   const into = new Map(milestones.map((milestone) => [milestone.id, []]));
   const none = [];
-  for (const issue2 of issues) {
+  for (const issue2 of issues.filter((one2) => !one2.archived)) {
     const group = issue2.milestone ? into.get(issue2.milestone.id) : void 0;
     if (group) group.push(issue2);
     else none.push(issue2);
@@ -32705,7 +32711,8 @@ function planOf(project, issues, print) {
       milestone: milestoneLabel(milestone),
       ...milestone.note ? { note: milestone.note } : {},
       ...state ? { state } : {},
-      progress: `${done.length} of ${held.length} closed`,
+      // Ship's word for it: done and cancelled issues together, as its milestone ring counts them.
+      progress: `${done.length} of ${held.length} done`,
       issues: [...open2, ...done].map(print)
     };
   });
@@ -34626,15 +34633,26 @@ Pass an address to say which.`
           return named ? milestoneLabel(named) : "";
         };
         if (move && beside !== void 0) {
-          const at = Date.now();
-          const moveChange = fieldChange(context2, state, target, "project", move.value, move.note, issue2.heads?.project ?? issue2.rootId, at);
-          if (typeof moveChange === "string") throw new BadRequest(`${moveChange} ${standing()}`);
-          const combined = combineChanges([moveChange, milestoneBeside(moveChange, beside, issueFields, issue2.rootId)]);
-          if (typeof combined === "string") throw new BadRequest(`The move could not be written with its milestone: ${combined}. ${standing()}`);
-          const signed = await context2.signer.sign(combined);
-          const answer = await context2.relay.publish(signed);
-          if (!answer.ok) throw refused(`project on ${nameOf3(issue2)}`, answer.reason, standing());
+          let fields = issueFields;
+          let answer = { ok: false };
+          let signed;
+          for (let attempt = 0; attempt < 2 && !answer.ok; attempt++) {
+            if (attempt > 0) {
+              if (!/^conflict:/.test(answer.reason ?? "")) break;
+              fields = await openIssue(context2, issue2.addr, issue2.title);
+            }
+            const prev = fields?.fields.project?.id ?? issue2.heads?.project ?? fields?.forms[0]?.id ?? issue2.rootId;
+            const moveChange = fieldChange(context2, state, target, "project", move.value, move.note, prev, Date.now());
+            if (typeof moveChange === "string") throw new BadRequest(`${moveChange} ${standing()}`);
+            const combined = combineChanges([moveChange, milestoneBeside(moveChange, beside, fields, issue2.rootId)]);
+            if (typeof combined === "string") throw new BadRequest(`The move could not be written with its milestone: ${combined}. ${standing()}`);
+            signed = await context2.signer.sign(combined);
+            answer = await context2.relay.publish(signed);
+          }
+          if (!answer.ok || !signed) throw refused(`project on ${nameOf3(issue2)}`, answer.reason, standing());
           applied.push(appliedEdit(move, signed.id), { field: "milestone", from, to: label(beside), eventId: signed.id });
+        } else if (milestoneId !== void 0 && !destination) {
+          applied.push({ field: "milestone", from, to: "", note: "It is in no project, so in no milestone: nothing was sent." });
         } else if (milestoneId !== void 0 && destination && issueFields) {
           const projectFields = state.fieldsOf(destination.addr);
           if (!projectFields) throw new BadRequest(`\u201C${destination.title}\u201D could not be read by its fields. ${standing()}`);
