@@ -59,7 +59,8 @@ const wrapper = join(repo, 'bin', 'estiva-cli')
 {
   const dir = mkdtempSync(join(tmpdir(), 'ana1-'))
   for (const name of ['ship', 'peek', 'file']) symlinkSync(wrapper, join(dir, name))
-  const env = { ...process.env, HOME: dir, ESTIVA_AGENT_ENV: join(dir, 'none.env'), PATH: `${dir}:${process.env.PATH}` }
+  writeFileSync(join(dir, 'empty.env'), '')
+  const env = { ...process.env, HOME: dir, ESTIVA_AGENT_ENV: join(dir, 'empty.env'), PATH: `${dir}:${process.env.PATH}` }
   const via = (name: string, ...args: string[]) => spawnSync(join(dir, name), args, { env, encoding: 'utf8', cwd: dir })
 
   const ship = via('ship', 'file', 'show', '30023:abc:def')
@@ -74,6 +75,11 @@ const wrapper = join(repo, 'bin', 'estiva-cli')
   check('`file -b <a path>` is the system’s too', flags.status === 0 && /text/.test(flags.stdout) && !flags.stdout.includes('notes.txt'), flags.stdout + flags.stderr)
   const agent = via('file', 'show', '--help')
   check('`file show --help` is the agent’s', agent.status === 0 && agent.stderr.startsWith('file show '), agent.stderr)
+
+  const bare: NodeJS.ProcessEnv = { ...env }
+  delete bare.ESTIVA_ID_CLIENT_ID
+  const none = spawnSync(join(dir, 'ship'), ['issues'], { env: { ...bare, ESTIVA_AGENT_ENV: join(dir, 'none.env') }, encoding: 'utf8', cwd: dir })
+  check('with no credential anywhere, one line names the missing file', none.status === 66 && none.stderr.trim() === `ship: no credential: ${join(dir, 'none.env')} is missing and ESTIVA_ID_CLIENT_ID is not set.`, none.stderr)
 }
 
 console.log(failures === 0 ? '\nAll command-name checks passed.' : `\n${failures} failed.`)

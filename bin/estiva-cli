@@ -17,7 +17,16 @@ set -e
 # The agent's `file` commands. scripts/agent-cli.test.ts checks this list against the app's own.
 FILE_COMMANDS="create show describe comment summarize archive resolve initiatives add-to-initiative"
 
-self="$(readlink -f "$0")"
+# This script's own path, through the links npm made (no `readlink -f`: older macOS lacks it).
+resolve() {
+  p="$1"
+  while [ -L "$p" ]; do
+    t="$(readlink "$p")"
+    case "$t" in /*) p="$t" ;; *) p="$(dirname "$p")/$t" ;; esac
+  done
+  echo "$(cd "$(dirname "$p")" && pwd -P)/$(basename "$p")"
+}
+self="$(resolve "$0")"
 DIR="$(cd "$(dirname "$self")/.." && pwd)"
 ENVFILE="${ESTIVA_AGENT_ENV:-$HOME/.estiva-agent.env}"
 app="$(basename "$0")"
@@ -32,7 +41,8 @@ case "$app" in
       # Any other `file` on PATH that is not this script.
       IFS=:
       for d in $PATH; do
-        if [ -x "$d/file" ] && [ "$(readlink -f "$d/file")" != "$self" ]; then exec "$d/file" "$@"; fi
+        [ -n "$d" ] || d=.
+        if [ -x "$d/file" ] && [ "$(resolve "$d/file")" != "$self" ]; then exec "$d/file" "$@"; fi
       done
       echo "file: no system file(1) on PATH; the agent's commands are: $FILE_COMMANDS" >&2
       exit 127
@@ -42,6 +52,12 @@ case "$app" in
 esac
 
 if [ "$1" = "--update" ]; then
+  # Only a checkout kept for running it: never move a branch somebody develops on.
+  branch="$(git -C "$DIR" branch --show-current)"
+  if [ -n "$branch" ] && [ "$branch" != main ]; then
+    echo "$app --update: $DIR is on branch $branch, so it was left as it is. It moves a checkout kept at main, or a detached one." >&2
+    exit 1
+  fi
   git -C "$DIR" fetch -q origin && git -C "$DIR" checkout -q --detach origin/main \
     && (cd "$DIR" && npm ci --no-audit --no-fund >/dev/null 2>&1) \
     && echo "$DIR at $(git -C "$DIR" log --oneline -1)"
@@ -49,5 +65,10 @@ if [ "$1" = "--update" ]; then
 fi
 
 # Run from the caller's directory, so a relative path (`--attach shot.png`) means what it says.
-if [ -f "$ENVFILE" ]; then set -a; . "$ENVFILE"; set +a; fi
-exec "$DIR/node_modules/.bin/tsx" "$DIR/scripts/agent.ts" "$app" "$@"
+[ -x "$DIR/node_modules/.bin/tsx" ] || { echo "$app: $DIR has no dependencies installed (npm ci there)." >&2; exit 66; }
+if [ -f "$ENVFILE" ]; then
+  set -a; . "$ENVFILE"; set +a
+elif [ -z "$ESTIVA_ID_CLIENT_ID" ]; then
+  echo "$app: no credential: $ENVFILE is missing and ESTIVA_ID_CLIENT_ID is not set." >&2; exit 66
+fi
+exec "$DIR/node_modules/.bin/tsx" --tsconfig "$DIR/tsconfig.json" "$DIR/scripts/agent.ts" "$app" "$@"
