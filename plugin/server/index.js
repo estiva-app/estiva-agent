@@ -29664,6 +29664,22 @@ async function addressesOfUrl(context2, url) {
   return found.length >= limit && names2.length === 1 ? [] : names2;
 }
 async function fileOfLink(context2, link) {
+  let url;
+  try {
+    url = new URL(link);
+  } catch {
+    url = void 0;
+  }
+  const naddr = url ? /^\/o\/(naddr1[02-9ac-hj-np-z]+)\/?$/.exec(url.pathname)?.[1] : void 0;
+  if (naddr && url && new Set(originsByShape(await manifestsOf2(context2)()).values()).has(url.origin)) {
+    let address;
+    try {
+      address = naddrToAddr(naddr);
+    } catch {
+      address = void 0;
+    }
+    if (address && isFileId(address.split(":").slice(2).join(":"))) return address;
+  }
   const found = await addressesOfUrl(context2, link);
   if (found.length === 1) return found[0];
   if (found.length > 1) throw new BadRequest(`${link} names more than one file, so it names none: ${found.join(", ")}.`);
@@ -32269,6 +32285,7 @@ function aboutOf(workspace, reference) {
 
 // lib/agent/apps/ship.ts
 import { randomUUID as randomUUID3 } from "node:crypto";
+var SHIP_KINDS = [KIND2.PROJECT, KIND2.ISSUE, 30852];
 var NOT_HOME = "it is in no team yet, so it can go only to the team it was started in, or to the Company team";
 var MOVE_REFUSED = {
   "team-archived": "one of the teams is archived",
@@ -33647,7 +33664,9 @@ var shipApp = {
           if (!state2.byFields || !(args2.flags.history === true || historyText)) return { historyText };
           return { historyText, every: await everyChange(query, addr2) };
         };
-        const address = addressOfReference(reference) ?? (/^https?:\/\//.test(reference.trim()) ? (await addressesOfUrl(context2, reference.trim())).find((one2) => fileIdOfReference(one2)) : void 0);
+        const linked = isLink(reference) && !addressOfReference(reference) ? (await addressesOfUrl(context2, reference.trim())).filter((one2) => fileIdOfReference(one2)) : [];
+        if (linked.length > 1) throw new BadRequest(`${reference.trim()} names more than one file, so it names none: ${linked.join(", ")}.`);
+        const address = addressOfReference(reference) ?? linked[0];
         const id = fileIdOfReference(address ?? reference);
         const asked = id ?? reference;
         const one = await oneFile(context2, query, asked);
@@ -33713,7 +33732,9 @@ Pass an address to say which.`
 ${listed.slice(0, 8).join("\n")}
 Pass a ref, a title, or the first 8 characters of an id.`);
           }
-          if (isLink(reference) && address) throw new BadRequest(`${reference.trim()} is a file but not an issue or project: \`file show\` opens it.`);
+          if (isLink(reference) && address && !SHIP_KINDS.includes(Number(address.split(":")[0]))) {
+            throw new BadRequest(`${reference.trim()} is a file but not an issue or project: \`file show\` opens it.`);
+          }
           if (isLink(reference)) await fileOfLink(context2, reference.trim());
           throw new BadRequest(`No issue or project matches "${reference}".`);
         }
@@ -35266,7 +35287,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
     },
     {
       name: "file_summarize",
-      description: "Change any file's summary by its address, whichever app it belongs to. For an issue, a project or a topic, the tools named for them do the same by title.",
+      description: "Change any file's summary by its address or link, whichever app it belongs to. For an issue, a project or a topic, the tools named for them do the same by title.",
       inputSchema: {
         type: "object",
         properties: {
@@ -35306,7 +35327,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
     },
     {
       name: "file_describe",
-      description: "Replace a file's text by its address. Pass the whole text as `file_show` printed it, with your change, and that read's `version`: if somebody saved since, your change is merged onto theirs and the answer says whose words it kept; when you both changed one block nothing is published and the answer names them \u2014 read again and keep their words. Unchanged chunks keep their blocks and the comments on them. " + WRITE_NOTE,
+      description: "Replace a file's text by its address or link. Pass the whole text as `file_show` printed it, with your change, and that read's `version`: if somebody saved since, your change is merged onto theirs and the answer says whose words it kept; when you both changed one block nothing is published and the answer names them \u2014 read again and keep their words. Unchanged chunks keep their blocks and the comments on them. " + WRITE_NOTE,
       inputSchema: {
         type: "object",
         properties: {
@@ -35321,7 +35342,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
     },
     {
       name: "file_comment",
-      description: "Comment on any file by its address, in its conversation in every app. `reply` answers a thread's opening comment and sits beside it. " + WRITE_NOTE,
+      description: "Comment on any file by its address or link, in its conversation in every app. `reply` answers a thread's opening comment and sits beside it. " + WRITE_NOTE,
       inputSchema: {
         type: "object",
         properties: {
@@ -35336,7 +35357,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
     },
     {
       name: "file_archive",
-      description: "Archive any file by its address \u2014 a Leaf page or a Peek topic included \u2014 the way its own app's Archive does, with a resolution summary, or bring it back with `unarchive`. Reversible: nothing is deleted, and what sits under it is hidden with it. For an issue, a project or a team, `ship_archive` does the same by name. " + WRITE_NOTE,
+      description: "Archive any file by its address or link \u2014 a Leaf page or a Peek topic included \u2014 the way its own app's Archive does, with a resolution summary, or bring it back with `unarchive`. Reversible: nothing is deleted, and what sits under it is hidden with it. For an issue, a project or a team, `ship_archive` does the same by name. " + WRITE_NOTE,
       inputSchema: {
         type: "object",
         properties: {
@@ -35350,7 +35371,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
     },
     {
       name: "file_resolve",
-      description: "Resolve a comment thread on any file by its address \u2014 a Leaf page, a Ship issue or project \u2014 the way Resolve does in every app, or reopen one with `reopen`. Resolve a thread only when the person you work for agreed it is settled, and tell them which threads you resolved. " + WRITE_NOTE,
+      description: "Resolve a comment thread on any file by its address or link \u2014 a Leaf page, a Ship issue or project \u2014 the way Resolve does in every app, or reopen one with `reopen`. Resolve a thread only when the person you work for agreed it is settled, and tell them which threads you resolved. " + WRITE_NOTE,
       inputSchema: {
         type: "object",
         properties: {

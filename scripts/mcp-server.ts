@@ -799,7 +799,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
     {
       name: 'file_summarize',
       description:
-        "Change any file's summary by its address, whichever app it belongs to. For an issue, a project or a topic, the tools named for them do the same by title.",
+        "Change any file's summary by its address or link, whichever app it belongs to. For an issue, a project or a topic, the tools named for them do the same by title.",
       inputSchema: {
         type: 'object',
         properties: {
@@ -844,7 +844,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
     {
       name: 'file_describe',
       description:
-        "Replace a file's text by its address. Pass the whole text as `file_show` printed it, with your change, and that read's `version`: if somebody saved since, your change is merged onto theirs and the answer says whose words it kept; when you both changed one block nothing is published and the answer names them — read again and keep their words. Unchanged chunks keep their blocks and the comments on them. " +
+        "Replace a file's text by its address or link. Pass the whole text as `file_show` printed it, with your change, and that read's `version`: if somebody saved since, your change is merged onto theirs and the answer says whose words it kept; when you both changed one block nothing is published and the answer names them — read again and keep their words. Unchanged chunks keep their blocks and the comments on them. " +
         WRITE_NOTE,
       inputSchema: {
         type: 'object',
@@ -861,7 +861,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
     {
       name: 'file_comment',
       description:
-        "Comment on any file by its address, in its conversation in every app. `reply` answers a thread's opening comment and sits beside it. " +
+        "Comment on any file by its address or link, in its conversation in every app. `reply` answers a thread's opening comment and sits beside it. " +
         WRITE_NOTE,
       inputSchema: {
         type: 'object',
@@ -878,7 +878,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
     {
       name: 'file_archive',
       description:
-        "Archive any file by its address — a Leaf page or a Peek topic included — the way its own app's Archive does, with a resolution summary, or bring it back with `unarchive`. Reversible: nothing is deleted, and what sits under it is hidden with it. For an issue, a project or a team, `ship_archive` does the same by name. " +
+        "Archive any file by its address or link — a Leaf page or a Peek topic included — the way its own app's Archive does, with a resolution summary, or bring it back with `unarchive`. Reversible: nothing is deleted, and what sits under it is hidden with it. For an issue, a project or a team, `ship_archive` does the same by name. " +
         WRITE_NOTE,
       inputSchema: {
         type: 'object',
@@ -894,7 +894,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
     {
       name: 'file_resolve',
       description:
-        "Resolve a comment thread on any file by its address — a Leaf page, a Ship issue or project — the way Resolve does in every app, or reopen one with `reopen`. Resolve a thread only when the person you work for agreed it is settled, and tell them which threads you resolved. " +
+        "Resolve a comment thread on any file by its address or link — a Leaf page, a Ship issue or project — the way Resolve does in every app, or reopen one with `reopen`. Resolve a thread only when the person you work for agreed it is settled, and tell them which threads you resolved. " +
         WRITE_NOTE,
       inputSchema: {
         type: 'object',

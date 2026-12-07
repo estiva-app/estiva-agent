@@ -19,7 +19,7 @@ import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import type { SignedEvent } from '@estiva-app/protocol'
+import { addrToNaddr, type SignedEvent } from '@estiva-app/protocol'
 import type { AgentContext } from '../lib/agent/cli'
 import { shipApp } from '../lib/agent/apps/ship'
 import { loadWorkspace } from '../lib/agent/apps/ship-workspace'
@@ -288,6 +288,12 @@ console.log('\n— a file that converted (ATO-3, SPEC §6.15) —')
   check('ship show of a Leaf page’s link names `file show`, in one line', other.startsWith('refused') && other.includes('`file show` opens it') && !other.includes('\n'), other)
   const none = await show(context, `https://example.com/document/a-leaf-page-${pageId}`)
   check('…and of a link that names no file says so, as `file show` does', none.startsWith('refused') && none.includes('is not a link to a file this key can read'), none)
+  // Somebody else's page under the same id: the link names neither, as every `file` verb reads it.
+  const copy = { ...page, id: '8'.repeat(64), pubkey: 'b'.repeat(64) } as SignedEvent
+  const twice = await show(relay([...events, leaf, page, copy]).context, `https://leaf.estiva.app/document/a-leaf-page-${pageId}`)
+  const gone = await show(context, `https://ship.estiva.app/o/${addrToNaddr(`30851:${'c'.repeat(64)}:${pageId}`)}`)
+  check('…while an /o/ link to an issue nothing holds is no match, never sent to `file show`', gone.startsWith('refused') && gone.includes('No issue or project matches') && !gone.includes('file show'), gone)
+  check('…and of a link two authors hold names both and opens neither', twice.startsWith('refused') && twice.includes('names more than one file'), twice)
 }
 
 console.log(failures ? `\n${failures} failed.` : '\nAll ship show checks passed.')

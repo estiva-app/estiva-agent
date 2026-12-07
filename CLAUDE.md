@@ -405,10 +405,12 @@ with the title again as a heading. Claude Desktop and the plugin reach them as
 `file_show`, `file_create`, `file_describe` and `file_comment` (e0e3e907),
 and `file archive` as `file_archive` (AGE-21).
 
-- **Every command that takes a file takes its link** (ANA-2): `file show`,
+- **These commands take a file's link** (ANA-2): `file show`,
   `describe`, `comment`, `summarize`, `archive`, `resolve`, `add-to-initiative`
-  (and their MCP tools' `address`), and `ship show` — a Leaf
-  `/document/<slug>-<d>` link, or any app's, read as `links` reads one: the
+  (and their MCP tools' `address`), `ship show` and `ship comment`. Ship's other
+  per-issue verbs (`set-status`, `assign`, `edit-issue`, `journal --about`) do
+  not yet: `ship show <link>` prints the address they take. A Leaf
+  `/document/<slug>-<d>` link, an `/o/<naddr>` link, or any app's, is read as `links` reads one: the
   host and type against the published manifests' `urls` (§7.7,
   `fileOfLink` in `lib/agent/links.ts`), so no app's route is known here.
   A link no manifest declares, one nothing readable holds, or one two authors

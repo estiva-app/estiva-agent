@@ -16,7 +16,9 @@
  */
 import {
   documentLineDraws,
+  isFileId,
   linesOf,
+  naddrToAddr,
   linksAsReferences,
   toRenderTree,
   urlRunsIn,
@@ -248,6 +250,24 @@ export async function addressesOfUrl(context: Pick<AgentContext, 'relay'>, url: 
  * command that takes a file does with a link pasted in place of its address.
  */
 export async function fileOfLink(context: Pick<AgentContext, 'relay'>, link: string): Promise<string> {
+  // An `/o/<naddr>` link (LIN-6) names one author's file exactly; the command reads it and refuses it if unreadable.
+  // Only the whole path, on a host an app that owns a kind declares (§7.7): never an naddr in a query, a fragment or on another host.
+  let url: URL | undefined
+  try {
+    url = new URL(link)
+  } catch {
+    url = undefined
+  }
+  const naddr = url ? /^\/o\/(naddr1[02-9ac-hj-np-z]+)\/?$/.exec(url.pathname)?.[1] : undefined
+  if (naddr && url && new Set(originsByShape(await manifestsOf(context)()).values()).has(url.origin)) {
+    let address: string | undefined
+    try {
+      address = naddrToAddr(naddr)
+    } catch {
+      address = undefined
+    }
+    if (address && isFileId(address.split(':').slice(2).join(':'))) return address
+  }
   const found = await addressesOfUrl(context, link)
   if (found.length === 1) return found[0]
   // A file's id names one file; two authors holding it names none, as `links` reads it.
