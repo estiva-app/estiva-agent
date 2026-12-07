@@ -97,6 +97,10 @@
       "description": "File one new issue in a project"
     },
     {
+      "name": "ship_milestone",
+      "description": "Add, edit, remove or restore a milestone in a project's plan"
+    },
+    {
       "name": "ship_journal",
       "description": "Record a Decision, an Update or a To-do on a project's Journal"
     },

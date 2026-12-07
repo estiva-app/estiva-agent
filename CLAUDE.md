@@ -444,6 +444,35 @@ or `none` to clear it; a display name is refused for the reason `assign` refuses
 one. Each field is a separate change event, so a refusal part-way leaves the
 earlier fields standing and the answer says which those were.
 
+**A project's plan is its milestones** (ISSU-2; record
+a-milestone-is-a-property-of-its-project-and-an-issue-names-the-one-it-is-in).
+A milestone is a few fields of its project, not a file, and an issue names the
+one it is in. `show <project>` prints `plan` in place of `issues` when the
+project has milestones: each in order (`1. Name`, its note, `being built` or
+`finished`, `n of m closed`) with its issues, open ones first in the order they
+were put in, then `No milestone`. A project with none lists its issues flat, as
+before. `show <issue>` and `issues --json` print an issue's `milestone`.
+
+```bash
+ship add-milestone <project> --name "..." [--note "..."] [--after <milestone> | --first]
+ship edit-milestone <project> <milestone> [--name "..."] [--note "..."] [--after <milestone> | --first]
+ship remove-milestone <project> <milestone> [--restore]
+ship create-issue --project <ref> --title "..." --milestone <name|number>
+ship edit-issue <ref> --milestone <name|number|none>
+```
+
+A milestone is named by its number, its name or part of it; one the project
+lacks is refused with the list it has, nothing published. Each command signs
+one change, built by interop's planners (`plan*Milestone`,
+`planIssueMilestone`), which Ship's manifest has no action for. Removing one
+rewrites no issue: they read as in none, the answer says how many, and
+`--restore` puts them back. `edit-issue --project` empties the issue's
+milestone in the same change as the move, or sets the new project's when
+`--milestone` names one, as TYPES asks of every app that knows milestones.
+MCP: `ship_milestone` (`action` add, edit, remove, restore), and `milestone` on
+`ship_create_issue` and `ship_edit_issue`. A new issue is in no milestone
+unless one is named.
+
 **A project and an issue are written field by field** (ALO-7 for projects,
 ISS-7 for issues; SPEC §6.2). Each change names the one it follows (`prev`),
 through interop's `writeChange` — `edit-project`, `edit-issue`, `set-status`,

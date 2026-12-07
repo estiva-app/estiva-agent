@@ -23,7 +23,9 @@ import {
   filesOf,
   folderOf,
   historyOf,
+  issueMilestone,
   listFiles,
+  milestonesOf,
   openFile,
   projectEvents,
   resolveManifest,
@@ -34,6 +36,7 @@ import {
   type FileFields,
   type FolderSummary,
   type ForeignObject,
+  type Milestone,
   type ProjectionCache,
   type QueryFn,
   type ResolvedManifest,
@@ -104,6 +107,22 @@ export interface Project {
   version?: string
   /** Set by a `deleted` change (SPEC §6.5): who, and when in ms. A deleted project is read only by its id. */
   deleted?: { by: string; at: number }
+  /**
+   * Its plan: the milestones on its list, in order, numbered from 1, as
+   * interop's `milestonesOf` reads them (TYPES `osnova.project` › Its
+   * milestones). Empty for a project with none, whose issues list flat.
+   * why: https://github.com/estiva-app/estiva-docs/blob/main/decisions/a-milestone-is-a-property-of-its-project-and-an-issue-names-the-one-it-is-in.md
+   */
+  milestones?: Milestone[]
+}
+
+/** The milestone an issue is in, and when it was put there: open issues are listed in that order. */
+export interface IssueMilestone {
+  id: string
+  number: number
+  name: string
+  /** When its `milestone` field was set, ms. */
+  since: number
 }
 
 export interface Issue {
@@ -143,6 +162,8 @@ export interface Issue {
   version?: string
   /** As a project's (SPEC §6.5, ISS-7): who deleted it and when; a deleted issue is read only by its id. */
   deleted?: { by: string; at: number }
+  /** The milestone of its current project it is in; absent for none, and for an id that project no longer lists. */
+  milestone?: IssueMilestone
 }
 
 /**
@@ -230,6 +251,8 @@ export interface Workspace {
   manifestFor(addr: string): ResolvedManifest | undefined
   /** The projected objects themselves, by address — for interop calls that want one. */
   objects: Map<string, ForeignObject>
+  /** Each file read by its fields, by address — what interop's milestone planners take. */
+  fieldsOf(addr: string): FileFields | undefined
   cache: ProjectionCache
   /**
    * Whether this was read by fields (SPEC §6.13): `activity` then holds only
@@ -503,6 +526,8 @@ function foldWorkspace(
     return id !== undefined && tagValue(event, 'O') === id && shipIds.has(id)
   }
   const changes = read.filter(ofShipFile)
+  // Each file by its fields: as listed, or folded from every change when the read was of every change.
+  const fieldsByAddr = byFields ? fileOf : new Map(filesOf([...roots, ...changes]).map((file) => [file.address, file]))
 
   const objects = new Map(projectEvents([...roots, ...changes], manifestOf).map((object) => [object.address!, object]))
   // The version `projectEvents` folded, so the author, date and Folder printed are that version's.
@@ -578,6 +603,26 @@ function foldWorkspace(
   cascadeArchives({ projects, issues })
 
   /*
+    The plan, as interop reads it for every app (TYPES `osnova.project` › Its
+    milestones): each project's milestones in order, and the milestone each
+    issue is in only while its current project lists it.
+    why: https://github.com/estiva-app/estiva-docs/blob/main/decisions/a-milestone-is-a-property-of-its-project-and-an-issue-names-the-one-it-is-in.md
+  */
+  const projectFields = new Map<string, FileFields>()
+  for (const project of projects) {
+    const fields = fieldsByAddr.get(project.addr)
+    if (!fields) continue
+    projectFields.set(project.addr, fields)
+    project.milestones = milestonesOf(fields)
+  }
+  for (const issue of issues) {
+    const fields = fieldsByAddr.get(issue.addr)
+    const project = issue.projectAddr ? projectFields.get(issue.projectAddr) : undefined
+    const milestone = fields && project ? issueMilestone(fields, project) : undefined
+    if (milestone) issue.milestone = { id: milestone.id, number: milestone.number, name: milestone.name, since: fields!.fields.milestone?.at ?? 0 }
+  }
+
+  /*
     The history is the shared read's `historyOf`, the one behind Ship's
     History panel, never rebuilt here (MOV-5): one line per field a change
     set, oldest first by SPEC §6.3, a change read twice listed once. A change
@@ -613,6 +658,7 @@ function foldWorkspace(
     objects,
     cache,
     byFields: Boolean(byFields),
+    fieldsOf: (addr) => fieldsByAddr.get(addr),
   }
 }
 

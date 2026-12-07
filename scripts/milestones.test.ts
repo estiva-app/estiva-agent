@@ -1,0 +1,180 @@
+/**
+ * A project's plan and an issue's milestone from the command line (ISSU-2).
+ *
+ * `show <project>` prints its milestones in order, each with its issues (open
+ * first, in the order put in, closed after), then No milestone, and a project
+ * with none still lists its issues flat; `show <issue>` names its milestone.
+ * `create-issue --milestone` and `edit-issue --milestone` each sign one
+ * `milestone` change; a move to another project empties or sets it in the
+ * same change as the move; `add-`, `edit-` and `remove-milestone` each sign
+ * one change; a milestone the project lacks is refused with the list it has,
+ * nothing published.
+ *
+ * Offline, over the in-memory relay in `fields-relay.ts`, holding the manifest
+ * Ship published, the milestones written by QA-1 with interop's planners as
+ * Ship will write them. Asserted on the signed events and the answers.
+ *
+ * why: https://github.com/estiva-app/estiva-docs/blob/main/decisions/a-milestone-is-a-property-of-its-project-and-an-issue-names-the-one-it-is-in.md
+ */
+import { readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { filesOf, fieldsSetBy, planAddMilestone, planIssueMilestone } from '@estiva-app/interop'
+import type { SignedEvent, UnsignedEvent } from '@estiva-app/protocol'
+import { FOLDER, QA1, addressOf, check, fieldChange, finish, mine, relay, run, signed, tag } from './fields-relay'
+
+const here = dirname(fileURLToPath(import.meta.url))
+const manifest = JSON.parse(readFileSync(join(here, '..', 'conformance', 'ship-manifest.json'), 'utf8')) as { event: SignedEvent }
+
+const sign = (event: UnsignedEvent) => signed(QA1, event.kind, event.tags, event.content)
+const fieldsOf = (events: SignedEvent[], addr: string) => filesOf(events).find((file) => file.address === addr)!
+const sets = (event: SignedEvent | undefined) => (event ? fieldsSetBy(event) : [])
+
+/**
+ * "Launch plan" with milestones 1. Build and 2. Ship; LAU-1 open and LAU-3
+ * done in Build (LAU-3 put in first), LAU-2 in none; "Other plan" with one
+ * milestone, Polish; "Flat plan" with none and one issue.
+ */
+function workspace() {
+  const events: SignedEvent[] = [manifest.event]
+  const project = signed(QA1, 30850, [['d', 'c0ffee00-0000-4000-8000-000000000001'], ['name', 'Launch plan'], ['buzz-channel', FOLDER]])
+  const other = signed(QA1, 30850, [['d', 'c0ffee00-0000-4000-8000-000000000002'], ['name', 'Other plan'], ['buzz-channel', FOLDER]])
+  const flat = signed(QA1, 30850, [['d', 'c0ffee00-0000-4000-8000-000000000003'], ['name', 'Flat plan'], ['buzz-channel', FOLDER]])
+  events.push(project, other, flat)
+  const add = (holder: SignedEvent, name: string) => {
+    const planned = planAddMilestone(QA1, Date.now(), { project: fieldsOf(events, addressOf(holder)), folder: FOLDER, name, why: 'probe' })
+    events.push(sign(planned.change))
+    return planned.id
+  }
+  const build = add(project, 'Build')
+  const ship = add(project, 'Ship')
+  const polish = add(other, 'Polish')
+  const issue = (n: number, title: string, under = project) => {
+    const root = signed(QA1, 30851, [['d', `beef0000-0000-4000-8000-00000000000${n}`], ['title', title], ['h', FOLDER], ['a', addressOf(under)], ['ref', `LAU-${n}`]])
+    events.push(root, fieldChange(QA1, addressOf(root), 'status', 'todo', root.id))
+    return root
+  }
+  const into = (root: SignedEvent, id: string, under = project) =>
+    events.push(sign(planIssueMilestone(QA1, Date.now(), { issue: fieldsOf(events, addressOf(root)), folder: FOLDER, project: fieldsOf(events, addressOf(under)), id, why: 'probe' })!))
+  const lau3 = issue(3, 'Write the tests')
+  into(lau3, build)
+  const lau1 = issue(1, 'Login is slow')
+  into(lau1, build)
+  const lau2 = issue(2, 'Filed with no milestone')
+  const done = events.filter((e) => tag(e, 'a') === addressOf(lau3) && tag(e, 'field') === 'status').at(-1)!
+  events.push(signed(QA1, 1851, [['a', addressOf(lau3)], ['O', tag(lau3, 'd')!], ['field', 'status'], ['value', 'done'], ['stage', 'status', 'done'], ['h', FOLDER], ['prev', done.id]]))
+  const lone = issue(4, 'In a flat project', flat)
+  const setup = relay(events, { search: ['osnova.project', 'osnova.issue'] })
+  return { ...setup, project, other, flat, build, ship, polish, lau1, lau2, lau3, lone }
+}
+
+// — show: a project's plan, and an issue's milestone —
+{
+  const { context, project, lau1 } = workspace()
+  const shown = await run(context, 'show', [addressOf(project)])
+  const plan = (shown.ok ? shown.answer.plan : undefined) as { milestone: string; state?: string; progress?: string; issues: { ref: string }[] }[] | undefined
+  check('show prints the plan: each milestone in order, then No milestone', JSON.stringify(plan?.map((group) => group.milestone)) === JSON.stringify(['1. Build', '2. Ship', 'No milestone']), shown.ok ? JSON.stringify(plan?.map((g) => g.milestone)) : shown.message)
+  check('inside a milestone open issues come first, then closed ones', JSON.stringify(plan?.[0].issues.map((i) => i.ref)) === JSON.stringify(['LAU-1', 'LAU-3']), JSON.stringify(plan?.[0].issues.map((i) => i.ref)))
+  check('the first milestone with open work is the one being built, with how far it is', plan?.[0].state === 'being built' && plan?.[0].progress === '1 of 2 closed', JSON.stringify(plan?.[0]))
+  check('the issue in none is under No milestone', JSON.stringify(plan?.[2].issues.map((i) => i.ref)) === JSON.stringify(['LAU-2']), JSON.stringify(plan?.[2]))
+  check('a project with milestones prints the plan in place of the flat list', shown.ok && !('issues' in shown.answer), shown.ok ? Object.keys(shown.answer).join(',') : '')
+  const issue = await run(context, 'show', [addressOf(lau1)])
+  check('show of an issue names its milestone', issue.ok && issue.answer.milestone === '1. Build', issue.ok ? String(issue.answer.milestone) : issue.message)
+}
+{
+  const { context, flat } = workspace()
+  const shown = await run(context, 'show', [addressOf(flat)])
+  check('a project with no milestones lists its issues flat, with no plan', shown.ok && !('plan' in shown.answer) && (shown.answer.issues as unknown[]).length === 1, shown.ok ? Object.keys(shown.answer).join(',') : shown.message)
+}
+
+// — create-issue --milestone: one milestone change after the record —
+{
+  const { context, published, project, ship } = workspace()
+  const created = await run(context, 'create-issue', [], { project: addressOf(project), title: 'Release notes', milestone: '2' })
+  const record = mine(published).find((e) => e.kind === 30851)
+  const set = mine(published).filter((e) => sets(e).some((s) => s.field === 'milestone'))
+  check('create-issue --milestone signs one change setting the milestone, after the record', set.length === 1 && tag(set[0], 'value') === ship && tag(set[0], 'prev') === record?.id && tag(set[0], 'h') === FOLDER, created.ok ? JSON.stringify(set.map((e) => e.tags)) : created.message)
+  check('and says which milestone it is in', created.ok && (created.answer.created as { milestone?: string }).milestone === '2. Ship', created.ok ? JSON.stringify(created.answer.created) : '')
+}
+{
+  const { context, published, project } = workspace()
+  const created = await run(context, 'create-issue', [], { project: addressOf(project), title: 'Release notes', milestone: 'Launch' })
+  check('a milestone the project lacks is refused with the list it has, nothing published', !created.ok && /no milestone “Launch”\. It has: 1\. Build, 2\. Ship\./.test(created.message) && mine(published).length === 0, created.ok ? 'it was created' : created.message)
+}
+
+// — edit-issue --milestone: by name, by number, none —
+{
+  const { context, published, lau1, ship, events } = workspace()
+  const before = events.filter((e) => tag(e, 'a') === addressOf(lau1) && sets(e).some((s) => s.field === 'milestone')).at(-1)!
+  const moved = await run(context, 'edit-issue', [addressOf(lau1)], { milestone: 'Ship' })
+  const change = mine(published)
+  check('edit-issue --milestone signs one change, following the milestone it replaces', change.length === 1 && tag(change[0], 'field') === 'milestone' && tag(change[0], 'value') === ship && tag(change[0], 'prev') === before.id, moved.ok ? JSON.stringify(change.map((e) => e.tags)) : moved.message)
+  const out = await run(context, 'edit-issue', [addressOf(lau1)], { milestone: 'none' })
+  check('--milestone none empties it', out.ok && tag(mine(published)[1], 'value') === '', out.ok ? JSON.stringify(mine(published)[1]?.tags) : out.message)
+  const shown = await run(context, 'show', [addressOf(lau1)])
+  check('and the issue then reads as in none', shown.ok && shown.answer.milestone === undefined, shown.ok ? String(shown.answer.milestone) : shown.message)
+}
+{
+  const { context, published, lone } = workspace()
+  const answer = await run(context, 'edit-issue', [addressOf(lone)], { milestone: '1' })
+  check('--milestone on a project with none is refused, nothing published', !answer.ok && /has no milestones/.test(answer.message) && mine(published).length === 0, answer.ok ? 'it was written' : answer.message)
+}
+
+// — A move to another project empties the milestone, or sets the new one's, in the same change —
+{
+  const { context, published, lau1, other } = workspace()
+  const answer = await run(context, 'edit-issue', [addressOf(lau1)], { project: addressOf(other) })
+  const changes = mine(published)
+  const fields = sets(changes[0])
+  check('a move signs one change setting project and emptying milestone', changes.length === 1 && fields.some((s) => s.field === 'project' && s.value === addressOf(other)) && fields.some((s) => s.field === 'milestone' && s.value === ''), answer.ok ? JSON.stringify(changes.map((e) => e.tags)) : answer.message)
+  check('it still names its new parent in A', tag(changes[0], 'A') === addressOf(other), JSON.stringify(changes[0]?.tags))
+}
+{
+  const { context, published, lau1, other, polish } = workspace()
+  const answer = await run(context, 'edit-issue', [addressOf(lau1)], { project: addressOf(other), milestone: 'Polish' })
+  const fields = sets(mine(published)[0])
+  check('--project with --milestone sets the new project\'s milestone in the move', mine(published).length === 1 && fields.some((s) => s.field === 'milestone' && s.value === polish), answer.ok ? JSON.stringify(fields) : answer.message)
+}
+{
+  const { context, published, lau1, other } = workspace()
+  const answer = await run(context, 'edit-issue', [addressOf(lau1)], { project: addressOf(other), milestone: 'Build' })
+  check('a milestone only the old project has is refused on a move, nothing published', !answer.ok && /It has: 1\. Polish\./.test(answer.message) && mine(published).length === 0, answer.ok ? 'it moved' : answer.message)
+}
+
+// — The milestone commands: one change each —
+{
+  const { context, published, project } = workspace()
+  const added = await run(context, 'add-milestone', [addressOf(project)], { name: 'Launch', note: 'People can sign up.' })
+  const change = mine(published)
+  const fields = sets(change[0]).map((s) => s.field.split(':')[0])
+  check('add-milestone signs one change listing it with its name and note', change.length === 1 && JSON.stringify(fields.sort()) === JSON.stringify(['milestone-name', 'milestone-note', 'milestones']), added.ok ? JSON.stringify(change.map((e) => e.tags)) : added.message)
+  check('and answers the plan with it last', added.ok && JSON.stringify(added.answer.milestones) === JSON.stringify(['1. Build', '2. Ship', '3. Launch — People can sign up.']), added.ok ? JSON.stringify(added.answer.milestones) : '')
+  const first = await run(context, 'add-milestone', [addressOf(project)], { name: 'Design', first: true })
+  check('--first places a new one first, in the same change', first.ok && mine(published).length === 2 && (first.answer.milestones as string[])[0] === '1. Design', first.ok ? JSON.stringify(first.answer.milestones) : first.message)
+  const twice = await run(context, 'add-milestone', [addressOf(project)], { name: 'build' })
+  check('a name the project already has is refused', !twice.ok && /already has a milestone/.test(twice.message) && mine(published).length === 2, twice.ok ? 'added' : twice.message)
+}
+{
+  const { context, published, project, build } = workspace()
+  const renamed = await run(context, 'edit-milestone', [addressOf(project), '1'], { name: 'Rebuild' })
+  check('edit-milestone --name signs one milestone-name change', renamed.ok && mine(published).length === 1 && tag(mine(published)[0], 'field') === `milestone-name:${build}` && tag(mine(published)[0], 'value') === 'Rebuild', renamed.ok ? JSON.stringify(mine(published)[0]?.tags) : renamed.message)
+  const moved = await run(context, 'edit-milestone', [addressOf(project), 'Rebuild'], { after: 'Ship' })
+  check('--after moves it, and the plan renumbers', moved.ok && JSON.stringify(moved.answer.milestones) === JSON.stringify(['1. Ship', '2. Rebuild']), moved.ok ? JSON.stringify(moved.answer.milestones) : moved.message)
+  const unknown = await run(context, 'edit-milestone', [addressOf(project), 'Launch'], { name: 'x' })
+  check('a milestone the project lacks is refused with its list', !unknown.ok && /It has: 1\. Ship, 2\. Rebuild\./.test(unknown.message), unknown.ok ? 'edited' : unknown.message)
+}
+{
+  const { context, published, project, build, lau1 } = workspace()
+  const removed = await run(context, 'remove-milestone', [addressOf(project), 'Build'])
+  const change = mine(published)
+  check('remove-milestone signs one change taking it off the list', change.length === 1 && tag(change[0], 'field') === `milestones:${build}` && tag(change[0], 'value') === 'false', removed.ok ? JSON.stringify(change.map((e) => e.tags)) : removed.message)
+  check('and says its issues moved to No milestone', removed.ok && /Its 2 issues moved to No milestone/.test(String(removed.answer.note)), removed.ok ? String(removed.answer.note) : '')
+  const shown = await run(context, 'show', [addressOf(lau1)])
+  check('its issue then reads as in none', shown.ok && shown.answer.milestone === undefined, shown.ok ? String(shown.answer.milestone) : shown.message)
+  const restored = await run(context, 'remove-milestone', [addressOf(project), 'Build'], { restore: true })
+  check('--restore puts it back with its issues', restored.ok && tag(mine(published)[1], 'value') === 'true' && /Its 2 issues/.test(String(restored.answer.note)), restored.ok ? JSON.stringify(restored.answer) : restored.message)
+  const again = await run(context, 'show', [addressOf(lau1)])
+  check('and its issue is in it again', again.ok && String(again.answer.milestone).endsWith('Build'), again.ok ? String(again.answer.milestone) : again.message)
+}
+
+finish('milestones')

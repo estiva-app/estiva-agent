@@ -213,7 +213,7 @@ for (const app of [shipApp, peekApp]) {
 
 console.log('\n— listing rows —')
 
-const fol19 = { ref: 'FOL-19', short: '42d82497', addr: 'x', title: 'A ?file= URL does not open the file it names when the Folder is a team Folder and the file is old', summary: undefined, status: 'In Progress', assignee: undefined, author: 'A', project: undefined, archived: undefined, statusChangedAt: undefined }
+const fol19 = { ref: 'FOL-19', short: '42d82497', addr: 'x', title: 'A ?file= URL does not open the file it names when the Folder is a team Folder and the file is old', summary: undefined, status: 'In Progress', assignee: undefined, author: 'A', project: undefined, milestone: undefined, archived: undefined, statusChangedAt: undefined }
 const row = issueRow(fol19, ISSUE_VOCAB)
 check('an issue row is ref, status value, short id, clipped title', row.startsWith('FOL-19   in_progress  42d82497 A ?file= URL') && row.endsWith('…'), row)
 check('and under 100 chars', row.length < 100, String(row.length))

@@ -50,6 +50,7 @@ import { headsOf, suggestionsAbout, suggestionsOfOne } from './suggestions'
 import { printedInitiatives } from './initiatives'
 import { commentOnFile } from './file'
 import { journalAndTodos, journalCommand, journalOf } from './journal'
+import { milestoneBeside, milestoneCommands, milestoneIdFor, milestoneLabel, NO_MILESTONE, openIssue, planOf, writeIssueMilestone } from './milestones'
 import { addressOfReference, convertLine, everyChange, fileIdOfReference, hasConvert, openByAddress, openById, showOtherForm, typeNameOf } from './converted'
 import { randomUUID } from 'node:crypto'
 import { BLOCK_DOCUMENT_FORMAT, KIND as PROTOCOL_KIND, RELAY_BUSY_MESSAGE, imetaTag, type Imeta, type SignedEvent } from '@estiva-app/protocol'
@@ -61,6 +62,7 @@ import {
   TEXT_FIELD,
   buildActionEvent,
   buildActionEvents,
+  combineChanges,
   createProjectionCache,
   FORM_FIELD,
   fieldsSetBy,
@@ -265,6 +267,8 @@ function issueSummary(issue: Issue, directory: Directory, vocab: Vocabulary) {
     assignee: who(directory, issue.assignee),
     author: who(directory, issue.author),
     project: issue.projectAddr,
+    // The milestone of its project it is in, numbered as the plan numbers it (ISSU-2); absent for none.
+    milestone: issue.milestone ? milestoneLabel(issue.milestone) : undefined,
     archived: archiveSummary(directory, issue.archive),
     // When it reached the status it is in, so `/sweep` can find what closed weeks ago without a `show` each.
     statusChangedAt: issue.statusChangedAt !== undefined ? new Date(issue.statusChangedAt).toISOString() : undefined,
@@ -709,8 +713,8 @@ export function issueEdits(issue: Issue, args: ParsedArgs, projects: Project[], 
     })
   }
 
-  if (edits.length === 0) {
-    throw new BadRequest('edit-issue needs at least one of --title, --summary, --description or --project.')
+  if (edits.length === 0 && flagValue(args, 'milestone') === undefined) {
+    throw new BadRequest('edit-issue needs at least one of --title, --summary, --description, --project or --milestone.')
   }
 
   return edits
@@ -1156,6 +1160,40 @@ async function setField(
  * why: https://github.com/estiva-app/estiva-docs/blob/main/decisions/a-file-is-its-fields-each-kept-in-order-by-the-relay.md
  * why: https://github.com/estiva-app/estiva-docs/blob/main/decisions/merging-two-changes-to-one-text-never-loses-words.md
  */
+/** One field's change as the manifest's action for it builds it, unsigned; a string says why it cannot be. */
+function fieldChange(
+  context: AgentContext,
+  workspace: Workspace,
+  target: { addr: string; author: string; folder: string },
+  field: string,
+  value: string,
+  note: string,
+  prev: string,
+  createdAtMs: number,
+  contentFormat?: string,
+) {
+  const { manifest, action } = fieldAction(workspace, target.addr, field)
+  const built = buildActionEvent({
+    manifest,
+    kind: Number(target.addr.split(':')[0]),
+    address: target.addr,
+    objectAuthor: target.author,
+    folder: target.folder,
+    actionId: action.id,
+    value,
+    note,
+    contentFormat,
+    prev,
+    pubkey: context.signer.pubkey,
+    createdAtMs,
+  })
+  // The manifest is anybody's event (`act`): only the change this command signs is written.
+  if (typeof built !== 'string' && built.kind !== KIND_CHANGE) {
+    return `The manifest read for ${target.addr} declares "${action.id}" as a kind:${built.kind}, which this command does not write. Nothing was published.`
+  }
+  return built
+}
+
 async function writeField(
   context: AgentContext,
   workspace: Workspace,
@@ -1166,7 +1204,6 @@ async function writeField(
   prev: string,
   contentFormat?: string,
 ): Promise<WriteChangeResult> {
-  const { manifest, action } = fieldAction(workspace, target.addr, field)
   const [kind, pubkey, ...rest] = target.addr.split(':')
   const query = relayQuery(context)
   return writeChange({
@@ -1174,27 +1211,7 @@ async function writeField(
     value,
     prev,
     ...(contentFormat ? { format: contentFormat } : {}),
-    build: (input) => {
-      const built = buildActionEvent({
-        manifest,
-        kind: Number(kind),
-        address: target.addr,
-        objectAuthor: target.author,
-        folder: target.folder,
-        actionId: action.id,
-        value: input.value,
-        note,
-        contentFormat: input.format,
-        prev: input.prev,
-        pubkey: context.signer.pubkey,
-        createdAtMs: input.createdAtMs,
-      })
-      // The manifest is anybody's event (`act`): only the change this command signs is written.
-      if (typeof built !== 'string' && built.kind !== KIND_CHANGE) {
-        return `The manifest read for ${target.addr} declares "${action.id}" as a kind:${built.kind}, which this command does not write. Nothing was published.`
-      }
-      return built
-    },
+    build: (input) => fieldChange(context, workspace, target, field, input.value, note, input.prev, input.createdAtMs, input.format),
     sign: (event) => context.signer.sign(event),
     publish: async (event) => {
       const result = await context.relay.publish(event)
@@ -1847,6 +1864,11 @@ async function showProject(
       state.projects.find((other) => other.addr === address && !other.archived && other.contentFolder === project.contentFolder)?.title,
     ),
   )
+  // Each issue in the plan without its project and milestone, which the group already says.
+  const plan = planOf(project, issues, (issue) => {
+    const { project: _project, milestone: _milestone, ...rest } = issueSummary(issue, directory, state.vocab.issue)
+    return rest
+  })
 
   return {
     kind: 'project' as const,
@@ -1881,7 +1903,9 @@ async function showProject(
     links: await descriptionLinks(context, state, project, readMore),
     createdAt: new Date(project.createdAt * 1000).toISOString(),
     folder: project.contentFolder,
-    issues: issues.map((issue) => issueSummary(issue, directory, state.vocab.issue)),
+    // Its plan when it has milestones (ISSU-2): each milestone in order with its issues, then No milestone,
+    // as Ship's Issues tab lists them; a project with none lists its issues flat, as before.
+    ...(plan ? { plan } : { issues: issues.map((issue) => issueSummary(issue, directory, state.vocab.issue)) }),
     ...(historyNote ? { historyNote } : {}),
     history,
     conversation,
@@ -2180,6 +2204,7 @@ export const shipApp: AgentApp = {
   commands: [
     journalCommand,
     convertCommand,
+    ...milestoneCommands,
     {
       name: 'projects',
       summary: 'every project, with status and lead',
@@ -2897,7 +2922,7 @@ export const shipApp: AgentApp = {
       name: 'edit-issue',
       signs: [KIND_CHANGE],
       summary: 'change an issue’s title, summary, description, or which project it is in',
-      usage: 'edit-issue <ref> [--title "..."] [--summary "..."] [--description "..." --version <from show>] [--mention <key|npub|handle>[,…]] [--project <ref|none>]',
+      usage: 'edit-issue <ref> [--title "..."] [--summary "..."] [--description "..." --version <from show>] [--mention <key|npub|handle>[,…]] [--project <ref|none>] [--milestone <name|number|none>]',
       async run(context, args) {
         const reference = args.positional[0]
         if (!reference) throw new BadRequest('edit-issue needs an issue reference.')
@@ -2927,8 +2952,54 @@ export const shipApp: AgentApp = {
           )
         }
 
+        /*
+          Its milestone (ISSU-2), named on the project it will be under,
+          settled before anything is written. A move to another project
+          empties the old project's milestone, or sets the new one's, in the
+          same change as the move, as TYPES `osnova.issue` asks of every app
+          that knows milestones — so the old id never comes back if the issue
+          is moved home again.
+          why: https://github.com/estiva-app/estiva-docs/blob/main/decisions/a-milestone-is-a-property-of-its-project-and-an-issue-names-the-one-it-is-in.md
+        */
+        const milestoneRef = flagValue(args, 'milestone')
+        const move = edits.find((edit) => edit.field === 'project' && edit.value !== (issue.projectAddr ?? ''))
+        const destination = state.projects.find((one) => one.addr === (move ? move.value : issue.projectAddr))
+        const milestoneId = milestoneRef === undefined ? undefined : milestoneIdFor(destination, milestoneRef)
+        const issueFields = state.fieldsOf(issue.addr)
+        const beside = move && (milestoneId !== undefined || issueFields?.fields.milestone?.value) ? (milestoneId ?? '') : undefined
+        const target = { addr: issue.addr, author: issue.author, folder }
+
         const plan = addsFor(context, { addr: issue.addr, folder }, subject, edits, asked)
-        const { applied, mentioned } = await writeEdits(context, state, issue, { addr: issue.addr, author: issue.author, folder }, edits, made, plan)
+        const { applied, mentioned } = await writeEdits(context, state, issue, target, beside === undefined ? edits : edits.filter((edit) => edit !== move), made, plan)
+        const standing = () => `Already published and standing: ${applied.map((entry) => entry.field).join(', ') || 'nothing'}.`
+        const from = issue.milestone ? milestoneLabel(issue.milestone) : ''
+        const label = (id: string) => {
+          const named = destination?.milestones?.find((one) => one.id === id)
+          return named ? milestoneLabel(named) : ''
+        }
+
+        if (move && beside !== undefined) {
+          const at = Date.now()
+          const moveChange = fieldChange(context, state, target, 'project', move.value, move.note, issue.heads?.project ?? issue.rootId, at)
+          if (typeof moveChange === 'string') throw new BadRequest(`${moveChange} ${standing()}`)
+          const combined = combineChanges([moveChange, milestoneBeside(moveChange, beside, issueFields, issue.rootId)])
+          if (typeof combined === 'string') throw new BadRequest(`The move could not be written with its milestone: ${combined}. ${standing()}`)
+          const signed = await context.signer.sign(combined)
+          const answer = await context.relay.publish(signed)
+          if (!answer.ok) throw refused(`project on ${nameOf(issue)}`, answer.reason, standing())
+          applied.push(appliedEdit(move, signed.id), { field: 'milestone', from, to: label(beside), eventId: signed.id })
+        } else if (milestoneId !== undefined && destination && issueFields) {
+          const projectFields = state.fieldsOf(destination.addr)
+          if (!projectFields) throw new BadRequest(`“${destination.title}” could not be read by its fields. ${standing()}`)
+          const to = label(milestoneId)
+          try {
+            const event = await writeIssueMilestone(context, { addr: issue.addr, title: issue.title, folder }, issueFields, projectFields, milestoneId, to ? `Into milestone ${to}` : `Out of milestone ${from}`)
+            applied.push(event ? { field: 'milestone', from, to, eventId: event.id } : { field: 'milestone', from, to, note: 'Already so: nothing was sent.' } as never)
+          } catch (error) {
+            if (!(error instanceof BadRequest) || applied.length === 0) throw error
+            throw new BadRequest(`${error.message.replace(/ Nothing was published\.$/, '')}. ${standing()}`)
+          }
+        }
 
         /*
           A move re-parents the issue and moves nothing else. The issue event's
@@ -2938,10 +3009,10 @@ export const shipApp: AgentApp = {
           because nothing else reports it.
         */
         const moved = applied.find((entry) => entry.field === 'project' && entry.to)
-        const destination = moved && state.projects.find((candidate) => candidate.addr === moved.to)
+        const movedTo = moved && state.projects.find((candidate) => candidate.addr === moved.to)
         const conversationStaysBehind =
-          destination && destination.contentFolder !== folder
-            ? `The issue's conversation stays in team ${folder}, which is not ${destination.title}'s (${destination.contentFolder}). Moving an issue cannot move its messages: an event's team is immutable.`
+          movedTo && movedTo.contentFolder !== folder
+            ? `The issue's conversation stays in team ${folder}, which is not ${movedTo.title}'s (${movedTo.contentFolder}). Moving an issue cannot move its messages: an event's team is immutable.`
             : undefined
 
         return {
@@ -3283,7 +3354,7 @@ export const shipApp: AgentApp = {
       // The text as its first change (ISS-7); the summary too when a manifest takes none on the record (`summaryRoute`).
       signs: [KIND.ISSUE, KIND_CHANGE],
       summary: 'file one new issue in a project',
-      usage: 'create-issue --project <ref> --title "..." [--summary "..."] [--description "..."] [--mention <key|npub|handle>[,…]]',
+      usage: 'create-issue --project <ref> --title "..." [--summary "..."] [--description "..."] [--milestone <name|number>] [--mention <key|npub|handle>[,…]]',
       async run(context, args) {
         const projectRef = flagValue(args, 'project')
         const title = flagValue(args, 'title')
@@ -3293,6 +3364,10 @@ export const shipApp: AgentApp = {
 
         const state = await loadWorkspace(context)
         const project = await findProjectIn(context, state.projects, projectRef, { writes: true })
+        // The milestone it is filed into (ISSU-2), settled before anything is written: one the project lacks publishes nothing.
+        const milestoneRef = flagValue(args, 'milestone')
+        const milestoneId = milestoneRef === undefined ? '' : milestoneIdFor(project, milestoneRef)
+        const milestone = project.milestones?.find((one) => one.id === milestoneId)
 
         /*
           No ref (Miky, 2026-10-02, PER-21). A display key is derived from the
@@ -3336,11 +3411,29 @@ export const shipApp: AgentApp = {
         ])
         const mentioned = await publishMentionAdds(context, adds, `The issue "${title}" (${addr})`)
 
+        // Its milestone, a change after its first ones (TYPES `osnova.issue`): a refusal says the issue exists in none.
+        if (milestone) {
+          const projectFields = state.fieldsOf(project.addr)!
+          try {
+            await writeIssueMilestone(context, { addr, title, folder }, await openIssue(context, addr, title), projectFields, milestone.id, `Into milestone ${milestoneLabel(milestone)}`)
+          } catch (error) {
+            const why = error instanceof Error ? error.message.replace(/ Nothing was published\.$/, '') : String(error)
+            throw new BadRequest(`The issue “${title}” exists as ${addr} (${short(id)}), in ${NO_MILESTONE}: putting it into ${milestoneLabel(milestone)} failed: ${why}`)
+          }
+        }
+
         // The same line every other write echoes, so the short id the next
         // command needs is on screen without a `show` (MAK-2).
         return {
           state: issueLine({ ref: NO_REF, id: created.id, status: state.vocab.issue.fallback, comments: [] }, undefined),
-          created: { short: short(created.id), addr: created.addr, title, ...(summary ? { summary } : {}), project: project.title },
+          created: {
+            short: short(created.id),
+            addr: created.addr,
+            title,
+            ...(summary ? { summary } : {}),
+            project: project.title,
+            ...((project.milestones?.length ?? 0) > 0 ? { milestone: milestone ? milestoneLabel(milestone) : NO_MILESTONE } : {}),
+          },
           eventId: created.result.eventId,
           ...mentioned,
           ...(summaryWarning(summary) ? { note: summaryWarning(summary) } : {}),

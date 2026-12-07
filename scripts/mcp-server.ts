@@ -138,6 +138,8 @@ const TOOL_COMMANDS: Record<string, { app: AgentApp; command: string }> = {
   ship_create_issue: { app: shipApp, command: 'create-issue' },
   ship_journal: { app: shipApp, command: 'journal' },
   ship_convert: { app: shipApp, command: 'convert' },
+  // Every milestone command signs one change, so one names the kinds for all.
+  ship_milestone: { app: shipApp, command: 'add-milestone' },
   ship_create_project: { app: shipApp, command: 'create-project' },
   peek_reply: { app: peekApp, command: 'reply' },
   peek_edit_message: { app: peekApp, command: 'edit' },
@@ -186,6 +188,10 @@ const WRITE_NOTE =
 /** A file's summary, as every tool that writes one describes it (SPEC §6.12). */
 const SUMMARY_NOTE =
   "Optional. One or two sentences of plain text, about 240 characters, saying what it is for — its one-line identity under the title on cards, in lists and in the link picker. Longer is written whole and cut by readers. Fails when the app's manifest declares no summary yet."
+
+/** The milestone an issue goes into (ISSU-2), as both issue tools take it. */
+const MILESTONE_NOTE =
+  "Optional. The milestone of the project to put it in: its number or its name, as `ship_get_issue` on the project lists them under `plan`. One the project lacks is refused with the list it has, nothing published."
 
 /** Who a description mentions anew (SPEC §11.8, WBD-9), as every tool that writes one takes it. */
 const MENTION_PROPERTY = {
@@ -262,7 +268,8 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
     {
       name: 'ship_get_issue',
       description:
-        'Read one Estiva Ship issue or project in full: for an issue its description, status, assignee, change history and conversation; for a project its description, status, lead, both of its teams, its issues and its conversation. ' +
+        'Read one Estiva Ship issue or project in full: for an issue its description, status, assignee, milestone, change history and conversation; for a project its description, status, lead, both of its teams, its issues and its conversation. ' +
+        'A project with milestones prints `plan` in place of `issues`: each milestone in order ("1. Name", its note, `being built` or `finished`, how far it is) with its issues, open ones first, then No milestone. ' +
         'Both carry `journal`: the Decisions and Updates on the Journal about it (a project: about it and its issues), newest first, each with its status, who decided and wrote it, and why; and `todos`: the To-dos about it nobody has answered, and those a person kept for Later (status `open`, marked `kept`: decided, do not ask again).' +
         'Use it before editing anything — a project description in particular is returned nowhere else in full, and overwriting one that was never read is how a brief gets lost. ' +
         'For "where is this issue now" ask `ship_status` instead: this returns the whole description and conversation every time, and most calls to it were that question. ' +
@@ -429,8 +436,9 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
           project: {
             type: 'string',
             description:
-              'Optional. Project name, part of one, or its address — refuses if it matches more than one. "none" detaches the issue from every project.',
+              'Optional. Project name, part of one, or its address — refuses if it matches more than one. "none" detaches the issue from every project. A move empties the issue\'s milestone in the same change, unless `milestone` names one of the new project\'s.',
           },
+          milestone: { type: 'string', description: `${MILESTONE_NOTE} "none" takes it out of its milestone.` },
         },
         required: ['ref'],
         additionalProperties: false,
@@ -621,9 +629,31 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
           title: { type: 'string', description: 'A short title.' },
           summary: { type: 'string', description: SUMMARY_NOTE },
           description: { type: 'string', description: 'Optional body text.' },
+          milestone: { type: 'string', description: MILESTONE_NOTE },
           mention: MENTION_PROPERTY,
         },
         required: ['project', 'title'],
+        additionalProperties: false,
+      },
+    },
+    {
+      name: 'ship_milestone',
+      description:
+        "Change a Ship project's plan: add a milestone, edit one (rename it, set its note, or move it with `after` or `first`), remove one (its issues move to No milestone) or restore a removed one. Each is one signed change. " +
+        "`ship_get_issue` on the project prints the plan (`plan`: its milestones in order with their issues, then No milestone); put an issue into a milestone with `ship_edit_issue` or `ship_create_issue`'s `milestone`. " +
+        WRITE_NOTE,
+      inputSchema: {
+        type: 'object',
+        properties: {
+          action: { type: 'string', enum: ['add', 'edit', 'remove', 'restore'] },
+          project: { type: 'string', description: 'Project name, part of one, its short id or its address.' },
+          milestone: { type: 'string', description: 'For edit, remove and restore: its number, its name or part of it.' },
+          name: { type: 'string', description: 'For add (required) and edit: its name.' },
+          note: { type: 'string', description: 'For add and edit: one line on what a person can do when it lands. An empty string clears it.' },
+          after: { type: 'string', description: 'For add and edit: the milestone it goes after (number or name). Left out, a new one goes last.' },
+          first: { type: 'boolean', description: 'For add and edit: put it first.' },
+        },
+        required: ['action', 'project'],
         additionalProperties: false,
       },
     },
@@ -1082,7 +1112,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
         // Same reason as `ship_edit_project` below: an empty string is how a
         // description is cleared, and `flagsFrom` would drop it.
         const flags: Record<string, string | true> = {}
-        for (const name of ['title', 'summary', 'description', 'version', 'mention', 'project']) {
+        for (const name of ['title', 'summary', 'description', 'version', 'mention', 'project', 'milestone']) {
           const value = input[name]
           if (typeof value === 'string') flags[name] = value
         }
@@ -1132,7 +1162,23 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
         return await dispatch(command('create-project'), args(flagsFrom(input, ['team', 'title', 'summary', 'description', 'mention'])))
 
       case 'ship_create_issue':
-        return await dispatch(command('create-issue'), args(flagsFrom(input, ['project', 'title', 'summary', 'description', 'mention'])))
+        return await dispatch(command('create-issue'), args(flagsFrom(input, ['project', 'title', 'summary', 'description', 'milestone', 'mention'])))
+
+      case 'ship_milestone': {
+        const action = str(input.action)
+        const which = { add: 'add-milestone', edit: 'edit-milestone', remove: 'remove-milestone', restore: 'remove-milestone' }[action]
+        if (!which) throw new BadRequest('ship_milestone takes action add, edit, remove or restore.')
+        // Not `flagsFrom`, for `ship_edit_project`'s reason: an empty note is how one is cleared.
+        const flags: Record<string, string | true> = {}
+        for (const name of ['name', 'note', 'after']) {
+          const value = input[name]
+          if (typeof value === 'string') flags[name] = value
+        }
+        if (input.first === true) flags.first = true
+        if (action === 'restore') flags.restore = true
+        const positional = [str(input.project), ...(action === 'add' ? [] : [str(input.milestone)])]
+        return await dispatch(command(which), args(flags, positional))
+      }
 
       case 'ship_journal': {
         const flags = flagsFrom(input, ['word', 'about', 'title', 'why', 'text', 'by', 'answer', 'from', 'suggest', 'reason', 'place'])
