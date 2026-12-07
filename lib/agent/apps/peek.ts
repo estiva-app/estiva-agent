@@ -363,7 +363,7 @@ async function mentioning(context: AgentContext, args: Parameters<typeof flagVal
   return { body: withMentions(text, mentioned), mentioned }
 }
 
-/** The owner's `comment` action on a topic. */
+/** The owner's `comment` action on a topic. `body` is {@link mentioning}'s: a body that skipped it could name anybody. */
 function comment(context: AgentContext, topic: Topic, body: string, replyTo?: { id: string; kind: number; author: string }) {
   return onTopic(context, topic, () => 'comment', body, KIND.COMMENT, replyTo)
 }
