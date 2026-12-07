@@ -29,3 +29,11 @@ env -u ESTIVA_ID_CLIENT_ID -u ESTIVA_ID_CLIENT_SECRET ESTIVA_AGENT_ENV="$wrong" 
   "${cmd[@]}" status 42d82497 2>&1 >/dev/null; echo "exit $?"
 echo "— proxy page —"
 ESTIVA_ID_BASE=http://127.0.0.1:$port "${cmd[@]}" status 42d82497 2>&1 >/dev/null; echo "exit $?"
+
+# 3. (ANA-5) Estiva ID not reachable at all: a closed port, and a name that does not resolve
+#    → "Estiva ID could not be reached at <host> (<why>); check the connection or try again in a minute."
+closed=$(node -e "const s=require('net').createServer().listen(0,'127.0.0.1',()=>{const p=s.address().port;s.close(()=>console.log(p))})")
+echo "— closed port —"
+ESTIVA_ID_BASE=http://127.0.0.1:$closed "${cmd[@]}" status 42d82497 2>&1 >/dev/null; echo "exit $?"
+echo "— unresolvable name —"
+ESTIVA_ID_BASE=https://estiva-id.invalid "${cmd[@]}" status 42d82497 2>&1 >/dev/null; echo "exit $?"

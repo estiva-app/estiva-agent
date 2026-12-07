@@ -89,6 +89,38 @@ console.log('\n— a refusal —')
   check("a plain-text 500 keeps the service's own words", message === 'POST /token → 500 Something went wrong', message ?? 'resolved')
 }
 
+console.log('\n— Estiva ID not reachable at all (ANA-5) —')
+{
+  /** The real fetch against `base`: what Node itself says when nothing answers. */
+  const reach = async (base: string) => {
+    try {
+      await clientCredentialsToken({ clientId: 'claude-miky', clientSecret: 's', base })
+      return 'resolved'
+    } catch (error) {
+      return failureLine(error)
+    }
+  }
+  const { createServer } = await import('node:net')
+  const port = await new Promise<number>((resolve) => {
+    const server = createServer().listen(0, '127.0.0.1', () => {
+      const { port } = server.address() as { port: number }
+      server.close(() => resolve(port))
+    })
+  })
+  const closed = await reach(`http://127.0.0.1:${port}`)
+  check(
+    'a refused connection says Estiva ID could not be reached and why, in one line',
+    closed === `Failed: Estiva ID could not be reached at 127.0.0.1:${port} (the connection was refused); check the connection or try again in a minute.`,
+    closed,
+  )
+  const nowhere = await reach('http://estiva-id.invalid')
+  check(
+    'a name that does not resolve says so, not "fetch failed"',
+    /^Failed: Estiva ID could not be reached at estiva-id\.invalid \((its name does not resolve|its name could not be looked up)\); check the connection or try again in a minute\.$/.test(nowhere),
+    nowhere,
+  )
+}
+
 console.log('\n— a failure after sign-in —')
 {
   const refused = new SignRefused(530, 'Estiva ID refused to sign kind:27235 — <!DOCTYPE html>\n<html lang="en-US"><head>')
