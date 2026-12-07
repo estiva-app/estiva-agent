@@ -58,6 +58,7 @@ import { addressesOfUrl, fileLinkOf, printedLinks } from '../links'
 import { askedToMention, fileText, mentionAdds, mentionedKeys, NO_MENTIONS, publishMentionAdds, relayMembers, withMentions } from '../mentions'
 import { profilesOf } from '../profiles'
 import { resolveOne } from '../resolve'
+import { addToInitiativeCommand, initiativesCommand, printedInitiatives } from './initiatives'
 import { summaryAction, summaryRoute, summaryText, summaryWarning } from '../summary'
 import { mergedLine, textAsks } from '../text-merge'
 
@@ -443,7 +444,13 @@ export const fileApp: AgentApp = {
       async run(context, args) {
         const address = await fileArg(context, args, 'show')
         const cache = createProjectionCache()
-        const [file, folderId, head] = await Promise.all([readFile(context, address, cache), folderOfFile(context, address), textHead(context, address)])
+        const [file, folderId, head, initiatives] = await Promise.all([
+          readFile(context, address, cache),
+          folderOfFile(context, address),
+          textHead(context, address),
+          // A topic's list names any file by its id (SPEC §6.14), so a page or a topic is in initiatives as a project is.
+          printedInitiatives(context, pointerOf(address).identifier, cache),
+        ])
         const text = textOf(file)
         // The Folder's own record names it (§3.2); `listFolders` would read every Folder's listing for one name.
         const [channel] = folderId ? await relayQuery(context)([{ kinds: [KIND_FOLDER], '#d': [folderId], limit: 1 }]) : []
@@ -456,6 +463,8 @@ export const fileApp: AgentApp = {
           folderId,
           address,
           url: await fileLinkOf(context, address, file.slots.title?.value, file.openUrl),
+          // The initiatives whose list names it (CLA-1), or "none".
+          initiatives,
           /*
             The text as `describe` takes it back: one chunk per block, a blank
             line apart. `version` is the save that text is (§6.2); pass it to
@@ -695,5 +704,7 @@ export const fileApp: AgentApp = {
         }
       },
     },
+    initiativesCommand,
+    addToInitiativeCommand,
   ],
 }
