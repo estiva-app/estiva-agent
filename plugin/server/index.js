@@ -22970,7 +22970,7 @@ async function clientCredentialsToken({
     }
     if (code === "invalid_client") {
       throw new Error(
-        `Estiva ID refused the credential ${clientId}${source ? ` from ${describeSource(source)}` : ""} (invalid_client): its secret is wrong or was re-issued, and the current one belongs there.`
+        `Estiva ID refused the credential ${clientId} (invalid_client): ${source ? `the secret in ${describeSource(source)}` : "its secret"} is wrong or was re-issued.`
       );
     }
     throw new Error(`POST /token \u2192 ${response.status} ${detail}`);
@@ -22978,9 +22978,8 @@ async function clientCredentialsToken({
   return JSON.parse(text2);
 }
 function describeSource(source) {
-  if (source.from === "environment") return "the environment variable ESTIVA_ID_CLIENT_SECRET";
-  if (source.from === "mixed") return `the environment and ${source.file}`;
-  return source.file;
+  const from = source.secretFrom ?? (source.from === "mixed" ? "environment" : source.from);
+  return from === "environment" ? "the environment variable ESTIVA_ID_CLIENT_SECRET" : source.file;
 }
 function oneLine(text2) {
   return text2.replace(/\s+/g, " ").trim().slice(0, 200);
@@ -22990,9 +22989,10 @@ function isMarkup(text2) {
 }
 function notAnswered(status2, body) {
   const proxy = status2 === 502 || status2 === 503 || status2 === 504 || status2 >= 520 && status2 <= 530;
-  if (isMarkup(body) || proxy && !body.trim().startsWith("{") || status2 >= 500 && !body.trim()) {
+  if (status2 >= 500 && (isMarkup(body) || proxy && !body.trim().startsWith("{") || !body.trim())) {
     return `Estiva ID did not answer (${status2}); try again in a minute.`;
   }
+  if (isMarkup(body)) return `Something in front of Estiva ID refused the request (${status2}) with a web page, not Estiva ID's own answer.`;
   return void 0;
 }
 function plainFailure(error2) {
@@ -23000,17 +23000,17 @@ function plainFailure(error2) {
   const status2 = error2?.status;
   if (error2 instanceof Error && error2.name === "SignRefused" && typeof status2 === "number") {
     const reason = message.split(" \u2014 ").slice(1).join(" \u2014 ");
-    const unanswered = notAnswered(status2, reason);
+    const unanswered = !reason.trim() || isMarkup(reason) ? notAnswered(status2, reason) : void 0;
     if (unanswered) return unanswered;
   }
   const skew = /timestamp outside ±(\d+)s window(?: \(delta: (-?\d+)s\))?/.exec(message);
   if (skew) {
     const off = skew[2] === void 0 ? "off" : `${Math.abs(Number(skew[2]))} s off`;
-    return `The relay refused a sign-in signed ${off} its clock (it allows ${skew[1]} s): this machine's clock is wrong, or signing waited behind a burst of calls; run it again, and if it repeats, set the clock.`;
+    return `The relay refused a sign-in signed ${off} its clock (it allows ${skew[1]} s): this machine's clock is off, or signing waited behind a burst of calls.`;
   }
-  const markup = /<(!doctype html|html|!--|head|body)\b/i.exec(message);
+  const markup = /(?:\b[1-5]\d\d|—|:)\s*(?=<!doctype html|<html\b|<head\b|<body\b|<!--)/i.exec(message);
   if (markup) {
-    const before = message.slice(0, markup.index).replace(/[\s—:-]+$/, "");
+    const before = message.slice(0, markup.index + markup[0].length).replace(/[\s—:-]+$/, "");
     return `${before} (a web page, not the service's own error)`;
   }
   return message.replace(/\s*\n\s*/g, " ");
@@ -23117,7 +23117,8 @@ function loadCredentials(env = process.env) {
     source: {
       from: idFrom === secretFrom ? idFrom : "mixed",
       file,
-      fileState
+      fileState,
+      secretFrom
     }
   };
 }
@@ -23355,7 +23356,7 @@ async function connectionStatus(app, { client } = {}) {
     hops.push({ hop: "token", ok: false, detail: message });
     return done(
       false,
-      message.includes("invalid_client") ? "The identity service rejected this client id and secret. Re-issuing a credential replaces the previous one, so a secret that worked before and fails now is the expected shape of that rather than a fault. A replacement comes from an Estiva ID administrator." : `The identity service could not be reached or refused the credential at ${credentials.base}. Nothing reached the relay.`,
+      message.includes("invalid_client") ? "The identity service rejected this client id and secret. Re-issuing a credential replaces the previous one, so a secret that worked before and fails now is the expected shape of that rather than a fault. A replacement comes from an Estiva ID administrator." : /^(Estiva ID did not answer|Something in front of Estiva ID)/.test(message) ? `${message} Nothing reached the relay.` : `The identity service could not be reached or refused the credential at ${credentials.base}. Nothing reached the relay.`,
       { identityService: credentials.base }
     );
   }

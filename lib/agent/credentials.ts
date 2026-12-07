@@ -60,6 +60,8 @@ export interface CredentialSource {
   /** The file that was read or looked for, whichever happened. */
   file: string
   fileState: 'read' | 'absent' | 'unreadable'
+  /** Where the secret itself came from: the place a refused credential is fixed. */
+  secretFrom?: 'environment' | 'file'
 }
 
 /** Credentials with the default already applied, so callers need no `??`. */
@@ -171,10 +173,11 @@ export async function clientCredentialsToken({
       credential and where it was read from. A re-issued credential replaces the
       old one, so "worked yesterday" is the usual shape of this (PEEK-168).
     */
+    // States where the secret is and nothing to do: text that reaches a model never instructs (CLAUDE.md).
     if (code === 'invalid_client') {
       throw new Error(
-        `Estiva ID refused the credential ${clientId}${source ? ` from ${describeSource(source)}` : ''} ` +
-          `(invalid_client): its secret is wrong or was re-issued, and the current one belongs there.`,
+        `Estiva ID refused the credential ${clientId} (invalid_client): ` +
+          `${source ? `the secret in ${describeSource(source)}` : 'its secret'} is wrong or was re-issued.`,
       )
     }
     throw new Error(`POST /token → ${response.status} ${detail}`)
@@ -183,9 +186,8 @@ export async function clientCredentialsToken({
 }
 
 function describeSource(source: CredentialSource): string {
-  if (source.from === 'environment') return 'the environment variable ESTIVA_ID_CLIENT_SECRET'
-  if (source.from === 'mixed') return `the environment and ${source.file}`
-  return source.file
+  const from = source.secretFrom ?? (source.from === 'mixed' ? 'environment' : source.from)
+  return from === 'environment' ? 'the environment variable ESTIVA_ID_CLIENT_SECRET' : source.file
 }
 
 /** Up to 200 characters of a body, on one line. */
@@ -209,9 +211,12 @@ function isMarkup(text: string): boolean {
  */
 export function notAnswered(status: number, body: string): string | undefined {
   const proxy = status === 502 || status === 503 || status === 504 || (status >= 520 && status <= 530)
-  if (isMarkup(body) || (proxy && !body.trim().startsWith('{')) || (status >= 500 && !body.trim())) {
+  if (status >= 500 && (isMarkup(body) || (proxy && !body.trim().startsWith('{')) || !body.trim())) {
     return `Estiva ID did not answer (${status}); try again in a minute.`
   }
+  // A page on a 4xx is something in front of Estiva ID blocking the request (an access rule, a firewall):
+  // waiting will not fix it, and it says nothing about the credential.
+  if (isMarkup(body)) return `Something in front of Estiva ID refused the request (${status}) with a web page, not Estiva ID's own answer.`
   return undefined
 }
 
@@ -230,8 +235,9 @@ export function plainFailure(error: unknown): string {
   const message = error instanceof Error ? error.message : String(error)
   const status = (error as { status?: unknown } | null)?.status
   if (error instanceof Error && error.name === 'SignRefused' && typeof status === 'number') {
+    // The identity signer has already unwrapped a JSON error into its words: only a page or nothing is rewritten.
     const reason = message.split(' — ').slice(1).join(' — ')
-    const unanswered = notAnswered(status, reason)
+    const unanswered = !reason.trim() || isMarkup(reason) ? notAnswered(status, reason) : undefined
     if (unanswered) return unanswered
   }
 
@@ -241,13 +247,14 @@ export function plainFailure(error: unknown): string {
     const off = skew[2] === undefined ? 'off' : `${Math.abs(Number(skew[2]))} s off`
     return (
       `The relay refused a sign-in signed ${off} its clock (it allows ${skew[1]} s): ` +
-      "this machine's clock is wrong, or signing waited behind a burst of calls; run it again, and if it repeats, set the clock."
+      "this machine's clock is off, or signing waited behind a burst of calls."
     )
   }
 
-  const markup = /<(!doctype html|html|!--|head|body)\b/i.exec(message)
+  // Only a page that follows a status or a dash, as a response body does: a title quoting `<body>` is not cut.
+  const markup = /(?:\b[1-5]\d\d|—|:)\s*(?=<!doctype html|<html\b|<head\b|<body\b|<!--)/i.exec(message)
   if (markup) {
-    const before = message.slice(0, markup.index).replace(/[\s—:-]+$/, '')
+    const before = message.slice(0, markup.index + markup[0].length).replace(/[\s—:-]+$/, '')
     return `${before} (a web page, not the service's own error)`
   }
   return message.replace(/\s*\n\s*/g, ' ')
@@ -486,6 +493,7 @@ export function loadCredentials(env: NodeJS.ProcessEnv = process.env): ResolvedC
       from: idFrom === secretFrom ? idFrom : 'mixed',
       file,
       fileState,
+      secretFrom,
     },
   }
 }

@@ -69,8 +69,11 @@ fi
 
 # Run from the caller's directory, so a relative path (`--attach shot.png`) means what it says.
 [ -x "$DIR/node_modules/.bin/tsx" ] || { echo "$app: $DIR has no dependencies installed (npm ci there)." >&2; exit 66; }
+# The agent reads the file itself (loadCredentials), so a value set in the environment wins over it,
+# as documented, and a refusal names the file the secret came from (ANA-3). Sourcing it here made
+# every value look like an environment variable.
 if [ -f "$ENVFILE" ]; then
-  set -a; . "$ENVFILE"; set +a
+  export ESTIVA_AGENT_ENV_FILE="$ENVFILE"
 elif [ -z "$ESTIVA_ID_CLIENT_ID" ]; then
   echo "$app: no credential: $ENVFILE is missing and ESTIVA_ID_CLIENT_ID is not set." >&2; exit 66
 fi

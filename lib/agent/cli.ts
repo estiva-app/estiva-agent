@@ -635,7 +635,9 @@ export async function connectionStatus(
         ? 'The identity service rejected this client id and secret. Re-issuing a credential replaces the previous one, ' +
             'so a secret that worked before and fails now is the expected shape of that rather than a fault. ' +
             'A replacement comes from an Estiva ID administrator.'
-        : `The identity service could not be reached or refused the credential at ${credentials.base}. Nothing reached the relay.`,
+        : /^(Estiva ID did not answer|Something in front of Estiva ID)/.test(message)
+          ? `${message} Nothing reached the relay.`
+          : `The identity service could not be reached or refused the credential at ${credentials.base}. Nothing reached the relay.`,
       { identityService: credentials.base },
     )
   }
@@ -772,6 +774,8 @@ export async function run(apps: AgentApp[], argv: string[]): Promise<never> {
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
     console.error(failureLine(error))
+    // A failure plainFailure already said in its own line gets no second, older hint that could contradict it (ANA-3).
+    if (!(error instanceof BadRequest) && plainFailure(error) !== message.replace(/\s*\n\s*/g, ' ')) process.exit(1)
 
     /*
       Two failures worth naming, because they are the ones that will actually

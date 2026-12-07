@@ -5,7 +5,7 @@
  * why: https://github.com/estiva-app/estiva-docs/blob/main/decisions/sign-in-is-plain-oauth.md
  */
 import { SignRefused } from '@estiva-app/identity'
-import { clientCredentialsToken, plainFailure, type CredentialSource } from '../lib/agent/credentials'
+import { clientCredentialsToken, type CredentialSource } from '../lib/agent/credentials'
 import { failureLine } from '../lib/agent/cli'
 
 let failures = 0
@@ -62,13 +62,18 @@ console.log('\n— a refusal —')
   const { message } = await exchange(401, { error: 'invalid_client', error_description: 'Unknown or disabled app' }, 'wrong', 'http://id.test', source)
   // `doctor` tells a rotated secret apart by this word.
   check(
-    'a wrong secret prints one line naming the credential and where it was read, still saying invalid_client',
+    'a wrong secret prints one line naming the credential and the file its secret is in, still saying invalid_client',
     message ===
-      'Estiva ID refused the credential claude-miky from /home/x/.estiva-agent.env (invalid_client): its secret is wrong or was re-issued, and the current one belongs there.',
+      'Estiva ID refused the credential claude-miky (invalid_client): the secret in /home/x/.estiva-agent.env is wrong or was re-issued.',
     message ?? 'resolved',
   )
   const fromEnv = await exchange(401, { error: 'invalid_client' }, 'wrong', 'http://id.test', { ...source, from: 'environment' })
-  check('a secret from the environment says so', fromEnv.message?.includes('from the environment variable ESTIVA_ID_CLIENT_SECRET (invalid_client)') === true, fromEnv.message ?? 'resolved')
+  check('a secret from the environment says so', fromEnv.message?.includes('the secret in the environment variable ESTIVA_ID_CLIENT_SECRET is wrong') === true, fromEnv.message ?? 'resolved')
+  // The id from the environment, the secret from the file: the line names where the secret is, not both.
+  const mixed = await exchange(401, { error: 'invalid_client' }, 'wrong', 'http://id.test', { ...source, from: 'mixed', secretFrom: 'file' })
+  check('a mixed setup names only where the secret is', mixed.message?.includes('the secret in /home/x/.estiva-agent.env is wrong') === true, mixed.message ?? 'resolved')
+  const unknown = await exchange(401, { error: 'invalid_client' }, 'wrong')
+  check('with no source it names no place', unknown.message === 'Estiva ID refused the credential claude-miky (invalid_client): its secret is wrong or was re-issued.', unknown.message ?? 'resolved')
 }
 {
   // What 17 Nov – 5 Dec printed: Cloudflare's page in front of Estiva ID (ANA-3).
@@ -90,22 +95,30 @@ console.log('\n— a failure after sign-in —')
   check('a /sign refused with a proxy page reads as Estiva ID not answering', failureLine(refused) === 'Failed: Estiva ID did not answer (530); try again in a minute.', failureLine(refused))
   const words = new SignRefused(403, 'Estiva ID refused to sign kind:9 — kind not allowed')
   check("a /sign refusal in the service's words is kept", failureLine(words) === 'Failed: Estiva ID refused to sign kind:9 — kind not allowed', failureLine(words))
+  const busy = new SignRefused(503, 'Estiva ID refused to sign kind:9 — database unavailable')
+  check("a /sign 503 in the service's own words keeps them", failureLine(busy) === 'Failed: Estiva ID refused to sign kind:9 — database unavailable', failureLine(busy))
 }
 {
-  const skew = new Error('relay 401: NIP-98 auth failed: event timestamp outside ±60s window (delta: 68s)')
+  const skew = new Error('NIP-98 HTTP Auth verification failed: event timestamp outside ±60s window (delta: 68s)')
   check(
-    'a clock-skew refusal says how far off and what to do',
-    plainFailure(skew) ===
-      "The relay refused a sign-in signed 68 s off its clock (it allows 60 s): this machine's clock is wrong, or signing waited behind a burst of calls; run it again, and if it repeats, set the clock.",
-    plainFailure(skew),
+    'a clock-skew refusal says how far off, and instructs nothing',
+    failureLine(skew) ===
+      "Failed: The relay refused a sign-in signed 68 s off its clock (it allows 60 s): this machine's clock is off, or signing waited behind a burst of calls.",
+    failureLine(skew),
   )
-  const bare = new Error('relay 401: auth event timestamp outside ±60s window')
-  check('the wording without a delta still reads as the clock', plainFailure(bare).startsWith('The relay refused a sign-in signed off its clock (it allows 60 s)'), plainFailure(bare))
+  const bare = new Error('auth event timestamp outside ±60s window')
+  check('the wording without a delta still reads as the clock', failureLine(bare).startsWith('Failed: The relay refused a sign-in signed off its clock (it allows 60 s)'), failureLine(bare))
 }
 {
   const other = new Error('GET https://relay.test/x → 502 <html><body>Bad gateway</body></html>')
-  const line = plainFailure(other)
-  check('any other failure carrying a page is cut before the markup', !line.includes('<') && line.startsWith('GET https://relay.test/x → 502'), line)
+  const line = failureLine(other)
+  check('any other failure carrying a page is cut before the markup', line === "Failed: GET https://relay.test/x → 502 (a web page, not the service's own error)", line)
+  const quoted = new Error('Not saved: the title "Fix <body> overflow" is taken')
+  check('a message quoting markup in its words is not cut', failureLine(quoted) === `Failed: ${quoted.message}`, failureLine(quoted))
+}
+{
+  const blocked = await exchange(403, '<!DOCTYPE html><html><head><title>Access denied</title></head></html>')
+  check('a page on a 4xx is not told to wait', blocked.message === "Something in front of Estiva ID refused the request (403) with a web page, not Estiva ID's own answer.", blocked.message ?? 'resolved')
 }
 {
   // A 500 still comes back in the service's own shape.
