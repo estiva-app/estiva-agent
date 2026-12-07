@@ -40,6 +40,7 @@ import {
   BLOCK_DOCUMENT_FORMAT,
   CONTENT_FORMAT_TAG,
   attachmentsInDocument,
+  buildResolution,
   changeTypeOf,
   imetaTag,
   inlineTextOf,
@@ -701,6 +702,74 @@ export const fileApp: AgentApp = {
           note: archived
             ? "Hidden from its app's lists, with what sits under it. A link still opens it, with the resolution first. Reverse with --unarchive; nothing is deleted."
             : 'Back in the lists, with what was hidden with it — unless a file above it is archived too, which hides it until that is unarchived.',
+        }
+      },
+    },
+    {
+      name: 'resolve',
+      signs: [KIND.ASSERTION],
+      summary: 'resolve a comment thread on any file by its address, or reopen one, as Resolve and Reopen do in every app',
+      usage: 'resolve <kind:pubkey:d> --thread <comment id|phrase> [--reopen] [--note "..."]',
+      async run(context, args) {
+        const address = addressArg(args, 'resolve')
+        const threadRef = flagValue(args, 'thread')
+        if (!threadRef) throw new BadRequest("resolve needs --thread: a thread's opening comment id, as `file show` prints it, or a phrase from it.")
+        const action = args.flags.reopen ? 'reopened' : 'resolved'
+        const note = args.flags.note
+        if (note === true) throw new BadRequest('--note takes the text to show, in quotes.')
+
+        const cache = createProjectionCache()
+        const file = await readFile(context, address, cache)
+        const title = file.slots.title?.value ?? address
+        // An archived file's threads offer neither Resolve nor Reopen (SPEC §6.4, §6.5).
+        const archive = await archiveOfFile(context, address, cache)
+        if (archive) {
+          const above = archive.with ? `, with ${await nameOf(context, archive.with, cache)},` : ''
+          throw new BadRequest(`${title} is archived${above} so its threads can be neither resolved nor reopened. Nothing was published.`)
+        }
+        const { conversations, edits, states } = await readConversation(context, { address }, cache)
+        if (!conversations.length) throw new BadRequest(`${title} has no comment threads. Nothing was published.`)
+
+        // Only a thread's top-level message has a state: a reply's id names the thread it is in, so it is refused, never walked up (§6.4).
+        const reply = conversations.find((thread) => thread.replies.some((message) => message.id === threadRef.toLowerCase()))
+        if (reply) {
+          throw new BadRequest(`That id is a reply in the thread ${reply.root.id} ("${edited(edits, reply.root).body.slice(0, 60)}"). Pass that thread's id. Nothing was published.`)
+        }
+        const thread = findThread(
+          conversations.map((conversation) => ({ id: conversation.root.id, opening: edited(edits, conversation.root).body, conversation })),
+          threadRef,
+        ).conversation
+        if (!thread.root.folder) throw new BadRequest('That thread names no team, so a resolution of it has nowhere to be published. Nothing was published.')
+
+        const opening = edited(edits, thread.root).body.slice(0, 80)
+        const fileUrl = await fileLinkOf(context, address, file.slots.title?.value, file.openUrl)
+        const place = placeOn(thread.root, textOf(file))
+        const current = states[thread.root.id]
+        const isResolved = current?.action === 'resolved'
+        // Said rather than written again, as `archive` says it: a second resolve would only restamp who did it.
+        if (isResolved === (action === 'resolved')) {
+          const by = current ? (await profilesOf(relayQuery(context), [current.by])).get(current.by)?.name ?? `${current.by.slice(0, 8)}…` : undefined
+          return {
+            unchanged: { file: title, url: fileUrl, thread: thread.root.id, opening, ...place },
+            note: isResolved
+              ? `That thread is already resolved (by ${by}, ${new Date(current!.at * 1000).toISOString()}). Pass --reopen to open it again. Nothing was published.`
+              : 'That thread is open, so there is nothing to reopen. Nothing was published.',
+          }
+        }
+
+        const event = buildResolution(context.signer.pubkey, Date.now(), {
+          channelUuid: thread.root.folder,
+          targetEventId: thread.root.id,
+          action,
+          ...(typeof note === 'string' && note.trim() ? { rationale: note } : {}),
+        })
+        const signed = await context.signer.sign(event)
+        const result = await context.relay.publish(signed)
+        published(result, `${action === 'resolved' ? 'resolving' : 'reopening'} a thread on ${title}`)
+        return {
+          [action]: { file: title, url: fileUrl, thread: thread.root.id, opening, ...place },
+          ...(typeof note === 'string' && note.trim() ? { note } : {}),
+          eventId: result.eventId ?? signed.id,
         }
       },
     },

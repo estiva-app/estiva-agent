@@ -20729,6 +20729,38 @@ function buildEdit(pubkey, createdAtMs, args2) {
     content: args2.body
   };
 }
+var ASSERTION_SUBTYPE = { RESOLUTION: "resolution" };
+var MAX_RATIONALE_BYTES = MAX_MESSAGE_BYTES;
+function buildResolution(pubkey, createdAtMs, args2) {
+  assertHex64(pubkey, "pubkey");
+  assertHex64(args2.targetEventId, "targetEventId");
+  if (args2.supportingEventId)
+    assertHex64(args2.supportingEventId, "supportingEventId");
+  if (args2.action !== "resolved" && args2.action !== "reopened") {
+    throw new Error(`unknown resolution action: ${String(args2.action)}`);
+  }
+  const rationale = args2.rationale ?? "";
+  const bytes = utf8ToBytes(rationale).length;
+  if (bytes > MAX_RATIONALE_BYTES) {
+    throw new Error(`rationale is ${bytes} bytes, max ${MAX_RATIONALE_BYTES}`);
+  }
+  const tags = [
+    ["h", args2.channelUuid],
+    ["e", args2.targetEventId],
+    ["t", ASSERTION_SUBTYPE.RESOLUTION],
+    ["action", args2.action]
+  ];
+  if (args2.supportingEventId)
+    tags.push(["e", args2.supportingEventId, "", "support"]);
+  tags.push(["ts", String(Math.floor(createdAtMs))]);
+  return {
+    pubkey,
+    created_at: toNostrSeconds(createdAtMs),
+    kind: KIND.ASSERTION,
+    tags,
+    content: rationale
+  };
+}
 
 // node_modules/@estiva-app/protocol/dist/nip98.js
 function normalizeUrl(raw) {
@@ -23051,7 +23083,7 @@ import { dirname, join as join2 } from "node:path";
 var plugin_default = {
   name: "estiva",
   description: "Read and act on the Estiva workspace \u2014 Ship issues and Peek topics \u2014 as your own service identity.",
-  version: "0.47.0",
+  version: "0.48.0",
   author: {
     name: "Estiva",
     url: "https://github.com/estiva-app"
@@ -30289,7 +30321,13 @@ async function readConversation(context2, file, cache, beside = async () => void
   const object3 = { ref: file.address, address: file.address };
   const rootIds = ((await conversationsOf([object3], query, cache))[file.address] ?? []).map((message) => message.id);
   if (!rootIds.length) {
-    return { conversations: [], edits: {}, resolved: /* @__PURE__ */ new Set(), besides: await beside([]) };
+    return {
+      conversations: [],
+      edits: {},
+      resolved: /* @__PURE__ */ new Set(),
+      states: {},
+      besides: await beside([])
+    };
   }
   const threads = await threadsOf(file.address, rootIds, query, cache, 1e3);
   const conversations = rootIds.filter((id) => threads.roots[id]).map((id) => ({ root: asMessage(threads.roots[id]), replies: (threads.replies[id] ?? []).map(asMessage) }));
@@ -30301,16 +30339,21 @@ async function readConversation(context2, file, cache, beside = async () => void
     ),
     beside(conversations)
   ]);
-  const isResolved = (thread) => resolutionOf(decorations.byId[thread.root.id]?.resolutions ?? [], {
-    folder: thread.root.folder,
-    replies: thread.replies.map((reply) => reply.id)
-  })?.action === "resolved";
+  const states = {};
+  for (const thread of conversations) {
+    states[thread.root.id] = resolutionOf(decorations.byId[thread.root.id]?.resolutions ?? [], {
+      folder: thread.root.folder,
+      replies: thread.replies.map((reply) => reply.id)
+    });
+  }
   const edits = {};
   for (const [id, decoration] of Object.entries(decorations.byId)) if (decoration.edit) edits[id] = decoration.edit;
   return {
     conversations,
     edits,
-    resolved: new Set(conversations.filter(isResolved).map((thread) => thread.root.id)),
+    resolved: new Set(conversations.filter((thread) => states[thread.root.id]?.action === "resolved").map((thread) => thread.root.id)),
+    /** Each thread's newest resolution that counts, by its top-level message's id: who resolved or reopened it, and when. */
+    states,
     besides
   };
 }
@@ -34536,6 +34579,65 @@ var fileApp = {
         };
       }
     },
+    {
+      name: "resolve",
+      signs: [KIND.ASSERTION],
+      summary: "resolve a comment thread on any file by its address, or reopen one, as Resolve and Reopen do in every app",
+      usage: 'resolve <kind:pubkey:d> --thread <comment id|phrase> [--reopen] [--note "..."]',
+      async run(context2, args2) {
+        const address = addressArg(args2, "resolve");
+        const threadRef = flagValue(args2, "thread");
+        if (!threadRef) throw new BadRequest("resolve needs --thread: a thread's opening comment id, as `file show` prints it, or a phrase from it.");
+        const action = args2.flags.reopen ? "reopened" : "resolved";
+        const note = args2.flags.note;
+        if (note === true) throw new BadRequest("--note takes the text to show, in quotes.");
+        const cache = createProjectionCache();
+        const file = await readFile2(context2, address, cache);
+        const title = file.slots.title?.value ?? address;
+        const archive = await archiveOfFile(context2, address, cache);
+        if (archive) {
+          const above = archive.with ? `, with ${await nameOf3(context2, archive.with, cache)},` : "";
+          throw new BadRequest(`${title} is archived${above} so its threads can be neither resolved nor reopened. Nothing was published.`);
+        }
+        const { conversations, edits, states } = await readConversation(context2, { address }, cache);
+        if (!conversations.length) throw new BadRequest(`${title} has no comment threads. Nothing was published.`);
+        const reply = conversations.find((thread2) => thread2.replies.some((message) => message.id === threadRef.toLowerCase()));
+        if (reply) {
+          throw new BadRequest(`That id is a reply in the thread ${reply.root.id} ("${edited(edits, reply.root).body.slice(0, 60)}"). Pass that thread's id. Nothing was published.`);
+        }
+        const thread = findThread(
+          conversations.map((conversation) => ({ id: conversation.root.id, opening: edited(edits, conversation.root).body, conversation })),
+          threadRef
+        ).conversation;
+        if (!thread.root.folder) throw new BadRequest("That thread names no team, so a resolution of it has nowhere to be published. Nothing was published.");
+        const opening = edited(edits, thread.root).body.slice(0, 80);
+        const fileUrl = await fileLinkOf(context2, address, file.slots.title?.value, file.openUrl);
+        const place = placeOn(thread.root, textOf4(file));
+        const current = states[thread.root.id];
+        const isResolved = current?.action === "resolved";
+        if (isResolved === (action === "resolved")) {
+          const by = current ? (await profilesOf(relayQuery(context2), [current.by])).get(current.by)?.name ?? `${current.by.slice(0, 8)}\u2026` : void 0;
+          return {
+            unchanged: { file: title, url: fileUrl, thread: thread.root.id, opening, ...place },
+            note: isResolved ? `That thread is already resolved (by ${by}, ${new Date(current.at * 1e3).toISOString()}). Pass --reopen to open it again. Nothing was published.` : "That thread is open, so there is nothing to reopen. Nothing was published."
+          };
+        }
+        const event = buildResolution(context2.signer.pubkey, Date.now(), {
+          channelUuid: thread.root.folder,
+          targetEventId: thread.root.id,
+          action,
+          ...typeof note === "string" && note.trim() ? { rationale: note } : {}
+        });
+        const signed = await context2.signer.sign(event);
+        const result = await context2.relay.publish(signed);
+        published(result, `${action === "resolved" ? "resolving" : "reopening"} a thread on ${title}`);
+        return {
+          [action]: { file: title, url: fileUrl, thread: thread.root.id, opening, ...place },
+          ...typeof note === "string" && note.trim() ? { note } : {},
+          eventId: result.eventId ?? signed.id
+        };
+      }
+    },
     initiativesCommand,
     addToInitiativeCommand
   ]
@@ -34589,6 +34691,7 @@ var TOOL_COMMANDS = {
   file_describe: { app: fileApp, command: "describe" },
   file_comment: { app: fileApp, command: "comment" },
   file_archive: { app: fileApp, command: "archive" },
+  file_resolve: { app: fileApp, command: "resolve" },
   file_add_to_initiative: { app: fileApp, command: "add-to-initiative" }
 };
 var str = (value) => typeof value === "string" ? value : "";
@@ -35197,6 +35300,21 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
       }
     },
     {
+      name: "file_resolve",
+      description: "Resolve a comment thread on any file by its address \u2014 a Leaf page, a Ship issue or project \u2014 the way Resolve does in every app, or reopen one with `reopen`. Resolve a thread only when the person you work for agreed it is settled, and tell them which threads you resolved. " + WRITE_NOTE,
+      inputSchema: {
+        type: "object",
+        properties: {
+          address: { type: "string", description: "The file's address, `kind:pubkey:d`." },
+          thread: { type: "string", description: "The `id` of the thread's opening comment, from `file_show`, or a distinctive phrase from it. Not a reply's id." },
+          reopen: { type: "boolean", description: "Optional. Reopen a resolved thread instead." },
+          note: { type: "string", description: "Optional. Why, in a sentence, shown with the resolution." }
+        },
+        required: ["address", "thread"],
+        additionalProperties: false
+      }
+    },
+    {
       name: "file_initiatives",
       description: "The initiatives this identity can add a file to, as Ship's Add to initiative offers them: `yours` (the ones it is in), then `others`, each with its title, address and link. Archived ones are left out. Which initiatives a file is in already is in `ship_get_issue` and `file_show` (`initiatives`).",
       inputSchema: { type: "object", properties: {}, additionalProperties: false }
@@ -35275,6 +35393,11 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
         return await dispatch(
           command("archive", fileApp),
           args({ ...flagsFrom(input, ["resolution"]), ...input.unarchive === true ? { unarchive: true } : {} }, [str(input.address)])
+        );
+      case "file_resolve":
+        return await dispatch(
+          command("resolve", fileApp),
+          args({ ...flagsFrom(input, ["thread", "note"]), ...input.reopen === true ? { reopen: true } : {} }, [str(input.address)])
         );
       case "file_initiatives":
         return await dispatch(command("initiatives", fileApp), args({}));

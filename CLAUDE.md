@@ -243,6 +243,20 @@ as its note — how a Leaf page or a Peek topic is archived, which `ship archive
 does not reach. `--unarchive` brings it back; one hidden only with a file above
 it is said so, with nothing published.
 
+**Resolving a thread** (6da3f792; SPEC §6.4 "Resolving a thread"):
+`file resolve <kind:pubkey:d> --thread <comment id|phrase> [--reopen] [--note "…"]`
+(MCP `file_resolve`) resolves a comment thread on any file — a Leaf page, a
+Ship issue or project — or reopens it, as Resolve and Reopen do in every app:
+a `kind:9101` with `t resolution`, `action resolved|reopened`, `e` the
+thread's opening comment and `h` that comment's team, built by protocol's
+`buildResolution`. Leaf, Ship and Peek show it as resolved by Claude. It takes
+a thread's opening comment only: a reply's id is refused with its thread
+named. A thread already in the state asked for, an archived file and a
+thread with no team publish nothing and say so. Resolve only what the person
+you work for agreed is settled, one thread per call, and tell them which.
+The command never writes a suggestion's `9101` (§6.16), though the
+credential's grant would allow it (Miky, 6 Dec).
+
 **Initiatives** (CLA-1; an initiative is the apps' word for a topic,
 `kind:30840`). `ship show` and `file show` print `initiatives`: the ones whose
 list names the file (title, address, link), or `"none"`. `file initiatives`
