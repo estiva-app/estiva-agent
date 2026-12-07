@@ -2651,14 +2651,26 @@ export const shipApp: AgentApp = {
           shows under the To-do's Comments in Ship (CLA-4). One that became an
           issue is the issue now (§6.15), and is commented on as one.
         */
-        const address =
-          addressOfReference(reference) ??
-          (/^https?:\/\//.test(reference.trim()) ? (await addressesOfUrl(context, reference.trim())).find((one) => fileIdOfReference(one)) : undefined)
+        /*
+          Only an address names one author's file. A link is read as `file
+          comment` reads one: two authors holding its id name none, so a copy
+          somebody published under a To-do's id never takes the comment. A bare
+          id goes the issue way, where an ambiguous one is refused too.
+        */
+        let address = addressOfReference(reference)
+        const link = reference.trim()
+        if (!address && /^https?:\/\//i.test(link)) {
+          const found = (await addressesOfUrl(context, link)).filter((one) => fileIdOfReference(one))
+          if (found.length > 1) throw new BadRequest(`${link} names more than one file, so it names none: ${found.join(', ')}. Nothing was published.`)
+          address = found[0]
+        }
         const id = fileIdOfReference(address ?? reference)
-        if (id) {
-          const query = loadQuery(context)
-          const file = address ? await openByAddress(query, address) : await openById(query, id)
+        // The issue as named: its exact current address when it opens, so another key's event on the same id cannot make it ambiguous.
+        let named = id ?? reference
+        if (address) {
+          const file = await openByAddress(loadQuery(context), address)
           if (file && isTodoForm(file, file.root)) return commentOnFile(context, file.address, args)
+          if (file) named = file.address
           if (file && file.root.kind !== KIND.ISSUE) {
             // The title is a field: its newest change, else the first record's seed (§6.1).
             const title = file.fields.title?.value ?? file.root.tags.find((t) => t[0] === 'set' && t[1] === 'title')?.[2] ?? file.address
@@ -2673,8 +2685,8 @@ export const shipApp: AgentApp = {
 
         // With the Folder half of the cascade, so an issue archived with its project's Folder is refused as Ship refuses it.
         const { state } = await loadWithFolders(context)
-        // By its id when named by an address of another form: a To-do that became this issue (§6.15).
-        const issue = findIssue(state.issues, id ?? reference)
+        // By its current address when named by another form's: a To-do that became this issue (§6.15).
+        const issue = findIssue(state.issues, named)
         await refuseIfArchived(context, issue.addr, issue.archive, state.cache)
         // Uploaded before the comment names them: the relay refuses a comment naming a file it does not hold.
         const attach = flagValue(args, 'attach')

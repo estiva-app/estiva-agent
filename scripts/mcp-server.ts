@@ -327,7 +327,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
     {
       name: 'ship_comment',
       description:
-        'Add a comment to one Estiva Ship issue, or to a To-do by its link or address. The comment appears in the issue\'s or To-do\'s conversation in Ship and in Peek, attributed to this agent. ' +
+        'Add a comment to one Estiva Ship issue, or to a To-do by its link or address. An issue\'s comment appears in its conversation in Ship and in Peek; a To-do\'s under its Comments in Ship; each attributed to this agent. ' +
         WRITE_NOTE,
       inputSchema: {
         type: 'object',

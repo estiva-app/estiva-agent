@@ -87,4 +87,18 @@ const commentsOf = (events: SignedEvent[]) => events.filter((e) => e.kind === 11
   )
 }
 
+// A link names its file by id: when somebody else publishes a file under the same id, it names none.
+{
+  const { context, published, events } = workspace()
+  const id = 'beef0000-0000-4000-8000-000000000001'
+  events.push(signed('d'.repeat(64), 30851, [['d', id], ['title', 'Login is slow'], ['h', 'f0f0f0f0-0000-4000-8000-000000000009']]))
+  const before = mine(published).length
+  const out = await run(context, 'comment', [`https://ship.estiva.app/issue/login-is-slow-${id}`], { body: 'Meant for the real one' })
+  check(
+    'a link whose id two authors hold is refused, and no comment lands on either',
+    !out.ok && /names more than one file/.test(out.message) && commentsOf(mine(published).slice(before)).length === 0,
+    out.ok ? JSON.stringify(out.answer) : out.message,
+  )
+}
+
 finish('To-do comment')

@@ -33772,12 +33772,19 @@ Pass a ref, a title, or the first 8 characters of an id.`);
         if (!reference) throw new BadRequest("comment needs an issue reference.");
         const text2 = flagValue(args2, "body");
         if (!text2) throw new BadRequest("comment needs --body.");
-        const address = addressOfReference(reference) ?? (/^https?:\/\//.test(reference.trim()) ? (await addressesOfUrl(context2, reference.trim())).find((one) => fileIdOfReference(one)) : void 0);
+        let address = addressOfReference(reference);
+        const link = reference.trim();
+        if (!address && /^https?:\/\//i.test(link)) {
+          const found = (await addressesOfUrl(context2, link)).filter((one) => fileIdOfReference(one));
+          if (found.length > 1) throw new BadRequest(`${link} names more than one file, so it names none: ${found.join(", ")}. Nothing was published.`);
+          address = found[0];
+        }
         const id = fileIdOfReference(address ?? reference);
-        if (id) {
-          const query = loadQuery(context2);
-          const file = address ? await openByAddress(query, address) : await openById(query, id);
+        let named = id ?? reference;
+        if (address) {
+          const file = await openByAddress(loadQuery(context2), address);
           if (file && isTodo(file, file.root)) return commentOnFile(context2, file.address, args2);
+          if (file) named = file.address;
           if (file && file.root.kind !== KIND2.ISSUE) {
             const title = file.fields.title?.value ?? file.root.tags.find((t) => t[0] === "set" && t[1] === "title")?.[2] ?? file.address;
             throw new BadRequest(`\u201C${title}\u201D is a ${typeNameOf(file.address, file)}, not an issue or a To-do. Nothing was published.`);
@@ -33787,7 +33794,7 @@ Pass a ref, a title, or the first 8 characters of an id.`);
         const mentioned = mention === void 0 ? [] : await mentionedKeys(mention, { relayUrl: context2.relayUrl, members: () => relayMembers(context2) });
         const body = withMentions(text2, mentioned);
         const { state } = await loadWithFolders(context2);
-        const issue2 = findIssue(state.issues, id ?? reference);
+        const issue2 = findIssue(state.issues, named);
         await refuseIfArchived(context2, issue2.addr, issue2.archive, state.cache);
         const attach = flagValue(args2, "attach");
         const files = attach === void 0 ? [] : await uploadFiles(context2, attach);
@@ -34853,7 +34860,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
     },
     {
       name: "ship_comment",
-      description: "Add a comment to one Estiva Ship issue, or to a To-do by its link or address. The comment appears in the issue's or To-do's conversation in Ship and in Peek, attributed to this agent. " + WRITE_NOTE,
+      description: "Add a comment to one Estiva Ship issue, or to a To-do by its link or address. An issue's comment appears in its conversation in Ship and in Peek; a To-do's under its Comments in Ship; each attributed to this agent. " + WRITE_NOTE,
       inputSchema: {
         type: "object",
         properties: {
