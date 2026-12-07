@@ -615,7 +615,9 @@ misleading.
 | `relay_membership_required` | The signing pubkey is not a relay member. Signing worked; the door is shut. Admission is an Estiva ID console action. |
 | `nip98_url_not_allowed` | Estiva ID refused to mint NIP-98, so nothing ever reached the relay. The credential's URL prefixes, or the deployment's. |
 | `the relay is busy, try again in a moment` | The relay could not reach its database and said so (`503`, `CLOSED "error: relay busy"`). The protocol already asked again over a few seconds; nothing is wrong with the credential or the request, and a write that says it was not saved was not. Ask again shortly. |
-| `invalid_client` | Wrong or rotated secret. Re-issuing a credential **replaces** the old one, so a secret that worked yesterday failing today is expected, not mysterious. |
+| `invalid_client` | Wrong or rotated secret. Re-issuing a credential **replaces** the old one, so a secret that worked yesterday failing today is expected, not mysterious. The line names the client id and the file or variable the secret was read from. |
+| `Estiva ID did not answer (530); try again in a minute.` | A proxy's page or nothing came back from `/token` or `/sign`: an outage, not the credential. Wait. A web page's markup is never printed (ANA-3, `plainFailure` in `lib/agent/credentials.ts`, used by the CLI and the MCP server). |
+| `The relay refused a sign-in signed N s off its clock` | NIP-98 outside the relay's ±60 s: this machine's clock, or signing queued behind a burst. Run it again. |
 
 ### If you are editing an error message
 

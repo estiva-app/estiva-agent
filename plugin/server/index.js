@@ -22941,7 +22941,8 @@ var trimSlashes = (url) => url.replace(/\/+$/, "");
 async function clientCredentialsToken({
   clientId,
   clientSecret,
-  base = DEFAULT_ID_BASE
+  base = DEFAULT_ID_BASE,
+  source
 }) {
   const encode3 = (part) => new URLSearchParams({ p: part }).toString().slice(2);
   const basic = Buffer.from(`${encode3(clientId)}:${encode3(clientSecret)}`).toString("base64");
@@ -22955,17 +22956,64 @@ async function clientCredentialsToken({
   });
   const text2 = await response.text();
   if (!response.ok) {
-    let detail = text2.slice(0, 200);
+    const unanswered = notAnswered(response.status, text2);
+    if (unanswered) throw new Error(unanswered);
+    let detail = oneLine(text2);
+    let code;
     try {
       const body = JSON.parse(text2);
-      if (typeof body.error === "string")
+      if (typeof body.error === "string") {
+        code = body.error;
         detail = [body.error, body.error_description].filter(Boolean).join(": ");
-      else detail = body.error?.message ?? detail;
+      } else detail = body.error?.message ?? detail;
     } catch {
+    }
+    if (code === "invalid_client") {
+      throw new Error(
+        `Estiva ID refused the credential ${clientId} (invalid_client): ${source ? `the secret in ${describeSource(source)}` : "its secret"} is wrong or was re-issued.`
+      );
     }
     throw new Error(`POST /token \u2192 ${response.status} ${detail}`);
   }
   return JSON.parse(text2);
+}
+function describeSource(source) {
+  const from = source.secretFrom ?? (source.from === "mixed" ? "environment" : source.from);
+  return from === "environment" ? "the environment variable ESTIVA_ID_CLIENT_SECRET" : source.file;
+}
+function oneLine(text2) {
+  return text2.replace(/\s+/g, " ").trim().slice(0, 200);
+}
+function isMarkup(text2) {
+  return /^\s*(<!doctype html|<html|<!--|<\?xml|<head|<body)/i.test(text2);
+}
+function notAnswered(status2, body) {
+  const proxy = status2 === 502 || status2 === 503 || status2 === 504 || status2 >= 520 && status2 <= 530;
+  if (status2 >= 500 && (isMarkup(body) || proxy && !body.trim().startsWith("{") || !body.trim())) {
+    return `Estiva ID did not answer (${status2}); try again in a minute.`;
+  }
+  if (isMarkup(body)) return `Something in front of Estiva ID refused the request (${status2}) with a web page, not Estiva ID's own answer.`;
+  return void 0;
+}
+function plainFailure(error2) {
+  const message = error2 instanceof Error ? error2.message : String(error2);
+  const status2 = error2?.status;
+  if (error2 instanceof Error && error2.name === "SignRefused" && typeof status2 === "number") {
+    const reason = message.split(" \u2014 ").slice(1).join(" \u2014 ");
+    const unanswered = !reason.trim() || isMarkup(reason) ? notAnswered(status2, reason) : void 0;
+    if (unanswered) return unanswered;
+  }
+  const skew = /timestamp outside ±(\d+)s window(?: \(delta: (-?\d+)s\))?/.exec(message);
+  if (skew) {
+    const off = skew[2] === void 0 ? "off" : `${Math.abs(Number(skew[2]))} s off`;
+    return `The relay refused a sign-in signed ${off} its clock (it allows ${skew[1]} s): this machine's clock is off, or signing waited behind a burst of calls.`;
+  }
+  const markup = /(?:\b[1-5]\d\d|—|:)\s*(?=<!doctype html|<html\b|<head\b|<body\b|<!--)/i.exec(message);
+  if (markup) {
+    const before = message.slice(0, markup.index + markup[0].length).replace(/[\s—:-]+$/, "");
+    return `${before} (a web page, not the service's own error)`;
+  }
+  return message.replace(/\s*\n\s*/g, " ");
 }
 var AUTH_TAG_HEADER = "x-auth-tag";
 async function serviceIdentitySigner(credentials, { onRenew } = {}) {
@@ -23069,7 +23117,8 @@ function loadCredentials(env = process.env) {
     source: {
       from: idFrom === secretFrom ? idFrom : "mixed",
       file,
-      fileState
+      fileState,
+      secretFrom
     }
   };
 }
@@ -23083,7 +23132,7 @@ import { dirname, join as join2 } from "node:path";
 var plugin_default = {
   name: "estiva",
   description: "Read and act on the Estiva workspace \u2014 Ship issues and Peek topics \u2014 as your own service identity.",
-  version: "0.52.0",
+  version: "0.53.0",
   author: {
     name: "Estiva",
     url: "https://github.com/estiva-app"
@@ -23307,7 +23356,7 @@ async function connectionStatus(app, { client } = {}) {
     hops.push({ hop: "token", ok: false, detail: message });
     return done(
       false,
-      message.includes("invalid_client") ? "The identity service rejected this client id and secret. Re-issuing a credential replaces the previous one, so a secret that worked before and fails now is the expected shape of that rather than a fault. A replacement comes from an Estiva ID administrator." : `The identity service could not be reached or refused the credential at ${credentials.base}. Nothing reached the relay.`,
+      message.includes("invalid_client") ? "The identity service rejected this client id and secret. Re-issuing a credential replaces the previous one, so a secret that worked before and fails now is the expected shape of that rather than a fault. A replacement comes from an Estiva ID administrator." : /^(Estiva ID did not answer|Something in front of Estiva ID)/.test(message) ? `${message} Nothing reached the relay.` : `The identity service could not be reached or refused the credential at ${credentials.base}. Nothing reached the relay.`,
       { identityService: credentials.base }
     );
   }
@@ -35572,7 +35621,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
         return failure2(`No such tool: ${request.params.name}`);
     }
   } catch (error2) {
-    const message = error2 instanceof Error ? error2.message : String(error2);
+    const message = error2 instanceof BadRequest ? error2.message : plainFailure(error2);
     if (error2 instanceof BadRequest) return failure2(message);
     if (message.includes("relay_membership_required")) {
       return failure2(

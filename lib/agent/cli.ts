@@ -24,7 +24,7 @@ import { readFileSync, statSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { Relay, RELAY_BUSY_MESSAGE, RelayBusyError } from '@estiva-app/protocol'
-import { clientCredentialsToken, loadCredentials, serviceIdentitySigner } from './credentials'
+import { clientCredentialsToken, loadCredentials, plainFailure, serviceIdentitySigner } from './credentials'
 import { refuseOutdated } from './minimum-version'
 
 /** What every command is handed. Deliberately free of app concepts. */
@@ -139,8 +139,9 @@ export class BadRequest extends Error {
 
 /** The line a failed command prints: a BadRequest as written, anything else as `Failed: …`. */
 export function failureLine(error: unknown): string {
-  const message = error instanceof Error ? error.message : String(error)
-  return error instanceof BadRequest ? message : `Failed: ${message}`
+  if (error instanceof BadRequest) return error.message
+  // One line, with no web page's markup in it, whatever the failure carried (ANA-3).
+  return `Failed: ${plainFailure(error)}`
 }
 
 export function parseArgs(argv: string[]): ParsedArgs {
@@ -634,7 +635,9 @@ export async function connectionStatus(
         ? 'The identity service rejected this client id and secret. Re-issuing a credential replaces the previous one, ' +
             'so a secret that worked before and fails now is the expected shape of that rather than a fault. ' +
             'A replacement comes from an Estiva ID administrator.'
-        : `The identity service could not be reached or refused the credential at ${credentials.base}. Nothing reached the relay.`,
+        : /^(Estiva ID did not answer|Something in front of Estiva ID)/.test(message)
+          ? `${message} Nothing reached the relay.`
+          : `The identity service could not be reached or refused the credential at ${credentials.base}. Nothing reached the relay.`,
       { identityService: credentials.base },
     )
   }
@@ -771,6 +774,8 @@ export async function run(apps: AgentApp[], argv: string[]): Promise<never> {
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
     console.error(failureLine(error))
+    // A failure plainFailure already said in its own line gets no second, older hint that could contradict it (ANA-3).
+    if (!(error instanceof BadRequest) && plainFailure(error) !== message.replace(/\s*\n\s*/g, ' ')) process.exit(1)
 
     /*
       Two failures worth naming, because they are the ones that will actually

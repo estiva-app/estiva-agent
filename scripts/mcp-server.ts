@@ -42,6 +42,7 @@ import {
   type AgentContext,
   type ParsedArgs,
 } from '../lib/agent/cli'
+import { plainFailure } from '../lib/agent/credentials'
 import { refuseOutdated } from '../lib/agent/minimum-version'
 import { shipApp } from '../lib/agent/apps/ship'
 import { peekApp, PEEK_WRITE_NOTE } from '../lib/agent/apps/peek'
@@ -1171,7 +1172,8 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
     }
   } catch (error) {
     // Reached only because every `dispatch` above is awaited: a returned promise's rejection skips this catch.
-    const message = error instanceof Error ? error.message : String(error)
+    // One line with no web page's markup, as the CLI prints it (ANA-3); a BadRequest's own words are kept.
+    const message = error instanceof BadRequest ? error.message : plainFailure(error)
 
     /*
       A BadRequest is the caller's mistake and carries something to act on — an

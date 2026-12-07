@@ -39,6 +39,8 @@ export interface ServiceCredentials {
   clientSecret: string
   /** Origin of the identity service. Defaults to `ESTIVA_ID_BASE`. */
   base?: string
+  /** Where they were read from, named in a refusal so the line says which credential to fix. */
+  source?: CredentialSource
 }
 
 /**
@@ -58,6 +60,8 @@ export interface CredentialSource {
   /** The file that was read or looked for, whichever happened. */
   file: string
   fileState: 'read' | 'absent' | 'unreadable'
+  /** Where the secret itself came from: the place a refused credential is fixed. */
+  secretFrom?: 'environment' | 'file'
 }
 
 /** Credentials with the default already applied, so callers need no `??`. */
@@ -131,6 +135,7 @@ export async function clientCredentialsToken({
   clientId,
   clientSecret,
   base = DEFAULT_ID_BASE,
+  source,
 }: ServiceCredentials): Promise<TokenResponse> {
   const encode = (part: string) => new URLSearchParams({ p: part }).toString().slice(2)
   const basic = Buffer.from(`${encode(clientId)}:${encode(clientSecret)}`).toString('base64')
@@ -145,7 +150,10 @@ export async function clientCredentialsToken({
 
   const text = await response.text()
   if (!response.ok) {
-    let detail = text.slice(0, 200)
+    const unanswered = notAnswered(response.status, text)
+    if (unanswered) throw new Error(unanswered)
+    let detail = oneLine(text)
+    let code: string | undefined
     try {
       // RFC 6749 §5.2 (`{ error: 'invalid_client', error_description? }`), or
       // the service's own shape for anything else, a 500 included.
@@ -153,15 +161,103 @@ export async function clientCredentialsToken({
         error?: string | { message?: string }
         error_description?: string
       }
-      if (typeof body.error === 'string')
+      if (typeof body.error === 'string') {
+        code = body.error
         detail = [body.error, body.error_description].filter(Boolean).join(': ')
-      else detail = body.error?.message ?? detail
+      } else detail = body.error?.message ?? detail
     } catch {
-      // keep the raw text
+      // keep the raw text: not markup (notAnswered took that), so it is the service's own words
+    }
+    /*
+      The one refusal a person fixes on this machine, so it names which
+      credential and where it was read from. A re-issued credential replaces the
+      old one, so "worked yesterday" is the usual shape of this (PEEK-168).
+    */
+    // States where the secret is and nothing to do: text that reaches a model never instructs (CLAUDE.md).
+    if (code === 'invalid_client') {
+      throw new Error(
+        `Estiva ID refused the credential ${clientId} (invalid_client): ` +
+          `${source ? `the secret in ${describeSource(source)}` : 'its secret'} is wrong or was re-issued.`,
+      )
     }
     throw new Error(`POST /token → ${response.status} ${detail}`)
   }
   return JSON.parse(text) as TokenResponse
+}
+
+function describeSource(source: CredentialSource): string {
+  const from = source.secretFrom ?? (source.from === 'mixed' ? 'environment' : source.from)
+  return from === 'environment' ? 'the environment variable ESTIVA_ID_CLIENT_SECRET' : source.file
+}
+
+/** Up to 200 characters of a body, on one line. */
+function oneLine(text: string): string {
+  return text.replace(/\s+/g, ' ').trim().slice(0, 200)
+}
+
+/** A body that is a web page rather than an answer: a proxy's error page, not the service's words. */
+function isMarkup(text: string): boolean {
+  return /^\s*(<!doctype html|<html|<!--|<\?xml|<head|<body)/i.test(text)
+}
+
+/**
+ * The line for a request Estiva ID never answered itself — a web page from the
+ * proxy in front of it (Cloudflare's 52x, a 502/503/504), or nothing at all —
+ * or undefined when the service answered in its own words.
+ *
+ * Between 17 Nov and 5 Dec about eight calls printed `POST /token → 530
+ * <!doctype html>…` and the session could not tell an outage from a bad
+ * credential (ANA-3). An outage is waited out; a credential is fixed.
+ */
+export function notAnswered(status: number, body: string): string | undefined {
+  const proxy = status === 502 || status === 503 || status === 504 || (status >= 520 && status <= 530)
+  if (status >= 500 && (isMarkup(body) || (proxy && !body.trim().startsWith('{')) || !body.trim())) {
+    return `Estiva ID did not answer (${status}); try again in a minute.`
+  }
+  // A page on a 4xx is something in front of Estiva ID blocking the request (an access rule, a firewall):
+  // waiting will not fix it, and it says nothing about the credential.
+  if (isMarkup(body)) return `Something in front of Estiva ID refused the request (${status}) with a web page, not Estiva ID's own answer.`
+  return undefined
+}
+
+/**
+ * The one line a failure is printed as, by the CLI and the MCP server alike.
+ *
+ * Rewrites the failures whose own text is no use to whoever reads it, and
+ * leaves every other message as it is:
+ * - `/sign` refused with a proxy's web page (its text comes from
+ *   `@estiva-app/identity`, which keeps the first 200 characters of the body);
+ * - the relay refusing a NIP-98 auth event signed outside its ±60 s window,
+ *   which is a clock off on this machine or signing queued behind a burst;
+ * - any other message carrying a web page, cut before the markup.
+ */
+export function plainFailure(error: unknown): string {
+  const message = error instanceof Error ? error.message : String(error)
+  const status = (error as { status?: unknown } | null)?.status
+  if (error instanceof Error && error.name === 'SignRefused' && typeof status === 'number') {
+    // The identity signer has already unwrapped a JSON error into its words: only a page or nothing is rewritten.
+    const reason = message.split(' — ').slice(1).join(' — ')
+    const unanswered = !reason.trim() || isMarkup(reason) ? notAnswered(status, reason) : undefined
+    if (unanswered) return unanswered
+  }
+
+  // Buzz's two wordings (buzz-auth nip98.rs, error.rs): with the delta, and without it.
+  const skew = /timestamp outside ±(\d+)s window(?: \(delta: (-?\d+)s\))?/.exec(message)
+  if (skew) {
+    const off = skew[2] === undefined ? 'off' : `${Math.abs(Number(skew[2]))} s off`
+    return (
+      `The relay refused a sign-in signed ${off} its clock (it allows ${skew[1]} s): ` +
+      "this machine's clock is off, or signing waited behind a burst of calls."
+    )
+  }
+
+  // Only a page that follows a status or a dash, as a response body does: a title quoting `<body>` is not cut.
+  const markup = /(?:\b[1-5]\d\d|—|:)\s*(?=<!doctype html|<html\b|<head\b|<body\b|<!--)/i.exec(message)
+  if (markup) {
+    const before = message.slice(0, markup.index + markup[0].length).replace(/[\s—:-]+$/, '')
+    return `${before} (a web page, not the service's own error)`
+  }
+  return message.replace(/\s*\n\s*/g, ' ')
 }
 
 /**
@@ -397,6 +493,7 @@ export function loadCredentials(env: NodeJS.ProcessEnv = process.env): ResolvedC
       from: idFrom === secretFrom ? idFrom : 'mixed',
       file,
       fileState,
+      secretFrom,
     },
   }
 }
