@@ -82,7 +82,7 @@ const app = (name: string, kind: number, noun: string) => ({
 })
 
 /** One Leaf page, the topic "Roadmap" in a team listed for the key, and "Elsewhere" in one that is not. */
-function workspace({ docArchived = false, topicArchived = false } = {}) {
+function workspace({ docArchived = false, topicArchived = false, listed = false } = {}) {
   return relay([
     event(31990, [['d', 'estiva-leaf'], ['k', '30842']], JSON.stringify(app('Leaf', 30842, 'document')), LEAF_KEY),
     event(31990, [['d', 'estiva-peek'], ['k', '30840']], JSON.stringify(app('Peek', 30840, 'topic')), PEEK_KEY),
@@ -91,6 +91,7 @@ function workspace({ docArchived = false, topicArchived = false } = {}) {
     event(30840, [['d', 'topic1'], ['title', 'Roadmap'], ['h', TEAM]], '', OTHER),
     event(30840, [['d', 'topic2'], ['title', 'Elsewhere'], ['h', HIDDEN_TEAM]], '', OTHER),
     ...(docArchived ? [event(1851, [['a', DOC], ['field', 'archived'], ['value', 'true'], ['h', TEAM]])] : []),
+    ...(listed ? [event(1851, [['a', TOPIC], ['O', 'topic1'], ['field', 'lists:doc1'], ['value', 'true'], ['h', TEAM], ['o', 'doc1']])] : []),
     ...(topicArchived ? [event(1851, [['a', TOPIC], ['field', 'archived'], ['value', 'true'], ['h', TEAM]], '', OTHER)] : []),
   ])
 }
@@ -146,6 +147,14 @@ const printed = (context: AgentContext, id: string) => (printedInitiatives ? pri
   const { context, published } = workspace({ topicArchived: true })
   const why = await refusal(run(context, [DOC, TOPIC]))
   check('an archived initiative is refused by name, with nothing published', published.length === 0 && /archived/.test(why), why)
+}
+
+{
+  const { context, published } = workspace({ topicArchived: true, listed: true })
+  const shown = (await printed(context, 'doc1')) as { title: string }[] | undefined
+  check('a file in an archived initiative still shows it', Array.isArray(shown) && shown[0]?.title === 'Roadmap', JSON.stringify(shown))
+  const why = await refusal(run(context, [DOC, 'Roadmap'], { remove: true }))
+  check('taking a file out of an archived initiative is refused, its list being read-only, with nothing published', published.length === 0 && /Roadmap is archived/.test(why), why)
 }
 
 {
