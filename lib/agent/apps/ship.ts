@@ -403,6 +403,27 @@ export function findProject(projects: Project[], reference: string): Project {
   return resolveOne(projects, reference, PROJECT_BY)
 }
 
+const SHIP_NOUN: Record<number, string> = { [KIND.ISSUE]: 'an issue', [KIND.PROJECT]: 'a project', 30852: 'a Journal entry or To-do' }
+
+/**
+ * What a command that takes an issue does with a link pasted in its place (ANA-7), as `show` reads
+ * one (ANA-2): the file's id, which `findIssue` and `findProject` match exactly whatever form it was
+ * linked in, or a one-line refusal saying what the link names. Anything else passes through as typed.
+ */
+export async function referenceOf(context: AgentContext, reference: string, kinds: readonly number[] = [KIND.ISSUE]): Promise<string> {
+  if (!isLink(reference)) return reference
+  const link = reference.trim()
+  // Refuses a link that names no file, or two, in the line every `file` verb prints.
+  const address = await fileOfLink(context, link)
+  const kind = Number(address.split(':')[0])
+  if (!kinds.includes(kind)) {
+    const wanted = kinds.map((one) => SHIP_NOUN[one]).join(' or ')
+    if (SHIP_KINDS.includes(kind)) throw new BadRequest(`${link} names ${SHIP_NOUN[kind]}, not ${wanted}.`)
+    throw new BadRequest(`${link} is a file but not ${wanted}: \`file show\` opens it.`)
+  }
+  return fileIdOfReference(address) ?? address
+}
+
 /** One field of one object, and what it is being changed from. */
 export interface FieldEdit {
   field: string
@@ -772,8 +793,10 @@ export function statusesFor(requested: string, vocab: Vocabulary): (issue: { sta
  * answer built on it names the object rather than paraphrasing the request.
  */
 async function resolveIssueFor(context: AgentContext, reference: string) {
+  // A link first, so one that names no issue costs no workspace scan.
+  const named = await referenceOf(context, reference)
   const state = await loadWorkspace(context)
-  const issue = findIssue(state.issues, reference)
+  const issue = findIssue(state.issues, named)
   return { state, issue }
 }
 
@@ -2454,7 +2477,7 @@ export const shipApp: AgentApp = {
         const query = loadQuery(context)
         const state = await loadWorkspace(context, query)
         // The text is read for the PR link it may name; a list carries none (SPEC §6.13).
-        const found = findIssue(state.issues, reference)
+        const found = findIssue(state.issues, await referenceOf(context, reference))
         // Its Updates first: a merged PR is named in the Update's why since THE-24; older issues in their text.
         const [issue, talk, journal] = await Promise.all([
           withText(query, state.cache, found),
@@ -2932,7 +2955,7 @@ export const shipApp: AgentApp = {
         const state = await loadWorkspace(context, query)
         const description = flagValue(args, 'description')
         // Its current text when it is being changed, and each field's current change, read just before writing: a list carries no text (SPEC §6.13).
-        const found = findIssue(state.issues, reference)
+        const found = findIssue(state.issues, await referenceOf(context, reference))
         const issue = description === undefined ? found : await withText(query, state.cache, found)
         // The text the change was made on (ISS-7), as edit-project's.
         const { subject, made } = await textBase(context, issue, description, flagValue(args, 'version'), 'edit-issue')

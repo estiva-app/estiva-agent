@@ -18514,10 +18514,10 @@ function linksOnWordsOf(text2) {
 }
 var LINK_OR_URL = /(\[[^[\]\n]+\]\((?:https?:\/\/|mailto:)[^\s)]+\))|(https?:\/\/[^\s<>"'`]+)/g;
 function linksAsReferences(blocks, resolveLink) {
-  const referenceOf = (url) => referenceOfLink(url, resolveLink);
+  const referenceOf2 = (url) => referenceOfLink(url, resolveLink);
   const split = (run) => {
     if (run.href !== void 0) {
-      const reference = !run.reference && run.text === run.href && !run.marks.includes("code") ? referenceOf(run.href) : void 0;
+      const reference = !run.reference && run.text === run.href && !run.marks.includes("code") ? referenceOf2(run.href) : void 0;
       if (!reference)
         return [run];
       const { href: _href, ...rest } = run;
@@ -18534,7 +18534,7 @@ function linksAsReferences(blocks, resolveLink) {
       if (run.text.slice(Math.max(0, start - 2), start) === "](" || run.text[start - 1] === "[")
         continue;
       const url = trimUrl(m[0]);
-      const reference = referenceOf(url);
+      const reference = referenceOf2(url);
       if (!reference)
         continue;
       if (start > at)
@@ -23167,7 +23167,7 @@ import { dirname, join as join2 } from "node:path";
 var plugin_default = {
   name: "estiva",
   description: "Read and act on the Estiva workspace \u2014 Ship issues and Peek topics \u2014 as your own service identity.",
-  version: "0.55.2",
+  version: "0.56.0",
   author: {
     name: "Estiva",
     url: "https://github.com/estiva-app"
@@ -32497,7 +32497,7 @@ var journalCommand = {
     }
     const query = loadQuery(context2);
     const workspace = await loadWorkspace(context2, query);
-    const about = aboutOf(workspace, aboutRef);
+    const about = aboutOf(workspace, await referenceOf(context2, aboutRef, [30851, 30850]));
     const me = context2.signer.pubkey;
     let place;
     let placeReads;
@@ -33196,6 +33196,19 @@ function findIssue(issues, reference) {
 function findProject(projects, reference) {
   return resolveOne(projects, reference, PROJECT_BY);
 }
+var SHIP_NOUN = { [KIND2.ISSUE]: "an issue", [KIND2.PROJECT]: "a project", 30852: "a Journal entry or To-do" };
+async function referenceOf(context2, reference, kinds = [KIND2.ISSUE]) {
+  if (!isLink(reference)) return reference;
+  const link = reference.trim();
+  const address = await fileOfLink(context2, link);
+  const kind = Number(address.split(":")[0]);
+  if (!kinds.includes(kind)) {
+    const wanted = kinds.map((one2) => SHIP_NOUN[one2]).join(" or ");
+    if (SHIP_KINDS.includes(kind)) throw new BadRequest(`${link} names ${SHIP_NOUN[kind]}, not ${wanted}.`);
+    throw new BadRequest(`${link} is a file but not ${wanted}: \`file show\` opens it.`);
+  }
+  return fileIdOfReference(address) ?? address;
+}
 function summaryEdit(current, text2) {
   const value = summaryText(text2);
   return { field: "summary", from: current.summary ?? "", value, note: value ? "Summary" : "Clear summary", warning: summaryWarning(value) };
@@ -33346,8 +33359,9 @@ function statusesFor(requested, vocab) {
   );
 }
 async function resolveIssueFor(context2, reference) {
+  const named = await referenceOf(context2, reference);
   const state = await loadWorkspace(context2);
-  const issue2 = findIssue(state.issues, reference);
+  const issue2 = findIssue(state.issues, named);
   return { state, issue: issue2 };
 }
 var issueTarget = (issue2) => {
@@ -34374,7 +34388,7 @@ var shipApp = {
         if (!reference) throw new BadRequest("status needs a reference \u2014 try `ship issues` first.");
         const query = loadQuery(context2);
         const state = await loadWorkspace(context2, query);
-        const found = findIssue(state.issues, reference);
+        const found = findIssue(state.issues, await referenceOf(context2, reference));
         const [issue2, talk, journal] = await Promise.all([
           withText(query, state.cache, found),
           conversationsFor(context2, state, [found.addr]),
@@ -34714,7 +34728,7 @@ Pass an address to say which.`
         const query = loadQuery(context2);
         const state = await loadWorkspace(context2, query);
         const description = flagValue(args2, "description");
-        const found = findIssue(state.issues, reference);
+        const found = findIssue(state.issues, await referenceOf(context2, reference));
         const issue2 = description === void 0 ? found : await withText(query, state.cache, found);
         const { subject, made } = await textBase(context2, issue2, description, flagValue(args2, "version"), "edit-issue");
         const edits = issueEdits(subject, args2, state.projects, await filesIn(context2, args2, subject));

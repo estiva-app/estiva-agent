@@ -43,7 +43,7 @@ import { mayPublish } from '../credentials'
 import { fileLinkOf } from '../links'
 import { askedToMention } from '../mentions'
 import { profilesOf } from '../profiles'
-import { findIssue, findProject } from './ship'
+import { findIssue, findProject, referenceOf } from './ship'
 import { headsOf, placeLabel, suggestionsAbout, type SuggestionLine } from './suggestions'
 import { loadWorkspace } from './ship-workspace'
 
@@ -151,7 +151,8 @@ export const journalCommand: AgentCommand = {
 
     const query = loadQuery(context)
     const workspace = await loadWorkspace(context, query)
-    const about = aboutOf(workspace, aboutRef)
+    // An issue's or a project's link names it as its address does (ANA-7).
+    const about = aboutOf(workspace, await referenceOf(context, aboutRef, [30851, 30850]))
     const me = context.signer.pubkey
     /*
       Where the To-do would go (TYPES.md, a To-do's answers). A project is named by its full address, the one
