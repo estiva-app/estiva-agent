@@ -23083,7 +23083,7 @@ import { dirname, join as join2 } from "node:path";
 var plugin_default = {
   name: "estiva",
   description: "Read and act on the Estiva workspace \u2014 Ship issues and Peek topics \u2014 as your own service identity.",
-  version: "0.50.0",
+  version: "0.51.0",
   author: {
     name: "Estiva",
     url: "https://github.com/estiva-app"
