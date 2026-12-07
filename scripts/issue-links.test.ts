@@ -55,6 +55,15 @@ for (const [command, rest, flags, field, value] of [
   }
 }
 
+// — An issue that began as a To-do takes the To-do's old /o/ link, as `show` opens it (§6.15) —
+{
+  const { context, published } = workspace()
+  const todoLink = `https://ship.estiva.app/o/${addrToNaddr(`30852:${QA1}:${ISSUE_ID}`)}`
+  const answer = await run(context, 'set-status', [todoLink, 'in_progress'])
+  const saved = mine(published).find((e) => tag(e, 'field') === 'status')
+  check('set-status by the old link of the To-do it was changes the issue', answer.ok && tag(saved, 'a') === ISSUE && tag(saved, 'value') === 'in_progress', answer.ok ? JSON.stringify(saved?.tags) : answer.message)
+}
+
 // — journal --about takes an issue's link, and a project's —
 for (const [what, link, id] of [
   ['an issue', SHIP_LINK, ISSUE_ID],
