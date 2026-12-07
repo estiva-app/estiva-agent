@@ -10,7 +10,7 @@
  *   npx tsx scripts/command-names.test.ts
  */
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -71,6 +71,14 @@ const wrapper = join(repo, 'bin', 'estiva-cli')
   writeFileSync(join(dir, 'notes.txt'), 'plain words\n')
   const system = via('file', 'notes.txt')
   check('`file <a path>` is still the system’s file(1)', system.status === 0 && /notes\.txt: .*text/.test(system.stdout), system.stdout + system.stderr)
+  // A second checkout's `file` on PATH too (a worktree beside the linked clone): the two never hand the call to each other.
+  const other = mkdtempSync(join(tmpdir(), 'ana2-'))
+  mkdirSync(join(other, 'bin'))
+  copyFileSync(wrapper, join(other, 'bin', 'estiva-cli'))
+  chmodSync(join(other, 'bin', 'estiva-cli'), 0o755)
+  symlinkSync(join(other, 'bin', 'estiva-cli'), join(other, 'file'))
+  const twice = spawnSync(join(dir, 'file'), ['notes.txt'], { env: { ...env, PATH: `${dir}:${other}:${process.env.PATH}` }, encoding: 'utf8', cwd: dir, timeout: 10_000 })
+  check('`file <a path>` with two checkouts’ `file` on PATH still reaches the system’s file(1)', twice.status === 0 && /notes\.txt: .*text/.test(twice.stdout), `${twice.status} ${twice.signal} ${twice.stdout}${twice.stderr}`)
   const flags = via('file', '-b', 'notes.txt')
   check('`file -b <a path>` is the system’s too', flags.status === 0 && /text/.test(flags.stdout) && !flags.stdout.includes('notes.txt'), flags.stdout + flags.stderr)
   const agent = via('file', 'show', '--help')

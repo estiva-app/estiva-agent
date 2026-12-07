@@ -23083,7 +23083,7 @@ import { dirname, join as join2 } from "node:path";
 var plugin_default = {
   name: "estiva",
   description: "Read and act on the Estiva workspace \u2014 Ship issues and Peek topics \u2014 as your own service identity.",
-  version: "0.51.0",
+  version: "0.52.0",
   author: {
     name: "Estiva",
     url: "https://github.com/estiva-app"
@@ -29663,6 +29663,29 @@ async function addressesOfUrl(context2, url) {
   const names2 = [...new Set(files.map((event) => `${event.kind}:${event.pubkey}:${hit.identifier}`))];
   return found.length >= limit && names2.length === 1 ? [] : names2;
 }
+async function fileOfLink(context2, link) {
+  let url;
+  try {
+    url = new URL(link);
+  } catch {
+    url = void 0;
+  }
+  const naddr = url ? /^\/o\/(naddr1[02-9ac-hj-np-z]+)\/?$/.exec(url.pathname)?.[1] : void 0;
+  if (naddr && url && new Set(originsByShape(await manifestsOf2(context2)()).values()).has(url.origin)) {
+    let address;
+    try {
+      address = naddrToAddr(naddr);
+    } catch {
+      address = void 0;
+    }
+    if (address && isFileId(address.split(":").slice(2).join(":"))) return address;
+  }
+  const found = await addressesOfUrl(context2, link);
+  if (found.length === 1) return found[0];
+  if (found.length > 1) throw new BadRequest(`${link} names more than one file, so it names none: ${found.join(", ")}.`);
+  throw new BadRequest(`${link} is not a link to a file this key can read: no app's manifest declares it, or nothing readable holds its id. Pass the file's address, kind:pubkey:d, instead.`);
+}
+var isLink = (value) => Boolean(value && /^https?:\/\//i.test(value.trim()));
 function firstWords(block) {
   const words = (block.inline ?? []).map((run) => run.text).join("").replace(/\s+/g, " ").trim();
   return words.length > 60 ? `${words.slice(0, 59)}\u2026` : words || `[${block.type}]`;
@@ -31300,9 +31323,10 @@ var addToInitiativeCommand = {
   name: "add-to-initiative",
   signs: [KIND_CHANGE],
   summary: "put any file \u2014 a project, an issue, a page or a topic \u2014 in an initiative, or take it out with --remove, as Ship\u2019s Add to initiative does",
-  usage: "add-to-initiative <kind:pubkey:d> <initiative> [--remove]",
+  usage: "add-to-initiative <kind:pubkey:d | app link> <initiative> [--remove]",
   async run(context2, args2) {
-    const address = listedFileArg(args2.positional[0], "add-to-initiative");
+    const named = args2.positional[0];
+    const address = listedFileArg(isLink(named) ? await fileOfLink(context2, named.trim()) : named, "add-to-initiative");
     const reference = args2.positional[1];
     if (!reference) throw new BadRequest(`add-to-initiative needs the initiative too. ${BY_INITIATIVE.hint}`);
     const listed = args2.flags.remove !== true;
@@ -31423,11 +31447,7 @@ async function commentOnFile(context2, address, args2) {
 }
 async function fileArg(context2, args2, command2) {
   const link = args2.positional[0];
-  if (!link || !/^https?:\/\//i.test(link)) return addressArg(args2, command2);
-  const found = await addressesOfUrl(context2, link);
-  if (found.length === 1) return found[0];
-  if (found.length > 1) throw new BadRequest(`${link} names more than one file, so it names none: ${found.join(", ")}.`);
-  throw new BadRequest(`${link} is not a link to a file this key can read: no app's manifest declares it, or nothing readable holds its id. Pass the file's address, kind:pubkey:d, instead.`);
+  return isLink(link) ? fileOfLink(context2, link.trim()) : addressArg(args2, command2);
 }
 function changeShape(address, field, meant, extra = {}) {
   return (tags, folder, written) => {
@@ -31712,9 +31732,9 @@ var fileApp = {
       name: "describe",
       signs: [KIND_CHANGE],
       summary: "change a file\u2019s text by its address, keeping every block the new text leaves unchanged",
-      usage: 'describe <kind:pubkey:d> --version <from show> --description "..." [--mention <key|npub|handle>[,\u2026]]',
+      usage: 'describe <kind:pubkey:d | app link> --version <from show> --description "..." [--mention <key|npub|handle>[,\u2026]]',
       async run(context2, args2) {
-        const address = addressArg(args2, "describe");
+        const address = await fileArg(context2, args2, "describe");
         const version2 = flagValue(args2, "version");
         if (!version2) throw new BadRequest("describe needs --version, as `file show` printed it, so a change saved since you read the text is not overwritten.");
         const text2 = flagValue(args2, "description");
@@ -31778,21 +31798,18 @@ var fileApp = {
       name: "comment",
       signs: [KIND.COMMENT],
       summary: "comment on any file by its address, or reply in one of its threads, in that thread\u2019s place",
-      usage: 'comment <kind:pubkey:d> --body "..." [--reply <comment id|phrase>] [--mention <key|npub|handle>[,\u2026]] [--attach <path>[,\u2026]]',
+      usage: 'comment <kind:pubkey:d | app link> --body "..." [--reply <comment id|phrase>] [--mention <key|npub|handle>[,\u2026]] [--attach <path>[,\u2026]]',
       async run(context2, args2) {
-        return commentOnFile(context2, addressArg(args2, "comment"), args2);
+        return commentOnFile(context2, await fileArg(context2, args2, "comment"), args2);
       }
     },
     {
       name: "summarize",
       signs: [KIND_CHANGE],
       summary: "change any file's summary \u2014 a Leaf page's included \u2014 by its address",
-      usage: 'summarize <kind:pubkey:d> --summary "..."',
+      usage: 'summarize <kind:pubkey:d | app link> --summary "..."',
       async run(context2, args2) {
-        const address = args2.positional[0];
-        if (!address || !ADDRESS7.test(address)) {
-          throw new BadRequest("summarize needs a file's address, kind:pubkey:d, as `ship show` and `peek topics` print it.");
-        }
+        const address = await fileArg(context2, args2, "summarize");
         const text2 = flagValue(args2, "summary");
         if (text2 === void 0) throw new BadRequest("summarize needs --summary. An empty one clears it.");
         const summary = summaryText(text2);
@@ -31818,9 +31835,9 @@ var fileApp = {
       name: "archive",
       signs: [KIND_CHANGE],
       summary: "archive any file by its address \u2014 a Leaf page or a Peek topic included \u2014 with a resolution, or bring it back",
-      usage: "archive <kind:pubkey:d> [--resolution <text>] [--unarchive]",
+      usage: "archive <kind:pubkey:d | app link> [--resolution <text>] [--unarchive]",
       async run(context2, args2) {
-        const address = addressArg(args2, "archive");
+        const address = await fileArg(context2, args2, "archive");
         const archived = !args2.flags.unarchive;
         const resolution = args2.flags.resolution;
         if (resolution === true) throw new BadRequest("--resolution takes the text to show, in quotes.");
@@ -31858,9 +31875,9 @@ var fileApp = {
       name: "resolve",
       signs: [KIND.ASSERTION],
       summary: "resolve a comment thread on any file by its address, or reopen one, as Resolve and Reopen do in every app",
-      usage: 'resolve <kind:pubkey:d> --thread <comment id|phrase> --note "..." [--reopen]',
+      usage: 'resolve <kind:pubkey:d | app link> --thread <comment id|phrase> --note "..." [--reopen]',
       async run(context2, args2) {
-        const address = addressArg(args2, "resolve");
+        const address = await fileArg(context2, args2, "resolve");
         const threadRef = flagValue(args2, "thread");
         if (!threadRef) throw new BadRequest("resolve needs --thread: a thread's opening comment id, as `file show` prints it, or a phrase from it.");
         const action = args2.flags.reopen ? "reopened" : "resolved";
@@ -32268,6 +32285,7 @@ function aboutOf(workspace, reference) {
 
 // lib/agent/apps/ship.ts
 import { randomUUID as randomUUID3 } from "node:crypto";
+var SHIP_KINDS = [KIND2.PROJECT, KIND2.ISSUE, 30852];
 var NOT_HOME = "it is in no team yet, so it can go only to the team it was started in, or to the Company team";
 var MOVE_REFUSED = {
   "team-archived": "one of the teams is archived",
@@ -33646,7 +33664,9 @@ var shipApp = {
           if (!state2.byFields || !(args2.flags.history === true || historyText)) return { historyText };
           return { historyText, every: await everyChange(query, addr2) };
         };
-        const address = addressOfReference(reference) ?? (/^https?:\/\//.test(reference.trim()) ? (await addressesOfUrl(context2, reference.trim())).find((one2) => fileIdOfReference(one2)) : void 0);
+        const linked = isLink(reference) && !addressOfReference(reference) ? (await addressesOfUrl(context2, reference.trim())).filter((one2) => fileIdOfReference(one2)) : [];
+        if (linked.length > 1) throw new BadRequest(`${reference.trim()} names more than one file, so it names none: ${linked.join(", ")}.`);
+        const address = addressOfReference(reference) ?? linked[0];
         const id = fileIdOfReference(address ?? reference);
         const asked = id ?? reference;
         const one = await oneFile(context2, query, asked);
@@ -33712,6 +33732,10 @@ Pass an address to say which.`
 ${listed.slice(0, 8).join("\n")}
 Pass a ref, a title, or the first 8 characters of an id.`);
           }
+          if (isLink(reference) && address && !SHIP_KINDS.includes(Number(address.split(":")[0]))) {
+            throw new BadRequest(`${reference.trim()} is a file but not an issue or project: \`file show\` opens it.`);
+          }
+          if (isLink(reference)) await fileOfLink(context2, reference.trim());
           throw new BadRequest(`No issue or project matches "${reference}".`);
         }
         const { file: issue2, state: withIt } = await openedWithText(query, state, asIssue.found);
@@ -34814,7 +34838,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
         properties: {
           ref: {
             type: "string",
-            description: "Display ref, project name, address, or a distinctive fragment of a title."
+            description: "Display ref, short id, project name, address, its Ship or Peek link, or a distinctive fragment of a title."
           },
           history: {
             type: "boolean",
@@ -35263,11 +35287,11 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
     },
     {
       name: "file_summarize",
-      description: "Change any file's summary by its address, whichever app it belongs to. For an issue, a project or a topic, the tools named for them do the same by title.",
+      description: "Change any file's summary by its address or link, whichever app it belongs to. For an issue, a project or a topic, the tools named for them do the same by title.",
       inputSchema: {
         type: "object",
         properties: {
-          address: { type: "string", description: "The file's address, `kind:pubkey:d`." },
+          address: { type: "string", description: "The file's address, `kind:pubkey:d`, or its link (a Leaf, Peek or Ship link)." },
           summary: { type: "string", description: `${SUMMARY_NOTE.replace("Optional. ", "")} An empty string clears it.` }
         },
         required: ["address", "summary"],
@@ -35303,11 +35327,11 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
     },
     {
       name: "file_describe",
-      description: "Replace a file's text by its address. Pass the whole text as `file_show` printed it, with your change, and that read's `version`: if somebody saved since, your change is merged onto theirs and the answer says whose words it kept; when you both changed one block nothing is published and the answer names them \u2014 read again and keep their words. Unchanged chunks keep their blocks and the comments on them. " + WRITE_NOTE,
+      description: "Replace a file's text by its address or link. Pass the whole text as `file_show` printed it, with your change, and that read's `version`: if somebody saved since, your change is merged onto theirs and the answer says whose words it kept; when you both changed one block nothing is published and the answer names them \u2014 read again and keep their words. Unchanged chunks keep their blocks and the comments on them. " + WRITE_NOTE,
       inputSchema: {
         type: "object",
         properties: {
-          address: { type: "string", description: "The file's address, `kind:pubkey:d`." },
+          address: { type: "string", description: "The file's address, `kind:pubkey:d`, or its link (a Leaf, Peek or Ship link)." },
           version: { type: "string", description: "`version` from `file_show`." },
           description: { type: "string", description: "The whole new text." },
           mention: MENTION_PROPERTY
@@ -35318,11 +35342,11 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
     },
     {
       name: "file_comment",
-      description: "Comment on any file by its address, in its conversation in every app. `reply` answers a thread's opening comment and sits beside it. " + WRITE_NOTE,
+      description: "Comment on any file by its address or link, in its conversation in every app. `reply` answers a thread's opening comment and sits beside it. " + WRITE_NOTE,
       inputSchema: {
         type: "object",
         properties: {
-          address: { type: "string", description: "The file's address, `kind:pubkey:d`." },
+          address: { type: "string", description: "The file's address, `kind:pubkey:d`, or its link (a Leaf, Peek or Ship link)." },
           body: { type: "string" },
           reply: { type: "string", description: "Optional. The `id` of a thread's opening comment, from `file_show`." },
           mention: { type: "string", description: 'Optional. Who it asks, comma-separated: hex keys, npubs or handles such as "miky", never a display name.' }
@@ -35333,11 +35357,11 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
     },
     {
       name: "file_archive",
-      description: "Archive any file by its address \u2014 a Leaf page or a Peek topic included \u2014 the way its own app's Archive does, with a resolution summary, or bring it back with `unarchive`. Reversible: nothing is deleted, and what sits under it is hidden with it. For an issue, a project or a team, `ship_archive` does the same by name. " + WRITE_NOTE,
+      description: "Archive any file by its address or link \u2014 a Leaf page or a Peek topic included \u2014 the way its own app's Archive does, with a resolution summary, or bring it back with `unarchive`. Reversible: nothing is deleted, and what sits under it is hidden with it. For an issue, a project or a team, `ship_archive` does the same by name. " + WRITE_NOTE,
       inputSchema: {
         type: "object",
         properties: {
-          address: { type: "string", description: "The file's address, `kind:pubkey:d`." },
+          address: { type: "string", description: "The file's address, `kind:pubkey:d`, or its link (a Leaf, Peek or Ship link)." },
           resolution: { type: "string", description: "Optional. What happened to it, in a sentence or two \u2014 shown first when somebody opens it. Not with `unarchive`." },
           unarchive: { type: "boolean", description: "Optional. Bring an archived file back instead." }
         },
@@ -35347,11 +35371,11 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
     },
     {
       name: "file_resolve",
-      description: "Resolve a comment thread on any file by its address \u2014 a Leaf page, a Ship issue or project \u2014 the way Resolve does in every app, or reopen one with `reopen`. Resolve a thread only when the person you work for agreed it is settled, and tell them which threads you resolved. " + WRITE_NOTE,
+      description: "Resolve a comment thread on any file by its address or link \u2014 a Leaf page, a Ship issue or project \u2014 the way Resolve does in every app, or reopen one with `reopen`. Resolve a thread only when the person you work for agreed it is settled, and tell them which threads you resolved. " + WRITE_NOTE,
       inputSchema: {
         type: "object",
         properties: {
-          address: { type: "string", description: "The file's address, `kind:pubkey:d`." },
+          address: { type: "string", description: "The file's address, `kind:pubkey:d`, or its link (a Leaf, Peek or Ship link)." },
           thread: { type: "string", description: "The `id` of the thread's opening comment, from `file_show`, or a distinctive phrase from it. Not a reply's id." },
           reopen: { type: "boolean", description: "Optional. Reopen a resolved thread instead." },
           note: { type: "string", description: 'Why it is resolved or reopened, in words a person can check ("Miky agreed this in the session"). Shown beside it in every app.' }
@@ -35371,7 +35395,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
       inputSchema: {
         type: "object",
         properties: {
-          address: { type: "string", description: "The file's address, `kind:pubkey:d`, as `ship_get_issue`, `file_show` and `peek_list_topics` print it." },
+          address: { type: "string", description: "The file's address, `kind:pubkey:d`, as `ship_get_issue`, `file_show` and `peek_list_topics` print it, or its link." },
           initiative: { type: "string", description: "The initiative: its title, the first 8 characters of its id, or its address, from `file_initiatives` (or, to remove, from the file's `initiatives`)." },
           remove: { type: "boolean", description: "Optional. Take the file out of the initiative instead." }
         },

@@ -56,7 +56,7 @@ import { describePlacing, uploadFiles } from '../attachments'
 import { BadRequest, flagValue, refuseUnsignable, type AgentApp, type AgentContext, type ParsedArgs } from '../cli'
 import { edited, findThread, readConversation, replyToOf, type Conversation } from '../conversation'
 import { descriptionText, formatName } from '../descriptions'
-import { addressesOfUrl, fileLinkOf, printedLinks } from '../links'
+import { fileLinkOf, fileOfLink, isLink, printedLinks } from '../links'
 import { askedToMention, fileText, mentionAdds, mentionedKeys, NO_MENTIONS, publishMentionAdds, relayMembers, withMentions } from '../mentions'
 import { profilesOf } from '../profiles'
 import { resolveOne } from '../resolve'
@@ -154,17 +154,12 @@ export async function commentOnFile(context: AgentContext, address: string, args
 }
 
 /**
- * `show`'s file: its address, or an app link to it, read as `links` reads one — the host and type
- * against the published manifests' `urls` (§7.7), so no app's route is known here.
+ * A command's file: its address, or an app link to it (ANA-2), read as `links` reads one — the host
+ * and type against the published manifests' `urls` (§7.7), so no app's route is known here.
  */
 async function fileArg(context: AgentContext, args: { positional: string[] }, command: string): Promise<string> {
   const link = args.positional[0]
-  if (!link || !/^https?:\/\//i.test(link)) return addressArg(args, command)
-  const found = await addressesOfUrl(context, link)
-  if (found.length === 1) return found[0]
-  // A file's id names one file; two authors holding it names none, as `links` reads it.
-  if (found.length > 1) throw new BadRequest(`${link} names more than one file, so it names none: ${found.join(', ')}.`)
-  throw new BadRequest(`${link} is not a link to a file this key can read: no app's manifest declares it, or nothing readable holds its id. Pass the file's address, kind:pubkey:d, instead.`)
+  return isLink(link) ? fileOfLink(context, link.trim()) : addressArg(args, command)
 }
 
 /**
@@ -535,9 +530,9 @@ export const fileApp: AgentApp = {
       name: 'describe',
       signs: [KIND_CHANGE],
       summary: 'change a file’s text by its address, keeping every block the new text leaves unchanged',
-      usage: 'describe <kind:pubkey:d> --version <from show> --description "..." [--mention <key|npub|handle>[,…]]',
+      usage: 'describe <kind:pubkey:d | app link> --version <from show> --description "..." [--mention <key|npub|handle>[,…]]',
       async run(context, args) {
-        const address = addressArg(args, 'describe')
+        const address = await fileArg(context, args, 'describe')
         const version = flagValue(args, 'version')
         if (!version) throw new BadRequest('describe needs --version, as `file show` printed it, so a change saved since you read the text is not overwritten.')
         const text = flagValue(args, 'description')
@@ -619,21 +614,18 @@ export const fileApp: AgentApp = {
       name: 'comment',
       signs: [KIND.COMMENT],
       summary: 'comment on any file by its address, or reply in one of its threads, in that thread’s place',
-      usage: 'comment <kind:pubkey:d> --body "..." [--reply <comment id|phrase>] [--mention <key|npub|handle>[,…]] [--attach <path>[,…]]',
+      usage: 'comment <kind:pubkey:d | app link> --body "..." [--reply <comment id|phrase>] [--mention <key|npub|handle>[,…]] [--attach <path>[,…]]',
       async run(context, args) {
-        return commentOnFile(context, addressArg(args, 'comment'), args)
+        return commentOnFile(context, await fileArg(context, args, 'comment'), args)
       },
     },
     {
       name: 'summarize',
       signs: [KIND_CHANGE],
       summary: "change any file's summary — a Leaf page's included — by its address",
-      usage: 'summarize <kind:pubkey:d> --summary "..."',
+      usage: 'summarize <kind:pubkey:d | app link> --summary "..."',
       async run(context, args) {
-        const address = args.positional[0]
-        if (!address || !ADDRESS.test(address)) {
-          throw new BadRequest('summarize needs a file\'s address, kind:pubkey:d, as `ship show` and `peek topics` print it.')
-        }
+        const address = await fileArg(context, args, 'summarize')
         const text = flagValue(args, 'summary')
         if (text === undefined) throw new BadRequest('summarize needs --summary. An empty one clears it.')
         const summary = summaryText(text)
@@ -665,9 +657,9 @@ export const fileApp: AgentApp = {
       name: 'archive',
       signs: [KIND_CHANGE],
       summary: 'archive any file by its address — a Leaf page or a Peek topic included — with a resolution, or bring it back',
-      usage: 'archive <kind:pubkey:d> [--resolution <text>] [--unarchive]',
+      usage: 'archive <kind:pubkey:d | app link> [--resolution <text>] [--unarchive]',
       async run(context, args) {
-        const address = addressArg(args, 'archive')
+        const address = await fileArg(context, args, 'archive')
         const archived = !args.flags.unarchive
         const resolution = args.flags.resolution
         if (resolution === true) throw new BadRequest('--resolution takes the text to show, in quotes.')
@@ -717,9 +709,9 @@ export const fileApp: AgentApp = {
       name: 'resolve',
       signs: [KIND.ASSERTION],
       summary: 'resolve a comment thread on any file by its address, or reopen one, as Resolve and Reopen do in every app',
-      usage: 'resolve <kind:pubkey:d> --thread <comment id|phrase> --note "..." [--reopen]',
+      usage: 'resolve <kind:pubkey:d | app link> --thread <comment id|phrase> --note "..." [--reopen]',
       async run(context, args) {
-        const address = addressArg(args, 'resolve')
+        const address = await fileArg(context, args, 'resolve')
         const threadRef = flagValue(args, 'thread')
         if (!threadRef) throw new BadRequest("resolve needs --thread: a thread's opening comment id, as `file show` prints it, or a phrase from it.")
         const action = args.flags.reopen ? 'reopened' : 'resolved'

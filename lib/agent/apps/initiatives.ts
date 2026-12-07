@@ -36,7 +36,7 @@ import {
 import { KIND_CHANGE } from '@estiva-app/conversation'
 import { archiveOfFile, pointerOf, refused, relayQuery } from '../act-on-file'
 import { BadRequest, type AgentCommand, type AgentContext } from '../cli'
-import { fileLinkOf } from '../links'
+import { fileLinkOf, fileOfLink, isLink } from '../links'
 import { resolveMaybe, resolveOne, short } from '../resolve'
 
 /** An initiative as a listing prints it. */
@@ -179,9 +179,10 @@ export const addToInitiativeCommand: AgentCommand = {
   name: 'add-to-initiative',
   signs: [KIND_CHANGE],
   summary: 'put any file — a project, an issue, a page or a topic — in an initiative, or take it out with --remove, as Ship’s Add to initiative does',
-  usage: 'add-to-initiative <kind:pubkey:d> <initiative> [--remove]',
+  usage: 'add-to-initiative <kind:pubkey:d | app link> <initiative> [--remove]',
   async run(context, args) {
-    const address = listedFileArg(args.positional[0], 'add-to-initiative')
+    const named = args.positional[0]
+    const address = listedFileArg(isLink(named) ? await fileOfLink(context, named.trim()) : named, 'add-to-initiative')
     const reference = args.positional[1]
     if (!reference) throw new BadRequest(`add-to-initiative needs the initiative too. ${BY_INITIATIVE.hint}`)
     const listed = args.flags.remove !== true

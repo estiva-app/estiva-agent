@@ -16,7 +16,9 @@
  */
 import {
   documentLineDraws,
+  isFileId,
   linesOf,
+  naddrToAddr,
   linksAsReferences,
   toRenderTree,
   urlRunsIn,
@@ -242,6 +244,39 @@ export async function addressesOfUrl(context: Pick<AgentContext, 'relay'>, url: 
   // A full page can hide another holder behind newer events of one author: then it names none.
   return found.length >= limit && names.length === 1 ? [] : names
 }
+
+/**
+ * The one file an app link names, as `kind:pubkey:d`, or a one-line refusal (ANA-2): what every
+ * command that takes a file does with a link pasted in place of its address.
+ */
+export async function fileOfLink(context: Pick<AgentContext, 'relay'>, link: string): Promise<string> {
+  // An `/o/<naddr>` link (LIN-6) names one author's file exactly; the command reads it and refuses it if unreadable.
+  // Only the whole path, on a host an app that owns a kind declares (§7.7): never an naddr in a query, a fragment or on another host.
+  let url: URL | undefined
+  try {
+    url = new URL(link)
+  } catch {
+    url = undefined
+  }
+  const naddr = url ? /^\/o\/(naddr1[02-9ac-hj-np-z]+)\/?$/.exec(url.pathname)?.[1] : undefined
+  if (naddr && url && new Set(originsByShape(await manifestsOf(context)()).values()).has(url.origin)) {
+    let address: string | undefined
+    try {
+      address = naddrToAddr(naddr)
+    } catch {
+      address = undefined
+    }
+    if (address && isFileId(address.split(':').slice(2).join(':'))) return address
+  }
+  const found = await addressesOfUrl(context, link)
+  if (found.length === 1) return found[0]
+  // A file's id names one file; two authors holding it names none, as `links` reads it.
+  if (found.length > 1) throw new BadRequest(`${link} names more than one file, so it names none: ${found.join(', ')}.`)
+  throw new BadRequest(`${link} is not a link to a file this key can read: no app's manifest declares it, or nothing readable holds its id. Pass the file's address, kind:pubkey:d, instead.`)
+}
+
+/** Whether a command's argument is a link rather than an address. */
+export const isLink = (value: string | undefined): value is string => Boolean(value && /^https?:\/\//i.test(value.trim()))
 
 /** A block as one line of words, for saying where a link is. */
 function firstWords(block: RenderBlock): string {

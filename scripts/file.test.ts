@@ -546,5 +546,62 @@ console.log('\n— How each link draws (WBD-9) —')
   check('an app URL whose `d` two authors hold names nothing: it is listed as a link, never a row of either', lone?.draws === 'link' && lone?.to === url, JSON.stringify(lone))
 }
 
+console.log('\n— Every verb takes the file’s link (ANA-2) —')
+{
+  // The link Miky pastes, with a block anchor; each verb writes on the file it names, as by its address.
+  const d = created!.address.split(':')[2]
+  const link = `https://leaf.estiva.app/document/shaping-the-agent-in-leaf-${d}#block-abc`
+  const target = (e: SignedEvent | undefined) => (e ? tag(e, 'a') ?? tag(e, 'A') : undefined)
+  {
+    const { context, published } = fixture()
+    const before = await run('show', context, [link], {})
+    await refusal(run('describe', context, [link], { version: before.version, description: `${TEXT}\n\nOne more line.` }))
+    check('file describe takes a Leaf link and changes that file’s text', published.length === 1 && target(published[0]) === created!.address && tag(published[0], 'field') === 'description', JSON.stringify(published[0]?.tags))
+  }
+  {
+    const { context, published } = fixture()
+    await refusal(run('comment', context, [link], { body: 'From the link.' }))
+    check('file comment takes a Leaf link and comments on that file', published.length === 1 && published[0].kind === 1111 && tag(published[0], 'A') === created!.address, JSON.stringify(published[0]?.tags))
+  }
+  {
+    const { context, published } = fixture()
+    await refusal(run('summarize', context, [link], { summary: 'Where the agent is shaped.' }))
+    check('file summarize takes a Leaf link and changes that file’s summary', published.length === 1 && target(published[0]) === created!.address && tag(published[0], 'field') === 'summary', JSON.stringify(published[0]?.tags))
+  }
+  {
+    const { context, published } = fixture()
+    await refusal(run('archive', context, [link], { resolution: 'Shaped.' }))
+    check('file archive takes a Leaf link and archives that file', published.length === 1 && target(published[0]) === created!.address && tag(published[0], 'field') === 'archived', JSON.stringify(published[0]?.tags))
+  }
+  {
+    const { context, published, comment } = fixture()
+    await refusal(run('resolve', context, [link], { thread: comment.id, note: 'Settled in the session.' }))
+    check('file resolve takes a Leaf link and resolves that file’s thread', published.length === 1 && published[0].kind === 9101 && tag(published[0], 'e') === comment.id, JSON.stringify(published[0]?.tags))
+  }
+  {
+    // The `/o/<naddr>` link a type with no link word prints (LIN-6) names the file too.
+    const { context, published } = fixture()
+    const refused = await refusal(run('comment', context, [`https://leaf.estiva.app/o/${addrToNaddr(created!.address)}`], { body: 'From the /o/ link.' }))
+    check('file comment takes an /o/<naddr> link and comments on that file', refused === '' && published.length === 1 && tag(published[0], 'A') === created!.address, refused || JSON.stringify(published[0]?.tags))
+  }
+  {
+    // An naddr smuggled into a query names nothing: the path decides. Nor does an /o/ link on a host no app declares.
+    const { context, published, events } = fixture()
+    const theirs = `30842:${QA2}:${'0e1f2a3b-4c5d-4e6f-8a9b-0c1d2e3f4a5b'}`
+    events.push(event(30842, [['d', theirs.split(':')[2]], ['h', FOLDER]], '', QA2))
+    const smuggled = await refusal(run('comment', context, [`https://leaf.estiva.app/document/shaping-${d}?ref=/o/${addrToNaddr(theirs)}`], { body: 'Meant for the page.' }))
+    check('a link whose query carries another file’s /o/ naddr still names the file its path names', smuggled === '' && published.length === 1 && tag(published[0], 'A') === created!.address, smuggled || JSON.stringify(published[0]?.tags))
+    const foreign = await refusal(run('comment', context, [`https://evil.example/o/${addrToNaddr(theirs)}`], { body: 'x' }))
+    check('…and an /o/ link on a host no app declares is refused, publishing nothing', foreign.includes('is not a link to a file') && published.length === 1, foreign)
+  }
+  // A link that names no file — a host no app declares, or a message — is the one line `show` prints, with nothing published.
+  for (const verb of ['describe', 'comment', 'summarize', 'archive', 'resolve']) {
+    const { context, published, comment } = fixture()
+    const flags: Record<string, string> = { version: 'x', description: 'x', body: 'x', summary: 'x', resolution: 'x', thread: comment.id, note: 'x' }
+    const refused = await refusal(run(verb, context, [`https://example.com/document/shaping-${d}`], flags))
+    check(`file ${verb} refuses a link that names no readable file in one line, publishing nothing`, refused.includes('is not a link to a file this key can read') && !refused.includes('\n') && published.length === 0, refused)
+  }
+}
+
 console.log(failures ? `\n${failures} failed.` : '\nAll file checks passed.')
 process.exit(failures ? 1 : 0)

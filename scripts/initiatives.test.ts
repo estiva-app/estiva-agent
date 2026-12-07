@@ -171,6 +171,23 @@ const printed = (context: AgentContext, id: string) => (printedInitiatives ? pri
   check('an initiative cannot list itself', published.length === 0 && /cannot list itself/.test(self), self)
 }
 
+{
+  // ANA-2: the page's Leaf link, as Miky pastes it, names the page as its address does — Leaf's manifest declares the shape (§7.7).
+  const PAGE_ID = '2f6c3e1a-8b4d-4c7e-9a21-5d3b7e9f0c14'
+  const leaf = event(31990, [['d', 'estiva-leaf'], ['k', '30842'], ['web', 'https://leaf.estiva.app'], ['urls', 'https://leaf.estiva.app/document/<slug>-<d>', '30842']], JSON.stringify(app('Leaf', 30842, 'document')), LEAF_KEY)
+  const { context, published } = relay([
+    leaf,
+    event(31990, [['d', 'estiva-peek'], ['k', '30840']], JSON.stringify(app('Peek', 30840, 'topic')), PEEK_KEY),
+    event(39000, [['d', TEAM], ['name', 'Steer']], '', PEEK_KEY),
+    event(30842, [['d', PAGE_ID], ['title', 'Plan'], ['h', TEAM]]),
+    event(30840, [['d', 'topic1'], ['title', 'Roadmap'], ['h', TEAM]], '', OTHER),
+  ])
+  const linked = await refusal(run(context, [`https://leaf.estiva.app/document/plan-${PAGE_ID}#block-abc`, 'Roadmap']))
+  check('add-to-initiative takes the page’s Leaf link and lists that page', linked === '' && published.length === 1 && tag(published[0], 'field') === `lists:${PAGE_ID}` && tag(published[0], 'a') === TOPIC, linked || JSON.stringify(published[0]?.tags))
+  const stray = await refusal(run(context, [`https://example.com/document/plan-${PAGE_ID}`, 'Roadmap']))
+  check('…and refuses a link that names no readable file in one line, publishing nothing more', published.length === 1 && /is not a link to a file this key can read/.test(stray) && !stray.includes('\n'), stray)
+}
+
 if (failures) {
   console.log(`\n${failures} failed`)
   process.exit(1)

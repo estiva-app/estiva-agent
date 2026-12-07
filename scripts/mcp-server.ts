@@ -274,7 +274,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
         properties: {
           ref: {
             type: 'string',
-            description: 'Display ref, project name, address, or a distinctive fragment of a title.',
+            description: 'Display ref, short id, project name, address, its Ship or Peek link, or a distinctive fragment of a title.',
           },
           history: {
             type: 'boolean',
@@ -799,11 +799,11 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
     {
       name: 'file_summarize',
       description:
-        "Change any file's summary by its address, whichever app it belongs to. For an issue, a project or a topic, the tools named for them do the same by title.",
+        "Change any file's summary by its address or link, whichever app it belongs to. For an issue, a project or a topic, the tools named for them do the same by title.",
       inputSchema: {
         type: 'object',
         properties: {
-          address: { type: 'string', description: "The file's address, `kind:pubkey:d`." },
+          address: { type: 'string', description: "The file's address, `kind:pubkey:d`, or its link (a Leaf, Peek or Ship link)." },
           summary: { type: 'string', description: `${SUMMARY_NOTE.replace('Optional. ', '')} An empty string clears it.` },
         },
         required: ['address', 'summary'],
@@ -844,12 +844,12 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
     {
       name: 'file_describe',
       description:
-        "Replace a file's text by its address. Pass the whole text as `file_show` printed it, with your change, and that read's `version`: if somebody saved since, your change is merged onto theirs and the answer says whose words it kept; when you both changed one block nothing is published and the answer names them — read again and keep their words. Unchanged chunks keep their blocks and the comments on them. " +
+        "Replace a file's text by its address or link. Pass the whole text as `file_show` printed it, with your change, and that read's `version`: if somebody saved since, your change is merged onto theirs and the answer says whose words it kept; when you both changed one block nothing is published and the answer names them — read again and keep their words. Unchanged chunks keep their blocks and the comments on them. " +
         WRITE_NOTE,
       inputSchema: {
         type: 'object',
         properties: {
-          address: { type: 'string', description: "The file's address, `kind:pubkey:d`." },
+          address: { type: 'string', description: "The file's address, `kind:pubkey:d`, or its link (a Leaf, Peek or Ship link)." },
           version: { type: 'string', description: '`version` from `file_show`.' },
           description: { type: 'string', description: 'The whole new text.' },
           mention: MENTION_PROPERTY,
@@ -861,12 +861,12 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
     {
       name: 'file_comment',
       description:
-        "Comment on any file by its address, in its conversation in every app. `reply` answers a thread's opening comment and sits beside it. " +
+        "Comment on any file by its address or link, in its conversation in every app. `reply` answers a thread's opening comment and sits beside it. " +
         WRITE_NOTE,
       inputSchema: {
         type: 'object',
         properties: {
-          address: { type: 'string', description: "The file's address, `kind:pubkey:d`." },
+          address: { type: 'string', description: "The file's address, `kind:pubkey:d`, or its link (a Leaf, Peek or Ship link)." },
           body: { type: 'string' },
           reply: { type: 'string', description: "Optional. The `id` of a thread's opening comment, from `file_show`." },
           mention: { type: 'string', description: 'Optional. Who it asks, comma-separated: hex keys, npubs or handles such as "miky", never a display name.' },
@@ -878,12 +878,12 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
     {
       name: 'file_archive',
       description:
-        "Archive any file by its address — a Leaf page or a Peek topic included — the way its own app's Archive does, with a resolution summary, or bring it back with `unarchive`. Reversible: nothing is deleted, and what sits under it is hidden with it. For an issue, a project or a team, `ship_archive` does the same by name. " +
+        "Archive any file by its address or link — a Leaf page or a Peek topic included — the way its own app's Archive does, with a resolution summary, or bring it back with `unarchive`. Reversible: nothing is deleted, and what sits under it is hidden with it. For an issue, a project or a team, `ship_archive` does the same by name. " +
         WRITE_NOTE,
       inputSchema: {
         type: 'object',
         properties: {
-          address: { type: 'string', description: "The file's address, `kind:pubkey:d`." },
+          address: { type: 'string', description: "The file's address, `kind:pubkey:d`, or its link (a Leaf, Peek or Ship link)." },
           resolution: { type: 'string', description: 'Optional. What happened to it, in a sentence or two — shown first when somebody opens it. Not with `unarchive`.' },
           unarchive: { type: 'boolean', description: 'Optional. Bring an archived file back instead.' },
         },
@@ -894,12 +894,12 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
     {
       name: 'file_resolve',
       description:
-        "Resolve a comment thread on any file by its address — a Leaf page, a Ship issue or project — the way Resolve does in every app, or reopen one with `reopen`. Resolve a thread only when the person you work for agreed it is settled, and tell them which threads you resolved. " +
+        "Resolve a comment thread on any file by its address or link — a Leaf page, a Ship issue or project — the way Resolve does in every app, or reopen one with `reopen`. Resolve a thread only when the person you work for agreed it is settled, and tell them which threads you resolved. " +
         WRITE_NOTE,
       inputSchema: {
         type: 'object',
         properties: {
-          address: { type: 'string', description: "The file's address, `kind:pubkey:d`." },
+          address: { type: 'string', description: "The file's address, `kind:pubkey:d`, or its link (a Leaf, Peek or Ship link)." },
           thread: { type: 'string', description: "The `id` of the thread's opening comment, from `file_show`, or a distinctive phrase from it. Not a reply's id." },
           reopen: { type: 'boolean', description: 'Optional. Reopen a resolved thread instead.' },
           note: { type: 'string', description: 'Why it is resolved or reopened, in words a person can check ("Miky agreed this in the session"). Shown beside it in every app.' },
@@ -922,7 +922,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
       inputSchema: {
         type: 'object',
         properties: {
-          address: { type: 'string', description: "The file's address, `kind:pubkey:d`, as `ship_get_issue`, `file_show` and `peek_list_topics` print it." },
+          address: { type: 'string', description: "The file's address, `kind:pubkey:d`, as `ship_get_issue`, `file_show` and `peek_list_topics` print it, or its link." },
           initiative: { type: 'string', description: "The initiative: its title, the first 8 characters of its id, or its address, from `file_initiatives` (or, to remove, from the file's `initiatives`)." },
           remove: { type: 'boolean', description: 'Optional. Take the file out of the initiative instead.' },
         },

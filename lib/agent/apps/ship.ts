@@ -18,7 +18,7 @@ import { describePlacing, placeFiles, uploadFiles, type PlacedFiles } from '../a
 import { BadRequest, flagValue, type AgentApp, type AgentContext, type ParsedArgs } from '../cli'
 import { edited, findMessage, publishEdit } from '../conversation'
 import { describe, descriptionText, formatName } from '../descriptions'
-import { addressesOfUrl, commentLinkTags, fileLinkOf, printedLinks } from '../links'
+import { addressesOfUrl, commentLinkTags, fileLinkOf, fileOfLink, isLink, printedLinks } from '../links'
 import { askedToMention, fileText, mentionAdds, mentionedKeys, NO_MENTIONS, publishMentionAdds, relayMembers, withMentions } from '../mentions'
 import { profilesOf, type Directory } from '../profiles'
 import { resolveMaybe, resolveOne, short } from '../resolve'
@@ -87,7 +87,9 @@ import {
 } from '@estiva-app/interop'
 import { listsFile } from '../act-on-file'
 
-const NOT_HOME = 'it is in no team yet, so it can go only to the team it was started in, or to the Company team'
+/** What `ship show` opens: a project, an issue, and a highlight (a To-do or Journal entry, `kind:30852`). */
+const SHIP_KINDS: readonly number[] = [KIND.PROJECT, KIND.ISSUE, 30852]
+const NOT_HOME ='it is in no team yet, so it can go only to the team it was started in, or to the Company team'
 
 /**
  * The agent's words for why the relay refused a move, never the relay's text (TEA-3, TEA-9). Every reason
@@ -2484,9 +2486,10 @@ export const shipApp: AgentApp = {
         }
         // Any address the file has had, a link or an `naddr` names it by its id, the form it was when linked or not.
         // An app link counts only on a host an app of ours declares (§7.7), as `file show` reads one.
-        const address =
-          addressOfReference(reference) ??
-          (/^https?:\/\//.test(reference.trim()) ? (await addressesOfUrl(context, reference.trim())).find((one) => fileIdOfReference(one)) : undefined)
+        // Two authors holding a link's id name neither file, as every `file` verb reads it (ANA-2).
+        const linked = isLink(reference) && !addressOfReference(reference) ? (await addressesOfUrl(context, reference.trim())).filter((one) => fileIdOfReference(one)) : []
+        if (linked.length > 1) throw new BadRequest(`${reference.trim()} names more than one file, so it names none: ${linked.join(', ')}.`)
+        const address = addressOfReference(reference) ?? linked[0]
         const id = fileIdOfReference(address ?? reference)
         const asked = id ?? reference
         const one = await oneFile(context, query, asked)
@@ -2572,6 +2575,11 @@ export const shipApp: AgentApp = {
             const listed = [...projects.map((project) => `  project ${PROJECT_BY.label(project)}`), ...issues.map((issue) => `  issue   ${ISSUE_BY.label(issue)}`)]
             throw new BadRequest(`"${reference}" is in the words of ${listed.length} files:\n${listed.slice(0, 8).join('\n')}\nPass a ref, a title, or the first 8 characters of an id.`)
           }
+          // A link to another app's file (ANA-2) is `file show`'s, which opens any file.
+          if (isLink(reference) && address && !SHIP_KINDS.includes(Number(address.split(':')[0]))) {
+            throw new BadRequest(`${reference.trim()} is a file but not an issue or project: \`file show\` opens it.`)
+          }
+          if (isLink(reference)) await fileOfLink(context, reference.trim())
           throw new BadRequest(`No issue or project matches "${reference}".`)
         }
 
