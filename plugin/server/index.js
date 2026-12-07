@@ -20961,7 +20961,6 @@ async function retryWhileBusy(send, delaysMs = BUSY_RETRY_DELAYS_MS) {
   }
   return ask();
 }
-var RATE_LIMITED_WRITE_WAIT_MS = 7e4;
 function rateLimitHintMs(reason) {
   const named = /retry in (\d+)\s*s/i.exec(reason);
   return named ? Number(named[1]) * 1e3 : void 0;
@@ -23188,13 +23187,13 @@ async function refuseOutdated(command2, version2 = AGENT_VERSION, read = minimum
 }
 
 // lib/agent/rate-limit.ts
-var RATE_LIMIT_WAIT_MS = RATE_LIMITED_WRITE_WAIT_MS;
+var RATE_LIMIT_WAIT_MS = 7e4;
 var UNNAMED_WAIT_MS = 5e3;
 var RATE_LIMITED = /rate-limited:[^\n]*/;
 var RateLimitTooLong = class extends Error {
-  constructor(waitMs) {
+  constructor(waitMs, capMs = RATE_LIMIT_WAIT_MS) {
     super(
-      `The relay's rate limit asks for a wait of ${Math.ceil(waitMs / 1e3)} s, longer than the agent waits (${RATE_LIMIT_WAIT_MS / 1e3} s): run it again after that.`
+      `The relay's rate limit asks for a wait of ${Math.ceil(waitMs / 1e3)} s, longer than the agent waits in one command (${Math.round(capMs / 1e3)} s): run it again after that.`
     );
     this.waitMs = waitMs;
     this.name = "RateLimitTooLong";
@@ -23202,49 +23201,57 @@ var RateLimitTooLong = class extends Error {
   waitMs;
 };
 function waitLine(ms) {
-  return `The relay's rate limit: waiting ${Math.ceil(ms / 1e3)} s, then asking again.`;
+  return `The relay's rate limit: waiting ${Math.ceil(ms / 1e3)} s, then sending again.`;
 }
-var WRITE_WAIT_LINE = "The relay's rate limit: waiting for its minute to turn, then saving again.";
 var AgentRelay = class extends Relay {
   waitCapMs;
   onWait;
   sleep;
+  /** How long this command has waited in all. */
+  waited = 0;
+  /** The wait under way, which calls refused beside it share. */
+  pending;
   constructor(url, signer, options = {}) {
-    const onWait = options.onWait ?? ((ms) => console.error(waitLine(ms)));
-    const onWriteWait = options.onWriteWait ?? (() => console.error(WRITE_WAIT_LINE));
-    const waitCapMs = options.waitCapMs ?? RATE_LIMIT_WAIT_MS;
-    super(url, signer, {
-      ...options,
-      writeWaitMs: options.writeWaitMs ?? waitCapMs,
-      onWriteWaiting: (event, done) => {
-        options.onWriteWaiting?.(event, done);
-        onWriteWait();
-      }
-    });
-    this.waitCapMs = waitCapMs;
-    this.onWait = onWait;
+    super(url, signer, { ...options, writeWaitMs: 0 });
+    this.waitCapMs = options.waitCapMs ?? RATE_LIMIT_WAIT_MS;
+    this.onWait = options.onWait ?? ((ms) => console.error(waitLine(ms)));
     this.sleep = options.sleep ?? ((ms) => new Promise((resolve3) => setTimeout(resolve3, ms)));
   }
   /** Every read goes through here or {@link AgentRelay.queryTimes}: `query` and `queryAll` call it. */
   queryWithMatches(filters) {
-    return this.waitingOut(() => super.queryWithMatches(filters));
+    return this.readWaitingOut(() => super.queryWithMatches(filters));
   }
   queryTimes(filters) {
-    return this.waitingOut(() => super.queryTimes(filters));
+    return this.readWaitingOut(() => super.queryTimes(filters));
   }
-  async waitingOut(read) {
+  async publish(event) {
+    const result = await super.publish(event);
+    if (!isRateLimitedRefusal(result)) return result;
+    await this.waitOut(result.reason ?? "");
+    return super.publish(event);
+  }
+  async readWaitingOut(read) {
     try {
       return await read();
     } catch (error2) {
       const refusal = error2 instanceof Error ? RATE_LIMITED.exec(error2.message)?.[0] : void 0;
       if (!refusal) throw error2;
-      const named = rateLimitHintMs(refusal) ?? UNNAMED_WAIT_MS;
-      if (named > this.waitCapMs) throw new RateLimitTooLong(named);
-      const wait = Math.min(named + Math.random() * 1e3, this.waitCapMs);
-      this.onWait(wait);
-      await this.sleep(wait);
+      await this.waitOut(refusal);
       return read();
     }
+  }
+  /** The wait `refusal` names, shared with one under way, or {@link RateLimitTooLong} when the budget cannot cover it. */
+  async waitOut(refusal) {
+    if (this.pending) return this.pending;
+    const named = rateLimitHintMs(refusal) ?? UNNAMED_WAIT_MS;
+    if (this.waited + named > this.waitCapMs) throw new RateLimitTooLong(named, this.waitCapMs);
+    const wait = Math.min(named + Math.random() * 1e3, this.waitCapMs - this.waited);
+    this.waited += wait;
+    this.onWait(wait);
+    this.pending = this.sleep(wait).finally(() => {
+      this.pending = void 0;
+    });
+    return this.pending;
   }
 };
 

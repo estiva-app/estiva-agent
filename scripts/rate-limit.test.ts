@@ -3,14 +3,13 @@
  *
  * Offline: the relay is a fake transport answering the way buzz does when a
  * key has spent its minute (`rate-limited: quota exceeded; retry in Ns`).
- * Waits are never slept: the read's wait is a recorded seam, and the write's
- * (the protocol's own `setTimeout`) is run at once by a stubbed timer.
+ * Waits are never slept: each is recorded through the relay's `sleep` seam.
  *
  *   npx tsx scripts/rate-limit.test.ts
  */
 import type { FetchLike, SignedEvent } from '@estiva-app/protocol'
 import { failureLine } from '../lib/agent/cli'
-import { AgentRelay, RATE_LIMIT_WAIT_MS } from '../lib/agent/rate-limit'
+import { AgentRelay, RATE_LIMIT_WAIT_MS, waitLine } from '../lib/agent/rate-limit'
 import { secretKeySigner } from '../lib/nostr/signer'
 
 let failures = 0
@@ -34,14 +33,17 @@ function relayAnswering(answers: { status: number; body: unknown }[]) {
   return { fetch, asked }
 }
 
-function agentRelay(fetch: FetchLike, waits: number[], writeWaits: string[] = []) {
+/** An agent relay whose waits are recorded, never slept; `lines` gets what it would print on stderr. */
+function agentRelay(fetch: FetchLike, waits: number[], lines: string[] = []) {
   return new AgentRelay('http://relay.test', SIGNER, {
     fetch,
     sleep: async (ms) => void waits.push(ms),
-    onWait: () => {},
-    onWriteWait: () => void writeWaits.push('waiting'),
+    onWait: (ms) => void lines.push(waitLine(ms)),
   })
 }
+
+const WRITE_LIMITED = (seconds: number) => ({ status: 200, body: { accepted: false, message: `rate-limited: quota exceeded; retry in ${seconds}s` } })
+const TAKEN = { status: 200, body: { accepted: true, event_id: EVENT.id } }
 
 console.log('— a read refused for the rate limit —')
 {
@@ -93,26 +95,39 @@ console.log('— another refusal is not waited —')
 
 console.log('— a write refused for the rate limit —')
 {
-  const { fetch, asked } = relayAnswering([
-    { status: 200, body: { accepted: false, message: 'rate-limited: quota exceeded; retry in 7s' } },
-    { status: 200, body: { accepted: true, event_id: EVENT.id } },
-  ])
-  const writeWaits: string[] = []
-  const timers: number[] = []
-  const realSetTimeout = globalThis.setTimeout
-  // The protocol's write wait is a timer: run it at once, and record how long it asked for.
-  globalThis.setTimeout = ((fn: () => void, ms?: number) => {
-    timers.push(ms ?? 0)
-    return realSetTimeout(fn, 0)
-  }) as typeof setTimeout
-  try {
-    const result = await agentRelay(fetch, [], writeWaits).publish(EVENT)
-    check('is sent again and taken', result.ok === true && asked.filter((p) => p === '/events').length === 2, JSON.stringify(result))
-    check('after the wait the relay named', timers.some((ms) => ms >= 7_000 && ms <= 8_000), `${timers}`)
-    check('and says it is waiting', writeWaits.length === 1)
-  } finally {
-    globalThis.setTimeout = realSetTimeout
-  }
+  const { fetch, asked } = relayAnswering([WRITE_LIMITED(7), TAKEN])
+  const waits: number[] = []
+  const lines: string[] = []
+  const result = await agentRelay(fetch, waits, lines).publish(EVENT)
+  check('is sent again and taken', result.ok === true && asked.filter((p) => p === '/events').length === 2, JSON.stringify(result))
+  check('after the wait the relay named', waits.length === 1 && waits[0]! >= 7_000 && waits[0]! <= 8_000, `${waits}`)
+  check('and says it is waiting, in one line with the seconds', lines.length === 1 && /waiting [78] s, then sending again/.test(lines[0]!), lines.join(' | '))
+}
+{
+  const { fetch, asked } = relayAnswering([WRITE_LIMITED(RATE_LIMIT_WAIT_MS / 1_000 + 20), TAKEN])
+  const waits: number[] = []
+  const failed = await agentRelay(fetch, waits).publish(EVENT).then(() => undefined, (error: unknown) => error)
+  check('a write asked to wait past the cap fails at once, with the seconds', asked.length === 1 && waits.length === 0 && failureLine(failed).includes('90 s'), failureLine(failed))
+}
+
+console.log('— one command, one budget —')
+{
+  // A read waits 50 s; the write after it, told 30 s more, would take the command past the cap.
+  const { fetch, asked } = relayAnswering([LIMITED(50), { status: 200, body: [EVENT] }, WRITE_LIMITED(30), TAKEN])
+  const waits: number[] = []
+  const relay = agentRelay(fetch, waits)
+  await relay.query([{ kinds: [1] }])
+  const failed = await relay.publish(EVENT).then(() => undefined, (error: unknown) => error)
+  check('the second wait fails at once instead of outlasting the command', waits.length === 1 && asked.length === 3 && failureLine(failed).includes('30 s'), failureLine(failed))
+}
+{
+  // Eight reads refused together, as a paged read sends them: one wait, one line.
+  const { fetch } = relayAnswering([LIMITED(9), LIMITED(9), LIMITED(9)])
+  const waits: number[] = []
+  const lines: string[] = []
+  const relay = agentRelay(fetch, waits, lines)
+  const answers = await Promise.all([1, 2, 3].map((kind) => relay.query([{ kinds: [kind] }])))
+  check('reads refused together share one wait and one line', answers.length === 3 && waits.length === 1 && lines.length === 1, `${waits.length} waits`)
 }
 
 if (failures) {
