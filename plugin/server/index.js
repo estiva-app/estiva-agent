@@ -23053,6 +23053,10 @@ async function serviceIdentitySigner(credentials, { onRenew } = {}) {
   let attestation = first.owner_attestation;
   const signer = estivaIdSigner({
     base,
+    // A long-lived MCP server signs on a held token: an outage after sign-in meets `/sign`, not `/token` (ANA-5).
+    fetch: (input, init) => fetch(input, init).catch((error2) => {
+      throw new Error(unreachable(base, error2), { cause: error2 });
+    }),
     pubkey: first.pubkey,
     token: first.access_token,
     /*

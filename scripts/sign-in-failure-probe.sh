@@ -33,7 +33,16 @@ ESTIVA_ID_BASE=http://127.0.0.1:$port "${cmd[@]}" status 42d82497 2>&1 >/dev/nul
 # 3. (ANA-5) Estiva ID not reachable at all: a closed port, and a name that does not resolve
 #    → "Estiva ID could not be reached at <host> (<why>); check the connection or try again in a minute."
 closed=$(node -e "const s=require('net').createServer().listen(0,'127.0.0.1',()=>{const p=s.address().port;s.close(()=>console.log(p))})")
-echo "— closed port —"
-ESTIVA_ID_BASE=http://127.0.0.1:$closed "${cmd[@]}" status 42d82497 2>&1 >/dev/null; echo "exit $?"
-echo "— unresolvable name —"
-ESTIVA_ID_BASE=https://estiva-id.invalid "${cmd[@]}" status 42d82497 2>&1 >/dev/null; echo "exit $?"
+# Each of the three installed commands (`ship status`, `peek topics`, `file show`), when run as `ship`;
+# otherwise the command given, with `status`.
+if [ "${cmd[*]}" = ship ]; then
+  runs=("ship status 42d82497" "peek topics" "file show 30851:b38fd2687b17bbde2e8079577cba601936acfe1b731d2d2ba7cdef29a063db46:fe2d0d36-6f4b-4876-a107-a1169ef2df3e")
+else
+  runs=("${cmd[*]} status 42d82497")
+fi
+for base in "http://127.0.0.1:$closed" https://estiva-id.invalid; do
+  for run in "${runs[@]}"; do
+    echo "— $run, ESTIVA_ID_BASE=$base —"
+    ESTIVA_ID_BASE=$base $run 2>&1 >/dev/null; echo "exit $?"
+  done
+done

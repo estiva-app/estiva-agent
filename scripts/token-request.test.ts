@@ -5,7 +5,7 @@
  * why: https://github.com/estiva-app/estiva-docs/blob/main/decisions/sign-in-is-plain-oauth.md
  */
 import { SignRefused } from '@estiva-app/identity'
-import { clientCredentialsToken, type CredentialSource } from '../lib/agent/credentials'
+import { clientCredentialsToken, serviceIdentitySigner, type CredentialSource } from '../lib/agent/credentials'
 import { failureLine } from '../lib/agent/cli'
 
 let failures = 0
@@ -129,6 +129,22 @@ console.log('\n— Estiva ID not reachable at all (ANA-5) —')
   globalThis.fetch = failing({ code: 'CERT_HAS_EXPIRED' })
   const expired = await reach('https://id.test')
   check('a refused certificate is not told to check the connection', expired === 'Failed: Estiva ID at https://id.test answered with a certificate this machine refuses (CERT_HAS_EXPIRED).', expired)
+  // Signed in, then Estiva ID drops: a held token's next `/sign` meets the outage (the MCP server's case).
+  globalThis.fetch = (async (input: string | URL | Request) => {
+    if (String(input).endsWith('/token')) {
+      return { ok: true, status: 200, text: async () => JSON.stringify({ access_token: 't', token_type: 'Bearer', pubkey: 'a'.repeat(64), expires_in: 600 }) } as Response
+    }
+    throw new TypeError('fetch failed', { cause: { code: 'ECONNREFUSED' } })
+  }) as typeof fetch
+  const { signer } = await serviceIdentitySigner({ clientId: 'claude-miky', clientSecret: 's', base: 'https://id.test' })
+  const mid = await signer
+    .sign({ kind: 1, created_at: 1, tags: [], content: '', pubkey: signer.pubkey })
+    .then(() => 'resolved', (error: unknown) => failureLine(error))
+  check(
+    'an outage after sign-in says the same line when signing, not "fetch failed"',
+    mid === 'Failed: Estiva ID could not be reached at id.test (the connection was refused); check the connection or try again in a minute.',
+    mid,
+  )
   globalThis.fetch = original
   const bad = await reach('id.estiva.app')
   check('an address with no scheme says the address is wrong, not the network', bad === 'Failed: Estiva ID\'s address "id.estiva.app" is not a URL; it needs to start with https://.', bad)
