@@ -242,9 +242,16 @@ const fixture = () => {
 
 console.log('\n— Resolving and reopening a thread (6da3f792) —')
 // Without the command (the code before 6da3f792) every check fails on its assertion, not on a throw.
-const resolve = (context: AgentContext, positional: string[], flags: Record<string, string | boolean>) => {
+// Every call carries the why an agent's act must (record an-agents-change-says-why-in-its-note), unless a check takes it away.
+const resolve = (context: AgentContext, positional: string[], flags: Record<string, string | boolean | undefined>) => {
   const command = fileApp.commands.find((candidate) => candidate.name === 'resolve')
-  return (command ? command.run(context, { positional, flags } as never) : Promise.resolve({})) as Promise<Record<string, any>>
+  return (command ? command.run(context, { positional, flags: { note: 'Miky agreed this in the session.', ...flags } } as never) : Promise.resolve({})) as Promise<Record<string, any>>
+}
+{
+  const { context, published, comment } = fixture()
+  const refused = await refusal(resolve(context, [created!.address], { thread: comment.id, note: undefined }))
+  const blank = await refusal(resolve(context, [created!.address], { thread: comment.id, note: '   ' }))
+  check('a resolve with no note, or a blank one, is refused with nothing published: the agent says why', published.length === 0 && /needs --note/.test(refused) && /needs --note/.test(blank), `${refused} | ${blank}`)
 }
 {
   const { context, published, comment } = fixture()
@@ -253,7 +260,8 @@ const resolve = (context: AgentContext, positional: string[], flags: Record<stri
   check(
     'resolve is one 9101 about the thread’s opening comment, in that comment’s team, t resolution, action resolved, signed by the agent',
     published.length === 1 && assertion?.kind === 9101 && tag(assertion, 'e') === comment.id && tag(assertion, 'h') === FOLDER &&
-      tag(assertion, 't') === 'resolution' && tag(assertion, 'action') === 'resolved' && assertion?.pubkey === SELF,
+      tag(assertion, 't') === 'resolution' && tag(assertion, 'action') === 'resolved' && assertion?.pubkey === SELF &&
+      assertion?.content === 'Miky agreed this in the session.',
     JSON.stringify(published.map((e) => [e.kind, e.tags])),
   )
   check('…and says which thread, by its opening words and its place', out.resolved?.thread === comment.id && /agent opening/.test(out.resolved?.opening ?? '') && out.resolved?.quote === 'doing this', JSON.stringify(out))
@@ -261,7 +269,7 @@ const resolve = (context: AgentContext, positional: string[], flags: Record<stri
   check('…and show then reads the thread as resolved', shown.comments?.[0]?.resolved === true, JSON.stringify(shown.comments?.[0]))
 
   const again = await resolve(context, [created!.address], { thread: comment.id })
-  check('resolving a resolved thread publishes nothing and says by whom', published.length === 1 && /already resolved \(by /.test(String(again.note)), JSON.stringify(again))
+  check('resolving a resolved thread publishes nothing and says by whom and when', published.length === 1 && /already resolved, by .+ on \d{2} \w{3} \d{4} \d{2}:\d{2} UTC/.test(String(again.note)), JSON.stringify(again))
 
   const reopened = await resolve(context, [created!.address], { thread: 'agent opening', reopen: true, note: 'One more question.' })
   const reopen = published[1]
@@ -272,7 +280,11 @@ const resolve = (context: AgentContext, positional: string[], flags: Record<stri
   )
   check('…and answers reopened', reopened.reopened?.thread === comment.id, JSON.stringify(reopened))
   const open = await run('show', context, [created!.address], {})
-  check('…and show then reads the thread as open', open.comments?.length === 1 && !open.comments[0].resolved, JSON.stringify(open.comments?.[0]))
+  check(
+    '…and show then reads the thread as open, after reading it resolved',
+    shown.comments?.[0]?.resolved === true && published.length === 2 && open.comments?.length === 1 && !open.comments[0].resolved,
+    JSON.stringify(open.comments?.[0]),
+  )
 }
 {
   const { context, published } = fixture()
@@ -286,6 +298,16 @@ const resolve = (context: AgentContext, positional: string[], flags: Record<stri
   events.push(reply)
   const refused = await refusal(resolve(context, [created!.address], { thread: reply.id }))
   check('a reply’s id is refused, naming its thread, with nothing published', published.length === 0 && refused.includes(comment.id) && /Nothing was published/.test(refused), refused || JSON.stringify(published))
+  const byPrefix = await refusal(resolve(context, [created!.address], { thread: reply.id.slice(0, 12) }))
+  check('…and so is a prefix of it, as file show’s ids are often shortened', published.length === 0 && byPrefix.includes(comment.id), byPrefix || JSON.stringify(published))
+}
+{
+  // Someone's resolve signed by a clock running ahead sorts after anything signed now: a reopen now would not count.
+  const { context, events, published, comment } = fixture()
+  const ahead = Date.now() + 120_000
+  events.push(event(9101, [['h', FOLDER], ['e', comment.id], ['t', 'resolution'], ['action', 'resolved'], ['ts', String(ahead)]], '', QA2, Math.floor(ahead / 1000)))
+  const refused = await refusal(resolve(context, [created!.address], { thread: comment.id, reopen: true }))
+  check('a reopen that would sort before the newest resolve is refused, with nothing published', published.length === 0 && /would not count/.test(refused), refused || JSON.stringify(published))
 }
 {
   const { context, events, published, comment } = fixture()

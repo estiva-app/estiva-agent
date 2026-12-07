@@ -34583,14 +34583,14 @@ var fileApp = {
       name: "resolve",
       signs: [KIND.ASSERTION],
       summary: "resolve a comment thread on any file by its address, or reopen one, as Resolve and Reopen do in every app",
-      usage: 'resolve <kind:pubkey:d> --thread <comment id|phrase> [--reopen] [--note "..."]',
+      usage: 'resolve <kind:pubkey:d> --thread <comment id|phrase> --note "..." [--reopen]',
       async run(context2, args2) {
         const address = addressArg(args2, "resolve");
         const threadRef = flagValue(args2, "thread");
         if (!threadRef) throw new BadRequest("resolve needs --thread: a thread's opening comment id, as `file show` prints it, or a phrase from it.");
         const action = args2.flags.reopen ? "reopened" : "resolved";
-        const note = args2.flags.note;
-        if (note === true) throw new BadRequest("--note takes the text to show, in quotes.");
+        const note = typeof args2.flags.note === "string" ? args2.flags.note.trim() : "";
+        if (!note) throw new BadRequest(`resolve needs --note: why the thread is ${action}, in words a person can check, such as "Miky agreed this in the session". Nothing was published.`);
         const cache = createProjectionCache();
         const file = await readFile2(context2, address, cache);
         const title = file.slots.title?.value ?? address;
@@ -34601,7 +34601,9 @@ var fileApp = {
         }
         const { conversations, edits, states } = await readConversation(context2, { address }, cache);
         if (!conversations.length) throw new BadRequest(`${title} has no comment threads. Nothing was published.`);
-        const reply = conversations.find((thread2) => thread2.replies.some((message) => message.id === threadRef.toLowerCase()));
+        const ref = threadRef.toLowerCase();
+        const isIdPrefix = /^[0-9a-f]{8,64}$/.test(ref);
+        const reply = isIdPrefix ? conversations.find((thread2) => thread2.replies.some((message) => message.id.startsWith(ref))) : void 0;
         if (reply) {
           throw new BadRequest(`That id is a reply in the thread ${reply.root.id} ("${edited(edits, reply.root).body.slice(0, 60)}"). Pass that thread's id. Nothing was published.`);
         }
@@ -34617,23 +34619,31 @@ var fileApp = {
         const isResolved = current?.action === "resolved";
         if (isResolved === (action === "resolved")) {
           const by = current ? (await profilesOf(relayQuery(context2), [current.by])).get(current.by)?.name ?? `${current.by.slice(0, 8)}\u2026` : void 0;
+          const when = current ? `${new Date(current.at * 1e3).toUTCString().slice(5, 22)} UTC` : "";
           return {
             unchanged: { file: title, url: fileUrl, thread: thread.root.id, opening, ...place },
-            note: isResolved ? `That thread is already resolved (by ${by}, ${new Date(current.at * 1e3).toISOString()}). Pass --reopen to open it again. Nothing was published.` : "That thread is open, so there is nothing to reopen. Nothing was published."
+            note: isResolved ? `That thread is already resolved, by ${by} on ${when}. Reopening it is a separate request. Nothing was published.` : "That thread is open, so there is nothing to reopen. Nothing was published."
           };
         }
-        const event = buildResolution(context2.signer.pubkey, Date.now(), {
+        const now = Date.now();
+        if (current && current.orderMs >= now) {
+          throw new BadRequest(`That thread's last ${current.action === "resolved" ? "resolve" : "reopen"} is dated after now, so a new one would not count yet. Try again in a minute. Nothing was published.`);
+        }
+        if (Buffer.byteLength(note) > MAX_RATIONALE_BYTES) {
+          throw new BadRequest(`--note is longer than a resolution carries (${MAX_RATIONALE_BYTES} bytes). Nothing was published.`);
+        }
+        const event = buildResolution(context2.signer.pubkey, now, {
           channelUuid: thread.root.folder,
           targetEventId: thread.root.id,
           action,
-          ...typeof note === "string" && note.trim() ? { rationale: note } : {}
+          rationale: note
         });
         const signed = await context2.signer.sign(event);
         const result = await context2.relay.publish(signed);
         published(result, `${action === "resolved" ? "resolving" : "reopening"} a thread on ${title}`);
         return {
           [action]: { file: title, url: fileUrl, thread: thread.root.id, opening, ...place },
-          ...typeof note === "string" && note.trim() ? { note } : {},
+          note,
           eventId: result.eventId ?? signed.id
         };
       }
@@ -35308,9 +35318,9 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
           address: { type: "string", description: "The file's address, `kind:pubkey:d`." },
           thread: { type: "string", description: "The `id` of the thread's opening comment, from `file_show`, or a distinctive phrase from it. Not a reply's id." },
           reopen: { type: "boolean", description: "Optional. Reopen a resolved thread instead." },
-          note: { type: "string", description: "Optional. Why, in a sentence, shown with the resolution." }
+          note: { type: "string", description: 'Why it is resolved or reopened, in words a person can check ("Miky agreed this in the session"). Shown beside it in every app.' }
         },
-        required: ["address", "thread"],
+        required: ["address", "thread", "note"],
         additionalProperties: false
       }
     },
