@@ -403,6 +403,29 @@ export function findProject(projects: Project[], reference: string): Project {
   return resolveOne(projects, reference, PROJECT_BY)
 }
 
+const SHIP_NOUN: Record<number, string> = { [KIND.ISSUE]: 'an issue', [KIND.PROJECT]: 'a project', 30852: 'a Journal entry or To-do' }
+
+/**
+ * What a command that takes an issue does with a link pasted in its place (ANA-7), as `show` reads
+ * one (ANA-2): the file's id, which `findIssue` and `findProject` match exactly whatever form it was
+ * linked in, or a one-line refusal saying what the link names. Anything else passes through as typed.
+ */
+export async function referenceOf(context: AgentContext, reference: string, kinds: readonly number[] = [KIND.ISSUE]): Promise<string> {
+  if (!isLink(reference)) return reference
+  const link = reference.trim()
+  // Refuses a link that names no file, or two, in the line every `file` verb prints.
+  const address = await fileOfLink(context, link)
+  const kind = Number(address.split(':')[0])
+  // A To-do's link names the issue it became, as `show` opens it (§6.15); `findIssue` refuses one that became none.
+  const converted = kind === 30852 && kinds.includes(KIND.ISSUE)
+  if (!kinds.includes(kind) && !converted) {
+    const wanted = kinds.map((one) => SHIP_NOUN[one]).join(' or ')
+    if (SHIP_KINDS.includes(kind)) throw new BadRequest(`${link} names ${SHIP_NOUN[kind]}, not ${wanted}.`)
+    throw new BadRequest(`${link} is a file but not ${wanted}: \`file show\` opens it.`)
+  }
+  return fileIdOfReference(address) ?? address
+}
+
 /** One field of one object, and what it is being changed from. */
 export interface FieldEdit {
   field: string
@@ -772,8 +795,10 @@ export function statusesFor(requested: string, vocab: Vocabulary): (issue: { sta
  * answer built on it names the object rather than paraphrasing the request.
  */
 async function resolveIssueFor(context: AgentContext, reference: string) {
+  // A link first, so one that names no issue costs no workspace scan.
+  const named = await referenceOf(context, reference)
   const state = await loadWorkspace(context)
-  const issue = findIssue(state.issues, reference)
+  const issue = findIssue(state.issues, named)
   return { state, issue }
 }
 
@@ -2439,7 +2464,7 @@ export const shipApp: AgentApp = {
     {
       name: 'status',
       summary: 'where one issue is now, in a few lines — not its description or conversation',
-      usage: 'status <ref>',
+      usage: 'status <ref|link>',
       async run(context, args) {
         const reference = args.positional[0]
         if (!reference) throw new BadRequest('status needs a reference — try `ship issues` first.')
@@ -2451,10 +2476,11 @@ export const shipApp: AgentApp = {
           state, the PR if one is named, and the last comment clipped; `show`
           is still there for the rest.
         */
+        const named = await referenceOf(context, reference)
         const query = loadQuery(context)
         const state = await loadWorkspace(context, query)
         // The text is read for the PR link it may name; a list carries none (SPEC §6.13).
-        const found = findIssue(state.issues, reference)
+        const found = findIssue(state.issues, named)
         // Its Updates first: a merged PR is named in the Update's why since THE-24; older issues in their text.
         const [issue, talk, journal] = await Promise.all([
           withText(query, state.cache, found),
@@ -2853,7 +2879,7 @@ export const shipApp: AgentApp = {
       name: 'set-status',
       signs: [KIND_CHANGE],
       summary: 'set one issue\'s status',
-      usage: 'set-status <ref> <status>',
+      usage: 'set-status <ref|link> <status>',
       async run(context, args) {
         const [reference, status] = args.positional
         if (!reference || !status) throw new BadRequest('set-status needs a reference and a status.')
@@ -2887,7 +2913,7 @@ export const shipApp: AgentApp = {
       name: 'assign',
       signs: [KIND_CHANGE],
       summary: 'assign one issue to somebody, or clear it',
-      usage: 'assign <ref> <pubkey|me|none>',
+      usage: 'assign <ref|link> <pubkey|me|none>',
       async run(context, args) {
         const [reference, who] = args.positional
         if (!reference || !who) throw new BadRequest('assign needs a reference and a pubkey, "me", or "none".')
@@ -2922,17 +2948,18 @@ export const shipApp: AgentApp = {
       name: 'edit-issue',
       signs: [KIND_CHANGE],
       summary: 'change an issue’s title, summary, description, or which project it is in',
-      usage: 'edit-issue <ref> [--title "..."] [--summary "..."] [--description "..." --version <from show>] [--mention <key|npub|handle>[,…]] [--project <ref|none>] [--milestone <name|number|none>]',
+      usage: 'edit-issue <ref|link> [--title "..."] [--summary "..."] [--description "..." --version <from show>] [--mention <key|npub|handle>[,…]] [--project <ref|none>] [--milestone <name|number|none>]',
       async run(context, args) {
         const reference = args.positional[0]
         if (!reference) throw new BadRequest('edit-issue needs an issue reference.')
         const asked = await descriptionMentions(context, args)
+        const named = await referenceOf(context, reference)
 
         const query = loadQuery(context)
         const state = await loadWorkspace(context, query)
         const description = flagValue(args, 'description')
         // Its current text when it is being changed, and each field's current change, read just before writing: a list carries no text (SPEC §6.13).
-        const found = findIssue(state.issues, reference)
+        const found = findIssue(state.issues, named)
         const issue = description === undefined ? found : await withText(query, state.cache, found)
         // The text the change was made on (ISS-7), as edit-project's.
         const { subject, made } = await textBase(context, issue, description, flagValue(args, 'version'), 'edit-issue')
@@ -3215,7 +3242,7 @@ export const shipApp: AgentApp = {
       // The `deleted` change (SPEC §6.5): every relay keeps issues in order (ALL-8).
       signs: [KIND_CHANGE],
       summary: 'delete an issue — a `deleted` change that --restore undoes; prefer archive',
-      usage: 'delete-issue <ref> [--yes] [--reason "…"] [--restore]',
+      usage: 'delete-issue <ref|link> [--yes] [--reason "…"] [--restore]',
       async run(context, args) {
         const reference = args.positional[0]
         if (!reference) throw new BadRequest('delete-issue needs an issue reference.')

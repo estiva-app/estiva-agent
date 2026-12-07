@@ -407,9 +407,11 @@ and `file archive` as `file_archive` (AGE-21).
 
 - **These commands take a file's link** (ANA-2): `file show`,
   `describe`, `comment`, `summarize`, `archive`, `resolve`, `add-to-initiative`
-  (and their MCP tools' `address`), `ship show` and `ship comment`. Ship's other
-  per-issue verbs (`set-status`, `assign`, `edit-issue`, `journal --about`) do
-  not yet: `ship show <link>` prints the address they take. A Leaf
+  (and their MCP tools' `address`), `ship show`, `ship comment`, and since ANA-7
+  `ship status`, `set-status`, `assign`, `edit-issue`, `delete-issue` and
+  `journal --about` (a project's link too), through `referenceOf` in
+  `lib/agent/apps/ship.ts`; a link to another app's file, or to a project where
+  an issue is asked for, is refused in one line. A Leaf
   `/document/<slug>-<d>` link, an `/o/<naddr>` link, or any app's, is read as `links` reads one: the
   host and type against the published manifests' `urls` (§7.7,
   `fileOfLink` in `lib/agent/links.ts`), so no app's route is known here.

@@ -43,9 +43,9 @@ import { mayPublish } from '../credentials'
 import { fileLinkOf } from '../links'
 import { askedToMention } from '../mentions'
 import { profilesOf } from '../profiles'
-import { findIssue, findProject } from './ship'
+import { findIssue, findProject, referenceOf } from './ship'
 import { headsOf, placeLabel, suggestionsAbout, type SuggestionLine } from './suggestions'
-import { loadWorkspace } from './ship-workspace'
+import { KIND, loadWorkspace } from './ship-workspace'
 
 export const KIND_HIGHLIGHT = 30852
 const KIND_COMMENT = 1111
@@ -111,7 +111,7 @@ export const journalCommand: AgentCommand = {
   signs: [KIND_HIGHLIGHT, KIND_CHANGE],
   summary: 'record a Decision, an Update or a To-do on the Journal of the project an issue is in',
   usage:
-    'journal --word decision|update|todo --about <issue|project ref> --title "..." --why "where it was said" [--text "..."] ' +
+    'journal --word decision|update|todo --about <issue|project ref or link> --title "..." --why "where it was said" [--text "..."] ' +
     '[--by <key|npub|handle> (the person who decided; else the call is yours and stays Proposed)] ' +
     '[--answer <comment id> (their answer in the issue\'s or project\'s conversation, in place of --by)] [--from <team|file address>[,…]] [--wider-ok] ' +
     '[--suggest issue|new-project|later|not (with --word todo: where you would put it, for a person to accept) ' +
@@ -151,7 +151,8 @@ export const journalCommand: AgentCommand = {
 
     const query = loadQuery(context)
     const workspace = await loadWorkspace(context, query)
-    const about = aboutOf(workspace, aboutRef)
+    // An issue's or a project's link names it as its address does (ANA-7).
+    const about = aboutOf(workspace, await referenceOf(context, aboutRef, [KIND.ISSUE, KIND.PROJECT]))
     const me = context.signer.pubkey
     /*
       Where the To-do would go (TYPES.md, a To-do's answers). A project is named by its full address, the one

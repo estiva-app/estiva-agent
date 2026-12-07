@@ -383,7 +383,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
       inputSchema: {
         type: 'object',
         properties: {
-          ref: { type: 'string', description: 'Display ref, address, or a distinctive fragment of the title.' },
+          ref: { type: 'string', description: 'Display ref, address, link, or a distinctive fragment of the title.' },
           status: { type: 'string', enum: ['todo', 'in_progress', 'done', 'cancelled'] },
         },
         required: ['ref', 'status'],
@@ -398,7 +398,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
       inputSchema: {
         type: 'object',
         properties: {
-          ref: { type: 'string', description: 'Display ref, address, or a distinctive fragment of the title.' },
+          ref: { type: 'string', description: 'Display ref, address, link, or a distinctive fragment of the title.' },
           pubkey: {
             type: 'string',
             description: '64-character hex public key, "me" for this agent, or "none" to clear the assignment.',
@@ -419,7 +419,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
         properties: {
           ref: {
             type: 'string',
-            description: 'Display ref, address, or a distinctive fragment of the title.',
+            description: 'Display ref, address, link, or a distinctive fragment of the title.',
           },
           title: { type: 'string', description: 'Optional. A new title for the issue.' },
           summary: { type: 'string', description: `${SUMMARY_NOTE} An empty string clears it.` },
@@ -668,7 +668,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
         type: 'object',
         properties: {
           word: { type: 'string', enum: ['decision', 'update', 'todo'], description: '`todo` parks a light task about the issue or project, which `ship_convert` can later turn into an issue; it takes no `by`.' },
-          about: { type: 'string', description: 'The issue (ref, short id or address) or project it is about.' },
+          about: { type: 'string', description: 'The issue (ref, short id, address or link) or project (title or link) it is about.' },
           title: { type: 'string', description: 'One line: what was decided, or what happened.' },
           why: { type: 'string', description: 'Where it was said: a comment link, or "said in a Claude session, <date>". Written as the note on every change.' },
           text: { type: 'string', description: "Optional details. For a decision said in a session, the person's own words." },

@@ -18514,10 +18514,10 @@ function linksOnWordsOf(text2) {
 }
 var LINK_OR_URL = /(\[[^[\]\n]+\]\((?:https?:\/\/|mailto:)[^\s)]+\))|(https?:\/\/[^\s<>"'`]+)/g;
 function linksAsReferences(blocks, resolveLink) {
-  const referenceOf = (url) => referenceOfLink(url, resolveLink);
+  const referenceOf2 = (url) => referenceOfLink(url, resolveLink);
   const split = (run) => {
     if (run.href !== void 0) {
-      const reference = !run.reference && run.text === run.href && !run.marks.includes("code") ? referenceOf(run.href) : void 0;
+      const reference = !run.reference && run.text === run.href && !run.marks.includes("code") ? referenceOf2(run.href) : void 0;
       if (!reference)
         return [run];
       const { href: _href, ...rest } = run;
@@ -18534,7 +18534,7 @@ function linksAsReferences(blocks, resolveLink) {
       if (run.text.slice(Math.max(0, start - 2), start) === "](" || run.text[start - 1] === "[")
         continue;
       const url = trimUrl(m[0]);
-      const reference = referenceOf(url);
+      const reference = referenceOf2(url);
       if (!reference)
         continue;
       if (start > at)
@@ -23167,7 +23167,7 @@ import { dirname, join as join2 } from "node:path";
 var plugin_default = {
   name: "estiva",
   description: "Read and act on the Estiva workspace \u2014 Ship issues and Peek topics \u2014 as your own service identity.",
-  version: "0.55.2",
+  version: "0.56.0",
   author: {
     name: "Estiva",
     url: "https://github.com/estiva-app"
@@ -32463,7 +32463,7 @@ var journalCommand = {
   name: "journal",
   signs: [KIND_HIGHLIGHT2, KIND_CHANGE],
   summary: "record a Decision, an Update or a To-do on the Journal of the project an issue is in",
-  usage: `journal --word decision|update|todo --about <issue|project ref> --title "..." --why "where it was said" [--text "..."] [--by <key|npub|handle> (the person who decided; else the call is yours and stays Proposed)] [--answer <comment id> (their answer in the issue's or project's conversation, in place of --by)] [--from <team|file address>[,\u2026]] [--wider-ok] [--suggest issue|new-project|later|not (with --word todo: where you would put it, for a person to accept) --reason "why there" [--place <project ref, with issue, when not the one it is about | the new project's title, with new-project>]]`,
+  usage: `journal --word decision|update|todo --about <issue|project ref or link> --title "..." --why "where it was said" [--text "..."] [--by <key|npub|handle> (the person who decided; else the call is yours and stays Proposed)] [--answer <comment id> (their answer in the issue's or project's conversation, in place of --by)] [--from <team|file address>[,\u2026]] [--wider-ok] [--suggest issue|new-project|later|not (with --word todo: where you would put it, for a person to accept) --reason "why there" [--place <project ref, with issue, when not the one it is about | the new project's title, with new-project>]]`,
   async run(context2, args2) {
     const word = flagValue(args2, "word");
     if (!word || !WORDS.includes(word)) throw new BadRequest("journal needs --word decision, update or todo. Nothing was recorded.");
@@ -32497,7 +32497,7 @@ var journalCommand = {
     }
     const query = loadQuery(context2);
     const workspace = await loadWorkspace(context2, query);
-    const about = aboutOf(workspace, aboutRef);
+    const about = aboutOf(workspace, await referenceOf(context2, aboutRef, [KIND2.ISSUE, KIND2.PROJECT]));
     const me = context2.signer.pubkey;
     let place;
     let placeReads;
@@ -33196,6 +33196,20 @@ function findIssue(issues, reference) {
 function findProject(projects, reference) {
   return resolveOne(projects, reference, PROJECT_BY);
 }
+var SHIP_NOUN = { [KIND2.ISSUE]: "an issue", [KIND2.PROJECT]: "a project", 30852: "a Journal entry or To-do" };
+async function referenceOf(context2, reference, kinds = [KIND2.ISSUE]) {
+  if (!isLink(reference)) return reference;
+  const link = reference.trim();
+  const address = await fileOfLink(context2, link);
+  const kind = Number(address.split(":")[0]);
+  const converted = kind === 30852 && kinds.includes(KIND2.ISSUE);
+  if (!kinds.includes(kind) && !converted) {
+    const wanted = kinds.map((one2) => SHIP_NOUN[one2]).join(" or ");
+    if (SHIP_KINDS.includes(kind)) throw new BadRequest(`${link} names ${SHIP_NOUN[kind]}, not ${wanted}.`);
+    throw new BadRequest(`${link} is a file but not ${wanted}: \`file show\` opens it.`);
+  }
+  return fileIdOfReference(address) ?? address;
+}
 function summaryEdit(current, text2) {
   const value = summaryText(text2);
   return { field: "summary", from: current.summary ?? "", value, note: value ? "Summary" : "Clear summary", warning: summaryWarning(value) };
@@ -33346,8 +33360,9 @@ function statusesFor(requested, vocab) {
   );
 }
 async function resolveIssueFor(context2, reference) {
+  const named = await referenceOf(context2, reference);
   const state = await loadWorkspace(context2);
-  const issue2 = findIssue(state.issues, reference);
+  const issue2 = findIssue(state.issues, named);
   return { state, issue: issue2 };
 }
 var issueTarget = (issue2) => {
@@ -34368,13 +34383,14 @@ var shipApp = {
     {
       name: "status",
       summary: "where one issue is now, in a few lines \u2014 not its description or conversation",
-      usage: "status <ref>",
+      usage: "status <ref|link>",
       async run(context2, args2) {
         const reference = args2.positional[0];
         if (!reference) throw new BadRequest("status needs a reference \u2014 try `ship issues` first.");
+        const named = await referenceOf(context2, reference);
         const query = loadQuery(context2);
         const state = await loadWorkspace(context2, query);
-        const found = findIssue(state.issues, reference);
+        const found = findIssue(state.issues, named);
         const [issue2, talk, journal] = await Promise.all([
           withText(query, state.cache, found),
           conversationsFor(context2, state, [found.addr]),
@@ -34663,7 +34679,7 @@ Pass an address to say which.`
       name: "set-status",
       signs: [KIND_CHANGE],
       summary: "set one issue's status",
-      usage: "set-status <ref> <status>",
+      usage: "set-status <ref|link> <status>",
       async run(context2, args2) {
         const [reference, status2] = args2.positional;
         if (!reference || !status2) throw new BadRequest("set-status needs a reference and a status.");
@@ -34687,7 +34703,7 @@ Pass an address to say which.`
       name: "assign",
       signs: [KIND_CHANGE],
       summary: "assign one issue to somebody, or clear it",
-      usage: "assign <ref> <pubkey|me|none>",
+      usage: "assign <ref|link> <pubkey|me|none>",
       async run(context2, args2) {
         const [reference, who3] = args2.positional;
         if (!reference || !who3) throw new BadRequest('assign needs a reference and a pubkey, "me", or "none".');
@@ -34706,15 +34722,16 @@ Pass an address to say which.`
       name: "edit-issue",
       signs: [KIND_CHANGE],
       summary: "change an issue\u2019s title, summary, description, or which project it is in",
-      usage: 'edit-issue <ref> [--title "..."] [--summary "..."] [--description "..." --version <from show>] [--mention <key|npub|handle>[,\u2026]] [--project <ref|none>] [--milestone <name|number|none>]',
+      usage: 'edit-issue <ref|link> [--title "..."] [--summary "..."] [--description "..." --version <from show>] [--mention <key|npub|handle>[,\u2026]] [--project <ref|none>] [--milestone <name|number|none>]',
       async run(context2, args2) {
         const reference = args2.positional[0];
         if (!reference) throw new BadRequest("edit-issue needs an issue reference.");
         const asked = await descriptionMentions(context2, args2);
+        const named = await referenceOf(context2, reference);
         const query = loadQuery(context2);
         const state = await loadWorkspace(context2, query);
         const description = flagValue(args2, "description");
-        const found = findIssue(state.issues, reference);
+        const found = findIssue(state.issues, named);
         const issue2 = description === void 0 ? found : await withText(query, state.cache, found);
         const { subject, made } = await textBase(context2, issue2, description, flagValue(args2, "version"), "edit-issue");
         const edits = issueEdits(subject, args2, state.projects, await filesIn(context2, args2, subject));
@@ -34736,8 +34753,8 @@ Pass an address to say which.`
         const standing = () => `Already published and standing: ${applied.map((entry2) => entry2.field).join(", ") || "nothing"}.`;
         const from = issue2.milestone ? milestoneLabel(issue2.milestone) : "";
         const label = (id) => {
-          const named = destination?.milestones?.find((one2) => one2.id === id);
-          return named ? milestoneLabel(named) : "";
+          const named2 = destination?.milestones?.find((one2) => one2.id === id);
+          return named2 ? milestoneLabel(named2) : "";
         };
         if (move && beside !== void 0) {
           let fields = issueFields;
@@ -34907,7 +34924,7 @@ Pass an address to say which.`
       // The `deleted` change (SPEC §6.5): every relay keeps issues in order (ALL-8).
       signs: [KIND_CHANGE],
       summary: "delete an issue \u2014 a `deleted` change that --restore undoes; prefer archive",
-      usage: 'delete-issue <ref> [--yes] [--reason "\u2026"] [--restore]',
+      usage: 'delete-issue <ref|link> [--yes] [--reason "\u2026"] [--restore]',
       async run(context2, args2) {
         const reference = args2.positional[0];
         if (!reference) throw new BadRequest("delete-issue needs an issue reference.");
@@ -35746,7 +35763,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
       inputSchema: {
         type: "object",
         properties: {
-          ref: { type: "string", description: "Display ref, address, or a distinctive fragment of the title." },
+          ref: { type: "string", description: "Display ref, address, link, or a distinctive fragment of the title." },
           status: { type: "string", enum: ["todo", "in_progress", "done", "cancelled"] }
         },
         required: ["ref", "status"],
@@ -35759,7 +35776,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
       inputSchema: {
         type: "object",
         properties: {
-          ref: { type: "string", description: "Display ref, address, or a distinctive fragment of the title." },
+          ref: { type: "string", description: "Display ref, address, link, or a distinctive fragment of the title." },
           pubkey: {
             type: "string",
             description: '64-character hex public key, "me" for this agent, or "none" to clear the assignment.'
@@ -35777,7 +35794,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
         properties: {
           ref: {
             type: "string",
-            description: "Display ref, address, or a distinctive fragment of the title."
+            description: "Display ref, address, link, or a distinctive fragment of the title."
           },
           title: { type: "string", description: "Optional. A new title for the issue." },
           summary: { type: "string", description: `${SUMMARY_NOTE} An empty string clears it.` },
@@ -35993,7 +36010,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
         type: "object",
         properties: {
           word: { type: "string", enum: ["decision", "update", "todo"], description: "`todo` parks a light task about the issue or project, which `ship_convert` can later turn into an issue; it takes no `by`." },
-          about: { type: "string", description: "The issue (ref, short id or address) or project it is about." },
+          about: { type: "string", description: "The issue (ref, short id, address or link) or project (title or link) it is about." },
           title: { type: "string", description: "One line: what was decided, or what happened." },
           why: { type: "string", description: 'Where it was said: a comment link, or "said in a Claude session, <date>". Written as the note on every change.' },
           text: { type: "string", description: "Optional details. For a decision said in a session, the person's own words." },
