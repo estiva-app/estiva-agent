@@ -26,6 +26,7 @@ import { execFileSync } from 'node:child_process'
 import { Relay, RELAY_BUSY_MESSAGE, RelayBusyError } from '@estiva-app/protocol'
 import { clientCredentialsToken, loadCredentials, plainFailure, serviceIdentitySigner } from './credentials'
 import { refuseOutdated } from './minimum-version'
+import { AgentRelay } from './rate-limit'
 
 /** What every command is handed. Deliberately free of app concepts. */
 export interface AgentContext {
@@ -235,7 +236,8 @@ export async function connect(): Promise<AgentContext> {
     renewal, which is invisible by design, replaces the tag with it.
   */
   return {
-    relay: new Relay(relayUrl(), signer, relayHeaders),
+    // A rate-limit refusal is waited out here, not by whoever ran the command (ANA-4).
+    relay: new AgentRelay(relayUrl(), signer, { headers: relayHeaders }),
     signer,
     relayUrl: relayUrl(),
     allowedKinds,

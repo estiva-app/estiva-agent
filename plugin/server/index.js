@@ -23132,7 +23132,7 @@ import { dirname, join as join2 } from "node:path";
 var plugin_default = {
   name: "estiva",
   description: "Read and act on the Estiva workspace \u2014 Ship issues and Peek topics \u2014 as your own service identity.",
-  version: "0.54.0",
+  version: "0.55.0",
   author: {
     name: "Estiva",
     url: "https://github.com/estiva-app"
@@ -23186,6 +23186,75 @@ async function refuseOutdated(command2, version2 = AGENT_VERSION, read = minimum
   return `This Estiva plugin is version ${version2}, and the workspace takes changes only from version ${minimum} on, so nothing was saved. Update the Estiva plugin (or the Claude Desktop extension) to save again; reading still works.`;
 }
 
+// lib/agent/rate-limit.ts
+var RATE_LIMIT_WAIT_MS = 7e4;
+var UNNAMED_WAIT_MS = 5e3;
+var RATE_LIMITED = /rate-limited:[^\n]*/;
+var RateLimitTooLong = class extends Error {
+  constructor(waitMs, capMs = RATE_LIMIT_WAIT_MS) {
+    super(
+      `The relay's rate limit asks for a wait of ${Math.ceil(waitMs / 1e3)} s, longer than the agent waits in one command (${Math.round(capMs / 1e3)} s): run it again after that.`
+    );
+    this.waitMs = waitMs;
+    this.name = "RateLimitTooLong";
+  }
+  waitMs;
+};
+function waitLine(ms) {
+  return `The relay's rate limit: waiting ${Math.ceil(ms / 1e3)} s, then sending again.`;
+}
+var AgentRelay = class extends Relay {
+  waitCapMs;
+  onWait;
+  sleep;
+  /** How long this command has waited in all. */
+  waited = 0;
+  /** The wait under way, which calls refused beside it share. */
+  pending;
+  constructor(url, signer, options = {}) {
+    super(url, signer, { ...options, writeWaitMs: 0 });
+    this.waitCapMs = options.waitCapMs ?? RATE_LIMIT_WAIT_MS;
+    this.onWait = options.onWait ?? ((ms) => console.error(waitLine(ms)));
+    this.sleep = options.sleep ?? ((ms) => new Promise((resolve3) => setTimeout(resolve3, ms)));
+  }
+  /** Every read goes through here or {@link AgentRelay.queryTimes}: `query` and `queryAll` call it. */
+  queryWithMatches(filters) {
+    return this.readWaitingOut(() => super.queryWithMatches(filters));
+  }
+  queryTimes(filters) {
+    return this.readWaitingOut(() => super.queryTimes(filters));
+  }
+  async publish(event) {
+    const result = await super.publish(event);
+    if (!isRateLimitedRefusal(result)) return result;
+    await this.waitOut(result.reason ?? "");
+    return super.publish(event);
+  }
+  async readWaitingOut(read) {
+    try {
+      return await read();
+    } catch (error2) {
+      const refusal = error2 instanceof Error ? RATE_LIMITED.exec(error2.message)?.[0] : void 0;
+      if (!refusal) throw error2;
+      await this.waitOut(refusal);
+      return read();
+    }
+  }
+  /** The wait `refusal` names, shared with one under way, or {@link RateLimitTooLong} when the budget cannot cover it. */
+  async waitOut(refusal) {
+    if (this.pending) return this.pending;
+    const named = rateLimitHintMs(refusal) ?? UNNAMED_WAIT_MS;
+    if (this.waited + named > this.waitCapMs) throw new RateLimitTooLong(named, this.waitCapMs);
+    const wait = Math.min(named + Math.random() * 1e3, this.waitCapMs - this.waited);
+    this.waited += wait;
+    this.onWait(wait);
+    this.pending = this.sleep(wait).finally(() => {
+      this.pending = void 0;
+    });
+    return this.pending;
+  }
+};
+
 // lib/agent/cli.ts
 var BadRequest = class extends Error {
   constructor(message) {
@@ -23202,7 +23271,8 @@ async function connect() {
   const credentials = loadCredentials();
   const { signer, allowedKinds, owner, relayHeaders } = await serviceIdentitySigner(credentials);
   return {
-    relay: new Relay(relayUrl(), signer, relayHeaders),
+    // A rate-limit refusal is waited out here, not by whoever ran the command (ANA-4).
+    relay: new AgentRelay(relayUrl(), signer, { headers: relayHeaders }),
     signer,
     relayUrl: relayUrl(),
     allowedKinds,
