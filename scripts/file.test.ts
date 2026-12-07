@@ -240,6 +240,82 @@ const fixture = () => {
   check('a reopen filed outside the comment’s team, or in no team, leaves the thread resolved', shown.comments?.[0]?.resolved === true, JSON.stringify(shown.comments?.[0]))
 }
 
+console.log('\n— Resolving and reopening a thread (6da3f792) —')
+// Without the command (the code before 6da3f792) every check fails on its assertion, not on a throw.
+// Every call carries the why an agent's act must (record an-agents-change-says-why-in-its-note), unless a check takes it away.
+const resolve = (context: AgentContext, positional: string[], flags: Record<string, string | boolean | undefined>) => {
+  const command = fileApp.commands.find((candidate) => candidate.name === 'resolve')
+  return (command ? command.run(context, { positional, flags: { note: 'Miky agreed this in the session.', ...flags } } as never) : Promise.resolve({})) as Promise<Record<string, any>>
+}
+{
+  const { context, published, comment } = fixture()
+  const refused = await refusal(resolve(context, [created!.address], { thread: comment.id, note: undefined }))
+  const blank = await refusal(resolve(context, [created!.address], { thread: comment.id, note: '   ' }))
+  check('a resolve with no note, or a blank one, is refused with nothing published: the agent says why', published.length === 0 && /needs --note/.test(refused) && /needs --note/.test(blank), `${refused} | ${blank}`)
+}
+{
+  const { context, published, comment } = fixture()
+  const out = await resolve(context, [created!.address], { thread: comment.id })
+  const [assertion] = published
+  check(
+    'resolve is one 9101 about the thread’s opening comment, in that comment’s team, t resolution, action resolved, signed by the agent',
+    published.length === 1 && assertion?.kind === 9101 && tag(assertion, 'e') === comment.id && tag(assertion, 'h') === FOLDER &&
+      tag(assertion, 't') === 'resolution' && tag(assertion, 'action') === 'resolved' && assertion?.pubkey === SELF &&
+      assertion?.content === 'Miky agreed this in the session.',
+    JSON.stringify(published.map((e) => [e.kind, e.tags])),
+  )
+  check('…and says which thread, by its opening words and its place', out.resolved?.thread === comment.id && /agent opening/.test(out.resolved?.opening ?? '') && out.resolved?.quote === 'doing this', JSON.stringify(out))
+  const shown = await run('show', context, [created!.address], {})
+  check('…and show then reads the thread as resolved', shown.comments?.[0]?.resolved === true, JSON.stringify(shown.comments?.[0]))
+
+  const again = await resolve(context, [created!.address], { thread: comment.id })
+  check('resolving a resolved thread publishes nothing and says by whom and when', published.length === 1 && /already resolved, by .+ on \d{2} \w{3} \d{4} \d{2}:\d{2} UTC/.test(String(again.note)), JSON.stringify(again))
+
+  const reopened = await resolve(context, [created!.address], { thread: 'agent opening', reopen: true, note: 'One more question.' })
+  const reopen = published[1]
+  check(
+    'reopen, found by a phrase from the opening comment, is a second 9101 with action reopened and the note as its content',
+    published.length === 2 && reopen?.kind === 9101 && tag(reopen, 'action') === 'reopened' && tag(reopen, 'e') === comment.id && reopen?.content === 'One more question.',
+    JSON.stringify(published.map((e) => [e.kind, e.tags, e.content])),
+  )
+  check('…and answers reopened', reopened.reopened?.thread === comment.id, JSON.stringify(reopened))
+  const open = await run('show', context, [created!.address], {})
+  check(
+    '…and show then reads the thread as open, after reading it resolved',
+    shown.comments?.[0]?.resolved === true && published.length === 2 && open.comments?.length === 1 && !open.comments[0].resolved,
+    JSON.stringify(open.comments?.[0]),
+  )
+}
+{
+  const { context, published } = fixture()
+  const out = await resolve(context, [created!.address], { thread: 'agent opening', reopen: true })
+  check('reopening an open thread publishes nothing', published.length === 0 && /nothing to reopen/.test(String(out.note)), JSON.stringify(out))
+}
+{
+  // A reply's id names its thread; only a top-level message has a state (§6.4), so it is refused, never walked up.
+  const { context, events, published, comment } = fixture()
+  const reply = event(1111, [['A', created!.address], ['K', '30842'], ['P', SELF], ['e', comment.id, '', QA2], ['k', '1111'], ['p', QA2], ['h', FOLDER]], 'Because you asked.', SELF, 1_900_000_005)
+  events.push(reply)
+  const refused = await refusal(resolve(context, [created!.address], { thread: reply.id }))
+  check('a reply’s id is refused, naming its thread, with nothing published', published.length === 0 && refused.includes(comment.id) && /Nothing was published/.test(refused), refused || JSON.stringify(published))
+  const byPrefix = await refusal(resolve(context, [created!.address], { thread: reply.id.slice(0, 12) }))
+  check('…and so is a prefix of it, as file show’s ids are often shortened', published.length === 0 && byPrefix.includes(comment.id), byPrefix || JSON.stringify(published))
+}
+{
+  // Someone's resolve signed by a clock running ahead sorts after anything signed now: a reopen now would not count.
+  const { context, events, published, comment } = fixture()
+  const ahead = Date.now() + 120_000
+  events.push(event(9101, [['h', FOLDER], ['e', comment.id], ['t', 'resolution'], ['action', 'resolved'], ['ts', String(ahead)]], '', QA2, Math.floor(ahead / 1000)))
+  const refused = await refusal(resolve(context, [created!.address], { thread: comment.id, reopen: true }))
+  check('a reopen that would sort before the newest resolve is refused, with nothing published', published.length === 0 && /would not count/.test(refused), refused || JSON.stringify(published))
+}
+{
+  const { context, events, published, comment } = fixture()
+  events.push(event(1851, [['a', created!.address], ['field', 'archived'], ['value', 'true'], ['h', FOLDER]], 'Done.', SELF, 1_900_000_050))
+  const refused = await refusal(resolve(context, [created!.address], { thread: comment.id }))
+  check('a thread on an archived file is refused with nothing published', published.length === 0 && /Archived|archived/.test(refused), refused || JSON.stringify(published))
+}
+
 console.log('\n— Changing one section —')
 {
   const { context, published, why } = fixture()

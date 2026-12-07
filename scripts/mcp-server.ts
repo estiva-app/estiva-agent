@@ -148,6 +148,7 @@ const TOOL_COMMANDS: Record<string, { app: AgentApp; command: string }> = {
   file_describe: { app: fileApp, command: 'describe' },
   file_comment: { app: fileApp, command: 'comment' },
   file_archive: { app: fileApp, command: 'archive' },
+  file_resolve: { app: fileApp, command: 'resolve' },
   file_add_to_initiative: { app: fileApp, command: 'add-to-initiative' },
 }
 
@@ -882,6 +883,23 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
       },
     },
     {
+      name: 'file_resolve',
+      description:
+        "Resolve a comment thread on any file by its address — a Leaf page, a Ship issue or project — the way Resolve does in every app, or reopen one with `reopen`. Resolve a thread only when the person you work for agreed it is settled, and tell them which threads you resolved. " +
+        WRITE_NOTE,
+      inputSchema: {
+        type: 'object',
+        properties: {
+          address: { type: 'string', description: "The file's address, `kind:pubkey:d`." },
+          thread: { type: 'string', description: "The `id` of the thread's opening comment, from `file_show`, or a distinctive phrase from it. Not a reply's id." },
+          reopen: { type: 'boolean', description: 'Optional. Reopen a resolved thread instead.' },
+          note: { type: 'string', description: 'Why it is resolved or reopened, in words a person can check ("Miky agreed this in the session"). Shown beside it in every app.' },
+        },
+        required: ['address', 'thread', 'note'],
+        additionalProperties: false,
+      },
+    },
+    {
       name: 'file_initiatives',
       description:
         "The initiatives this identity can add a file to, as Ship's Add to initiative offers them: `yours` (the ones it is in), then `others`, each with its title, address and link. Archived ones are left out. Which initiatives a file is in already is in `ship_get_issue` and `file_show` (`initiatives`).",
@@ -998,6 +1016,11 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
         return await dispatch(
           command('archive', fileApp),
           args({ ...flagsFrom(input, ['resolution']), ...(input.unarchive === true ? { unarchive: true as const } : {}) }, [str(input.address)]),
+        )
+      case 'file_resolve':
+        return await dispatch(
+          command('resolve', fileApp),
+          args({ ...flagsFrom(input, ['thread', 'note']), ...(input.reopen === true ? { reopen: true as const } : {}) }, [str(input.address)]),
         )
       case 'file_initiatives':
         return await dispatch(command('initiatives', fileApp), args({}))
