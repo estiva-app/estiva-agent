@@ -193,6 +193,13 @@ const MENTION_PROPERTY = {
     'Optional, with description. Everyone the new text names by nostr:npub… that the old text did not, comma-separated: hex keys, npubs or handles such as "miky", never a display name. Each is added to the file. Refused when the two disagree.',
 }
 
+/** Who a Peek message asks (7817b5cf), as `ship_comment`'s and `file_comment`'s `mention`. */
+const PEEK_MENTION_PROPERTY = {
+  type: 'string',
+  description:
+    'Optional. Who the message asks, so it reaches them as a mention in Peek: one or more, comma-separated, each a hex key, an npub, or a workspace handle such as "miky". Never a display name. The message opens with each mention its body does not already contain; a body naming anyone not listed here is refused.',
+}
+
 server.setRequestHandler(ListToolsRequestSchema, async () => ({
   tools: [
     {
@@ -705,7 +712,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
       name: 'peek_reply',
       description:
         'Reply inside one existing conversation on a Peek topic. Read the topic first and pass the conversation you mean; if the reference matches more than one this returns the candidates instead of choosing. ' +
-        'The reply goes under the conversation\'s opening message, as every reply in Peek does — Peek draws one level of replies. To answer somebody in particular, say who in the text. ' +
+        'The reply goes under the conversation\'s opening message, as every reply in Peek does — Peek draws one level of replies. To reach somebody in particular, pass them in `mention`. ' +
         PEEK_WRITE_NOTE,
       inputSchema: {
         type: 'object',
@@ -713,6 +720,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
           topic: { type: 'string', description: 'Topic title or part of one, or its id.' },
           conversation: { type: 'string', description: 'Conversation id, or a distinctive phrase from its first message.' },
           body: { type: 'string', description: 'The reply text.' },
+          mention: PEEK_MENTION_PROPERTY,
         },
         required: ['topic', 'conversation', 'body'],
         additionalProperties: false,
@@ -751,6 +759,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
         properties: {
           topic: { type: 'string', description: 'Topic title or part of one, or its id.' },
           body: { type: 'string', description: 'The message text.' },
+          mention: PEEK_MENTION_PROPERTY,
         },
         required: ['topic', 'body'],
         additionalProperties: false,
@@ -1145,7 +1154,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
       case 'peek_reply':
         return await dispatch(
           command('reply', peekApp),
-          args(flagsFrom(input, ['body']), [str(input.topic), str(input.conversation)]),
+          args(flagsFrom(input, ['body', 'mention']), [str(input.topic), str(input.conversation)]),
         )
 
       case 'peek_edit_message':
@@ -1155,7 +1164,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
         )
 
       case 'peek_say':
-        return await dispatch(command('say', peekApp), args(flagsFrom(input, ['body']), [str(input.topic)]))
+        return await dispatch(command('say', peekApp), args(flagsFrom(input, ['body', 'mention']), [str(input.topic)]))
 
       default:
         return failure(`No such tool: ${request.params.name}`)
