@@ -113,12 +113,25 @@ console.log('\n— Estiva ID not reachable at all (ANA-5) —')
     closed === `Failed: Estiva ID could not be reached at 127.0.0.1:${port} (the connection was refused); check the connection or try again in a minute.`,
     closed,
   )
-  const nowhere = await reach('http://estiva-id.invalid')
+  // Node's own shape for a name that does not resolve, without asking this machine's resolver.
+  const original = globalThis.fetch
+  const failing = (cause: object) =>
+    (async () => {
+      throw new TypeError('fetch failed', { cause })
+    }) as typeof fetch
+  globalThis.fetch = failing({ code: 'ENOTFOUND', message: 'getaddrinfo ENOTFOUND estiva-id.invalid' })
+  const nowhere = await reach('https://estiva-id.invalid')
   check(
     'a name that does not resolve says so, not "fetch failed"',
-    /^Failed: Estiva ID could not be reached at estiva-id\.invalid \((its name does not resolve|its name could not be looked up)\); check the connection or try again in a minute\.$/.test(nowhere),
+    nowhere === 'Failed: Estiva ID could not be reached at estiva-id.invalid (its name does not resolve); check the connection or try again in a minute.',
     nowhere,
   )
+  globalThis.fetch = failing({ code: 'CERT_HAS_EXPIRED' })
+  const expired = await reach('https://id.test')
+  check('a refused certificate is not told to check the connection', expired === 'Failed: Estiva ID at https://id.test answered with a certificate this machine refuses (CERT_HAS_EXPIRED).', expired)
+  globalThis.fetch = original
+  const bad = await reach('id.estiva.app')
+  check('an address with no scheme says the address is wrong, not the network', bad === 'Failed: Estiva ID\'s address "id.estiva.app" is not a URL; it needs to start with https://.', bad)
 }
 
 console.log('\n— a failure after sign-in —')

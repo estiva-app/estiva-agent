@@ -150,7 +150,7 @@ export async function clientCredentialsToken({
       body: new URLSearchParams({ grant_type: 'client_credentials' }).toString(),
     })
   } catch (error) {
-    throw new Error(unreachable(base, error))
+    throw new Error(unreachable(base, error), { cause: error })
   }
 
   const text = await response.text()
@@ -246,6 +246,11 @@ const NETWORK_CAUSES: Record<string, string> = {
 export function unreachable(base: string, error: unknown): string {
   const cause = (error as { cause?: { code?: unknown; message?: unknown } } | null)?.cause
   const code = typeof cause?.code === 'string' ? cause.code : undefined
+  // Not the network: the address itself is wrong, and waiting will not fix it.
+  if (code === 'ERR_INVALID_URL') return `Estiva ID's address "${oneLine(base)}" is not a URL; it needs to start with https://.`
+  if (code && /CERT|SSL|TLS|SELF_SIGNED/.test(code)) {
+    return `Estiva ID at ${base} answered with a certificate this machine refuses (${code}).`
+  }
   let host = base
   try {
     host = new URL(base).host

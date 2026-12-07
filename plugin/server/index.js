@@ -22957,7 +22957,7 @@ async function clientCredentialsToken({
       body: new URLSearchParams({ grant_type: "client_credentials" }).toString()
     });
   } catch (error2) {
-    throw new Error(unreachable(base, error2));
+    throw new Error(unreachable(base, error2), { cause: error2 });
   }
   const text2 = await response.text();
   if (!response.ok) {
@@ -23014,6 +23014,10 @@ var NETWORK_CAUSES = {
 function unreachable(base, error2) {
   const cause = error2?.cause;
   const code = typeof cause?.code === "string" ? cause.code : void 0;
+  if (code === "ERR_INVALID_URL") return `Estiva ID's address "${oneLine(base)}" is not a URL; it needs to start with https://.`;
+  if (code && /CERT|SSL|TLS|SELF_SIGNED/.test(code)) {
+    return `Estiva ID at ${base} answered with a certificate this machine refuses (${code}).`;
+  }
   let host = base;
   try {
     host = new URL(base).host;
