@@ -30136,7 +30136,7 @@ function readTeams(context2) {
 async function isPrivateTeam(context2, team) {
   let teams = await (teamsByRelay.get(context2.relay) ?? readTeams(context2));
   if (!teams.has(team)) teams = await readTeams(context2);
-  return teams.get(team) ?? false;
+  return teams.get(team) ?? true;
 }
 async function teamOfFile(context2, address) {
   const [kind, pubkey, ...rest] = address.split(":");

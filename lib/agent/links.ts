@@ -122,7 +122,8 @@ async function isPrivateTeam(context: Pick<AgentContext, 'relay'>, team: string)
   let teams = await (teamsByRelay.get(context.relay) ?? readTeams(context))
   // A team made since the read (the MCP server holds one for its life): read again once.
   if (!teams.has(team)) teams = await readTeams(context)
-  return teams.get(team) ?? false
+  // A team no listing shows (past its limit, or unreadable) counts as private: a link loses its title, never leaks it.
+  return teams.get(team) ?? true
 }
 
 /** The team a file's root is in: its `h` (SPEC §3.1). */
