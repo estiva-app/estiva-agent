@@ -35766,23 +35766,27 @@ var peekApp = {
         }
         const event = await context2.signer.sign(unsigned);
         await publishTeamChange(context2, event, `renaming ${teamName(team)}`, team);
-        return { renamed: { team: team.id, from: team.name ?? "", to: name }, eventId: event.id };
+        const sent = event.tags.find((t) => t[0] === "name")?.[1] ?? name;
+        return { renamed: { team: team.id, from: team.name ?? "", to: sent }, eventId: event.id };
       }
     },
     markSpaceCommand(true),
     markSpaceCommand(false)
   ]
 };
-async function findTeam(context2, reference) {
-  const all = await listFolders(loadQuery(context2), { recordChannels: false });
+async function findTeam(context2, reference, query = loadQuery(context2)) {
+  const all = await listFolders(query, { recordChannels: false });
   const top = topLevelFolders(all);
-  return "none" in resolveMaybe(top, reference, TEAM_BY) ? findFolder2(all, reference) : findFolder2(top, reference);
+  const byId2 = all.find((folder) => folder.id === reference.trim());
+  return byId2 && "none" in resolveMaybe(top, reference, TEAM_BY) ? byId2 : findFolder2(top, reference);
 }
 var teamName = (team) => team.name ?? team.id;
 async function publishTeamChange(context2, event, what, team) {
   const result = await context2.relay.publish(event);
-  if (!result.ok && /\bnot-member\b/.test(result.reason ?? "")) {
-    throw new BadRequest(`The relay refused ${what}: the person this agent works for is not in ${teamName(team)}, so it may not change it there.`);
+  if (!result.ok && /^restricted: not-member:/.test(result.reason ?? "")) {
+    throw new BadRequest(
+      `The relay refused ${what}: the person this agent works for is not in ${teamName(team)}, so it may not change it there (${result.reason}).`
+    );
   }
   published(result, what);
 }
@@ -35797,7 +35801,7 @@ function markSpaceCommand(space) {
       const [teamRef, topicRef] = args2.positional;
       if (!teamRef || !topicRef) throw new BadRequest(`${name} needs a team (its name or id) and a topic it lists (its title or id).`);
       const query = loadQuery(context2);
-      const team = await findTeam(context2, teamRef);
+      const team = await findTeam(context2, teamRef, query);
       const listed = (await loadTopics(context2, createProjectionCache(), team.id, false, query)).filter((topic2) => topic2.folder.id === team.id);
       if (!listed.length) throw new BadRequest(`${teamName(team)} lists no topic, so it has none to ${space ? "mark" : "unmark"}.`);
       const topic = findTopic(listed, topicRef);

@@ -754,7 +754,9 @@ export const peekApp: AgentApp = {
         }
         const event = await context.signer.sign(unsigned)
         await publishTeamChange(context, event, `renaming ${teamName(team)}`, team)
-        return { renamed: { team: team.id, from: team.name ?? '', to: name }, eventId: event.id }
+        // The name as sent: the planner canonicalises it as the relay stores it.
+        const sent = event.tags.find((t) => t[0] === 'name')?.[1] ?? name
+        return { renamed: { team: team.id, from: team.name ?? '', to: sent }, eventId: event.id }
       },
     },
     markSpaceCommand(true),
@@ -763,15 +765,17 @@ export const peekApp: AgentApp = {
 }
 
 /**
- * The team a command names: among the ones Peek draws at the top of its tree
- * first, so a name another listing shares does not make it ambiguous, then
- * among every team, as `topics --folder` finds one (an archived team, or one
- * the tree lists inside another).
+ * The team a command names: by name or id among the ones Peek draws at the top
+ * of its tree, or by its exact id among every team (an archived one, or one the
+ * tree lists inside another). Never by name beyond the tree: a Ship project's
+ * conversation is a `kind:39000` too, and a name that misses every team must
+ * not land on one.
  */
-async function findTeam(context: AgentContext, reference: string): Promise<FolderSummary> {
-  const all = await listFolders(loadQuery(context), { recordChannels: false })
+async function findTeam(context: AgentContext, reference: string, query = loadQuery(context)): Promise<FolderSummary> {
+  const all = await listFolders(query, { recordChannels: false })
   const top = topLevelFolders(all)
-  return 'none' in resolveMaybe(top, reference, TEAM_BY) ? findFolder(all, reference) : findFolder(top, reference)
+  const byId = all.find((folder) => folder.id === reference.trim())
+  return byId && 'none' in resolveMaybe(top, reference, TEAM_BY) ? byId : findFolder(top, reference)
 }
 
 const teamName = (team: FolderSummary): string => team.name ?? team.id
@@ -784,8 +788,10 @@ const teamName = (team: FolderSummary): string => team.name ?? team.id
  */
 async function publishTeamChange(context: AgentContext, event: { id: string }, what: string, team: FolderSummary): Promise<void> {
   const result = await context.relay.publish(event as never)
-  if (!result.ok && /\bnot-member\b/.test(result.reason ?? '')) {
-    throw new BadRequest(`The relay refused ${what}: the person this agent works for is not in ${teamName(team)}, so it may not change it there.`)
+  if (!result.ok && /^restricted: not-member:/.test(result.reason ?? '')) {
+    throw new BadRequest(
+      `The relay refused ${what}: the person this agent works for is not in ${teamName(team)}, so it may not change it there (${result.reason}).`,
+    )
   }
   published(result, what)
 }
@@ -807,7 +813,7 @@ function markSpaceCommand(space: boolean): AgentApp['commands'][number] {
       const [teamRef, topicRef] = args.positional
       if (!teamRef || !topicRef) throw new BadRequest(`${name} needs a team (its name or id) and a topic it lists (its title or id).`)
       const query = loadQuery(context)
-      const team = await findTeam(context, teamRef)
+      const team = await findTeam(context, teamRef, query)
       const listed = (await loadTopics(context, createProjectionCache(), team.id, false, query)).filter((topic) => topic.folder.id === team.id)
       if (!listed.length) throw new BadRequest(`${teamName(team)} lists no topic, so it has none to ${space ? 'mark' : 'unmark'}.`)
       const topic = findTopic(listed, topicRef)

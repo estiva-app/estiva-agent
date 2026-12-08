@@ -25,6 +25,7 @@ const QA2 = 'c'.repeat(64)
 const OUTSIDER = 'd'.repeat(64)
 const HQ = '11111111-2222-3333-4444-555555555555'
 const OTHER = '66666666-7777-8888-9999-000000000000'
+const PROJECT_TALK = '12121212-3434-5656-7878-909090909090'
 const LAUNCH = `30840:${SELF}:t1`
 const ELSEWHERE = `30840:${SELF}:t2`
 const tags = (event: SignedEvent | undefined, name: string) => event?.tags.filter((t) => t[0] === name) ?? []
@@ -42,6 +43,8 @@ const WORKSPACE = [
   event(39000, [['d', OTHER], ['name', 'Other']], '', RELAY_KEY),
   event(30890, [['d', OTHER], ['a', ELSEWHERE]], '', RELAY_KEY),
   event(30840, [['d', 't2'], ['title', 'Elsewhere'], ['h', OTHER]]),
+  // A Ship project's conversation: a 39000 with no listing of its own, so not at the top of Peek's tree.
+  event(39000, [['d', PROJECT_TALK], ['name', 'Project talk'], ['t', 'forum']], '', RELAY_KEY),
 ]
 
 /** A relay over the workspace, recording what is published; `refuse` answers a publish as buzz would. */
@@ -129,7 +132,19 @@ async function run(name: string, context: AgentContext, positional: string[], fl
 {
   const { context, published } = relay()
   const refusal = await run('mark-space', context, ['HQ', 'Elsewhere'])
-  check('mark-space refuses a topic another team lists, publishing nothing', published.length === 0 && /Elsewhere|No topic/.test(refusal), refusal)
+  check('mark-space refuses a topic another team lists, publishing nothing', published.length === 0 && /^No topic matches "Elsewhere"/.test(refusal), refusal)
+}
+
+// A team is found by name only at the top of Peek's tree; beyond it, by its exact id.
+{
+  const { context, published } = relay()
+  const refusal = await run('rename-team', context, ['Project talk'], { name: 'X' })
+  check("rename-team never lands on a project's conversation by name", published.length === 0 && /^No team matches/.test(refusal), refusal)
+}
+{
+  const { context, published } = relay()
+  const refusal = await run('rename-team', context, [PROJECT_TALK], { name: 'X' })
+  check('rename-team finds a team beyond the tree by its exact id', refusal === '' && tag(published[0], 'h') === PROJECT_TALK, refusal)
 }
 
 // Where the person the agent works for is not in the team, the relay refuses; the line says so.
@@ -146,6 +161,11 @@ for (const [name, positional, flags] of [
   const { context } = relay('restricted: not-owner: only owners and admins rename a team')
   const refusal = await run('rename-team', context, ['HQ'], { name: 'Headquarters' })
   check("any other refusal is said in the relay's words", /The relay refused renaming HQ: restricted: not-owner/.test(refusal), refusal)
+}
+{
+  const { context } = relay('restricted: agent-not-member: an agent is never listed in a team')
+  const refusal = await run('add-member', context, ['HQ', QA2])
+  check('a refusal that only mentions not-member is not said as the person being out', !/the person this agent works for/.test(refusal) && /agent-not-member/.test(refusal), refusal)
 }
 
 if (failures) {
