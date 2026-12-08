@@ -70,7 +70,10 @@ characters resolves; one that two issues share is refused with both listed
 and `peek topics|say|reply|edit-topic` print `https://<its app>/<word>/<slug>-<d>`, the
 link Copy link gives in Peek, Ship and Leaf, written by interop's `fileLinkWordsOf` /
 `filePathOf` (`fileLinkOf` in `lib/agent/links.ts`); a type no app declares a word for
-gets `/o/<naddr>`. Paste that one; never build a link by hand.
+gets `/o/<naddr>`. Paste that one; never build a link by hand. A file inside a private
+team (its `h` names a team whose `kind:39000` carries `private`) prints as
+`/<word>/<d>`, with no title in it, as the apps' Copy link gives it (PRI-5, SPEC §7.7):
+a link is pasted where people outside the team read it.
 
 **A file that converted is one file** (ATO-3, SPEC §6.15; interop 0.126.0):
 `show` by any address it has had, by its id or by its `/o/` short link prints

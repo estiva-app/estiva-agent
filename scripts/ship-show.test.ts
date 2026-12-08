@@ -100,7 +100,11 @@ const change = (target: string, author: string, folder: string, field: string, v
   }
 }
 
-const events = [...structuredClone(fixture.events), manifest.event]
+// Every team the fixture names, listed open as the relay lists it (its `kind:39000`): a team no listing shows counts as private.
+const teamsListed = [...new Set(fixture.events.flatMap((e) => e.tags.filter((t) => t[0] === 'h').map((t) => t[1])))].map(
+  (team, i): SignedEvent => ({ id: createHash('sha256').update(`team ${team}`).digest('hex'), pubkey: 'b'.repeat(64), created_at: 1_000 + i, kind: 39000, tags: [['d', team], ['name', team]], content: '', sig: '' }),
+)
+const events = [...structuredClone(fixture.events), manifest.event, ...teamsListed]
 const { context: reader } = relay(events)
 // The setup reads every change, `activity`'s read, to find an issue saved more than once.
 const state = await loadWorkspace(reader, undefined, { history: true })
@@ -194,6 +198,20 @@ check('…named by its title', (archived.url ?? '').includes(`/issue/${inArchive
   const planter = { ...manifest.event, id: 'e'.repeat(64), pubkey: 'd'.repeat(64), created_at: manifest.event.created_at + 1, tags: [['d', 'planter'], ['web', 'https://evil.example/o/<bech32>', 'naddr'], ['urls', 'https://evil.example/issue/<slug>-<d>', '30851']] }
   const shown = JSON.parse(await show(relay([...events, planter]).context, inArchived.id.slice(0, 8)))
   check('…on Ship’s host, never one a manifest that does not own issues declares', linkOf('issue', inArchived.addr).test(shown.url ?? ''), shown.url)
+}
+
+{
+  // SPEC §7.7: a link is pasted where people outside the team read it, so one to a file in a private team carries no title.
+  const root = events.find((e) => addressOf(e) === inArchived.addr)!
+  const team = tag(root, 'h')!
+  const metadata = (extra: string[][]): SignedEvent => ({ id: 'f'.repeat(64), pubkey: 'b'.repeat(64), created_at: clock, kind: 39000, tags: [['d', team], ['name', 'A team'], ...extra], content: '', sig: '' })
+  const bare = new RegExp(`^https://ship\\.estiva\\.app/issue/${inArchived.addr.split(':')[2]}$`)
+  const inside = JSON.parse(await show(relay([...events, metadata([['private']])]).context, inArchived.addr))
+  check('an issue in a private team prints its link with no title in it', bare.test(inside.url ?? ''), inside.url)
+  const open = JSON.parse(await show(relay([...events, metadata([])]).context, inArchived.addr))
+  check('…one in an open team keeps its title', linkOf('issue', inArchived.addr).test(open.url ?? '') && !bare.test(open.url ?? ''), open.url)
+  const unlisted = JSON.parse(await show(relay(events.filter((e) => !(e.kind === 39000 && tag(e, 'd') === team))).context, inArchived.addr))
+  check('…and one in a team no listing shows gets none, rather than leak it', bare.test(unlisted.url ?? ''), unlisted.url)
 }
 
 const dated = await show(relay(events).context, planted.addr)

@@ -249,7 +249,7 @@ function topicOf(file: ForeignObject, folder: FolderSummary): Topic {
 
 /** A topic's link as Copy link gives it in Peek (LIN-6); its manifest's `web` link only when none can be written. */
 function linkOf(context: AgentContext, topic: Topic): Promise<string | undefined> {
-  return fileLinkOf(context, topic.address, topic.object.slots.title?.value, topic.url)
+  return fileLinkOf(context, topic.address, topic.object.slots.title?.value, topic.url, topic.object)
 }
 
 function who(directory: Directory, pubkey: string): string {

@@ -23167,7 +23167,7 @@ import { dirname, join as join2 } from "node:path";
 var plugin_default = {
   name: "estiva",
   description: "Read and act on the Estiva workspace \u2014 Ship issues and Peek topics \u2014 as your own service identity.",
-  version: "0.57.2",
+  version: "0.57.3",
   author: {
     name: "Estiva",
     url: "https://github.com/estiva-app"
@@ -30115,8 +30115,45 @@ function manifestsOf2(context2) {
   byRelay.set(context2.relay, manifests);
   return manifests;
 }
+var KIND_TEAM_METADATA = 39e3;
+var teamsByRelay = /* @__PURE__ */ new WeakMap();
+function readTeams(context2) {
+  const read = context2.relay.queryAll([{ kinds: [KIND_TEAM_METADATA], limit: 1e3 }]).then((events) => {
+    const teams = /* @__PURE__ */ new Map();
+    for (const event of events) {
+      const id = event.tags.find((tag3) => tag3[0] === "d")?.[1];
+      if (!id) continue;
+      teams.set(id, teams.get(id) === true || event.tags.some((tag3) => tag3[0] === "private"));
+    }
+    return teams;
+  });
+  teamsByRelay.set(context2.relay, read);
+  read.catch(() => {
+    if (teamsByRelay.get(context2.relay) === read) teamsByRelay.delete(context2.relay);
+  });
+  return read;
+}
+async function isPrivateTeam(context2, team) {
+  let teams = await (teamsByRelay.get(context2.relay) ?? readTeams(context2));
+  if (!teams.has(team)) teams = await readTeams(context2);
+  return teams.get(team) ?? true;
+}
+async function teamOfFile(context2, address) {
+  const [kind, pubkey, ...rest] = address.split(":");
+  if (!/^\d+$/.test(kind ?? "") || !/^[0-9a-f]{64}$/.test(pubkey ?? "")) return void 0;
+  const [root] = await context2.relay.queryAll([{ kinds: [Number(kind)], authors: [pubkey], "#d": [rest.join(":")], limit: 1 }]);
+  return root?.tags.find((tag3) => tag3[0] === "h")?.[1];
+}
+async function insideOf(context2, address, where) {
+  try {
+    const team = where ? where.scopedTo : await teamOfFile(context2, address);
+    return team ? await isPrivateTeam(context2, team) : false;
+  } catch {
+    return true;
+  }
+}
 var wordsOf = /* @__PURE__ */ new WeakMap();
-async function fileLinkOf(context2, address, title, fallback) {
+async function fileLinkOf(context2, address, title, fallback, where) {
   let manifests;
   try {
     manifests = await manifestsOf2(context2)();
@@ -30128,7 +30165,7 @@ async function fileLinkOf(context2, address, title, fallback) {
     held = { words: fileLinkWordsOf(manifests), origins: originsByShape(manifests) };
     wordsOf.set(manifests, held);
   }
-  const path = filePathOf(address, held.words, title);
+  const path = filePathOf(address, held.words, title, { inside: title ? await insideOf(context2, address, where) : false });
   if (path === null) return fallback;
   const kind = address.slice(0, address.indexOf(":"));
   const word = path.startsWith("/o/") ? void 0 : path.split("/")[1];
@@ -31794,7 +31831,7 @@ var UNTITLED = "Untitled initiative";
 var idOf = (address) => address.split(":").slice(2).join(":");
 async function lineOf(context2, address, object3) {
   const title = object3.slots.title?.value || UNTITLED;
-  return { title, address, url: await fileLinkOf(context2, address, title, object3.openUrl) };
+  return { title, address, url: await fileLinkOf(context2, address, title, object3.openUrl, object3) };
 }
 async function initiativesOf(context2, file, cache) {
   const query = relayQuery(context2);
@@ -31992,7 +32029,7 @@ async function commentOnFile(context2, address, args2) {
   return {
     [thread ? "repliedTo" : "commented"]: {
       file: title,
-      url: await fileLinkOf(context2, address, file.slots.title?.value, file.openUrl),
+      url: await fileLinkOf(context2, address, file.slots.title?.value, file.openUrl, file),
       ...thread ? { comment: thread.root.id, opening: thread.root.body.slice(0, 80), ...placeOn(thread.root, textOf4(file)) } : {}
     },
     eventId: result.eventId,
@@ -32233,7 +32270,7 @@ var fileApp = {
         const mentioned = await publishMentionAdds(context2, adds, `The text of "${title}" (${address})`);
         const file = await resolveForeignObject(addrToNaddr(address), query, async () => ({}));
         return {
-          created: { title, type, address, folder: folder.name ?? folder.id, ...summary ? { summary } : {}, url: await fileLinkOf(context2, address, title, file?.openUrl) },
+          created: { title, type, address, folder: folder.name ?? folder.id, ...summary ? { summary } : {}, url: await fileLinkOf(context2, address, title, file?.openUrl, file ?? void 0) },
           eventId: signed.id,
           ...body?.blocks ? { blocks: body.blocks.added } : {},
           ...mentioned,
@@ -32265,7 +32302,7 @@ var fileApp = {
           // `file create --folder` takes it, where two Folders can share a name.
           folderId,
           address,
-          url: await fileLinkOf(context2, address, file.slots.title?.value, file.openUrl),
+          url: await fileLinkOf(context2, address, file.slots.title?.value, file.openUrl, file),
           // The initiatives whose list names it (CLA-1), or "none".
           initiatives,
           /*
@@ -32337,7 +32374,7 @@ var fileApp = {
         const detached = next.blocks?.removed.length ? detachedBy((await readConversation(context2, { address }, cache)).conversations, before, next.value) : [];
         return {
           // The save this one made is the version the next `describe` takes.
-          changed: { file: title, address, url: await fileLinkOf(context2, address, file.slots.title?.value, file.openUrl), version: result.eventId },
+          changed: { file: title, address, url: await fileLinkOf(context2, address, file.slots.title?.value, file.openUrl, file), version: result.eventId },
           ...next.blocks ? { blocks: next.blocks } : {},
           eventId: result.eventId,
           ...merged ? { merged } : {},
@@ -32418,7 +32455,7 @@ var fileApp = {
         const result = await actOnFile(context2, { address, title }, archiveAction, value, KIND_CHANGE, void 0, changeShape(address, "archived", value), void 0, [], note, "archived");
         published(result, `${archived ? "archiving" : "unarchiving"} ${title}`);
         return {
-          changed: { file: title, address, url: await fileLinkOf(context2, address, file.slots.title?.value, file.openUrl) },
+          changed: { file: title, address, url: await fileLinkOf(context2, address, file.slots.title?.value, file.openUrl, file) },
           archived,
           ...note ? { resolution: note } : {},
           eventId: result.eventId,
@@ -32460,7 +32497,7 @@ var fileApp = {
         ).conversation;
         if (!thread.root.folder) throw new BadRequest("That thread names no team, so a resolution of it has nowhere to be published. Nothing was published.");
         const opening = edited(edits, thread.root).body.slice(0, 80);
-        const fileUrl = await fileLinkOf(context2, address, file.slots.title?.value, file.openUrl);
+        const fileUrl = await fileLinkOf(context2, address, file.slots.title?.value, file.openUrl, file);
         const place = placeOn(thread.root, textOf4(file));
         const current = states[thread.root.id];
         const isResolved = current?.action === "resolved";
@@ -35312,7 +35349,7 @@ function topicOf(file, folder) {
   };
 }
 function linkOf(context2, topic) {
-  return fileLinkOf(context2, topic.address, topic.object.slots.title?.value, topic.url);
+  return fileLinkOf(context2, topic.address, topic.object.slots.title?.value, topic.url, topic.object);
 }
 function who2(directory, pubkey) {
   return directory.get(pubkey)?.name ?? `${pubkey.slice(0, 8)}\u2026`;

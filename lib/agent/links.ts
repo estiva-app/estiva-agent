@@ -94,6 +94,62 @@ function manifestsOf(context: Pick<AgentContext, 'relay'>): Manifests {
   return manifests
 }
 
+/** NIP-29's relay-signed team metadata: a private team's carries `["private"]` (SPEC §7.3). */
+const KIND_TEAM_METADATA = 39000
+
+/** Each team's id and whether it is private, read once per relay connection and again when a file names a team it lacks. */
+const teamsByRelay = new WeakMap<object, Promise<Map<string, boolean>>>()
+
+function readTeams(context: Pick<AgentContext, 'relay'>): Promise<Map<string, boolean>> {
+  const read = context.relay.queryAll([{ kinds: [KIND_TEAM_METADATA], limit: 1000 }]).then((events) => {
+    const teams = new Map<string, boolean>()
+    for (const event of events) {
+      const id = event.tags.find((tag) => tag[0] === 'd')?.[1]
+      if (!id) continue
+      // Any one saying private counts: a title dropped by mistake costs nothing, one shown leaks.
+      teams.set(id, teams.get(id) === true || event.tags.some((tag) => tag[0] === 'private'))
+    }
+    return teams
+  })
+  teamsByRelay.set(context.relay, read)
+  read.catch(() => {
+    if (teamsByRelay.get(context.relay) === read) teamsByRelay.delete(context.relay)
+  })
+  return read
+}
+
+async function isPrivateTeam(context: Pick<AgentContext, 'relay'>, team: string): Promise<boolean> {
+  let teams = await (teamsByRelay.get(context.relay) ?? readTeams(context))
+  // A team made since the read (the MCP server holds one for its life): read again once.
+  if (!teams.has(team)) teams = await readTeams(context)
+  // A team no listing shows (past its limit, or unreadable) counts as private: a link loses its title, never leaks it.
+  return teams.get(team) ?? true
+}
+
+/** The team a file's root is in: its `h` (SPEC §3.1). */
+async function teamOfFile(context: Pick<AgentContext, 'relay'>, address: string): Promise<string | undefined> {
+  const [kind, pubkey, ...rest] = address.split(':')
+  if (!/^\d+$/.test(kind ?? '') || !/^[0-9a-f]{64}$/.test(pubkey ?? '')) return undefined
+  const [root] = await context.relay.queryAll([{ kinds: [Number(kind)], authors: [pubkey!], '#d': [rest.join(':')], limit: 1 }])
+  return root?.tags.find((tag) => tag[0] === 'h')?.[1]
+}
+
+/**
+ * Whether a file is inside a private team, so its link carries no title
+ * (SPEC §7.7): its `h` names a team whose `kind:39000` says private. `where`
+ * is the file's `scopedTo` when the caller holds it (an absent one: stored
+ * globally, so no team's), else the root is read. A read that fails counts as
+ * inside: the link without its title still opens the file.
+ */
+async function insideOf(context: Pick<AgentContext, 'relay'>, address: string, where?: { scopedTo?: string }): Promise<boolean> {
+  try {
+    const team = where ? where.scopedTo : await teamOfFile(context, address)
+    return team ? await isPrivateTeam(context, team) : false
+  } catch {
+    return true
+  }
+}
+
 /** The words and origins read off one manifest read, kept as long as that read is. */
 const wordsOf = new WeakMap<readonly LinkManifest[], { words: FileLinkWords; origins: Map<string, string> }>()
 
@@ -105,9 +161,19 @@ const wordsOf = new WeakMap<readonly LinkManifest[], { words: FileLinkWords; ori
  * is printed only when no link can be written: an id no file can have, or no
  * app declaring an address for the kind.
  *
+ * A file inside a private team gets no slug, whatever `title` says
+ * (`insideOf`): pass `where` with its `scopedTo` when it is held, else its
+ * root is read once.
+ *
  * why: https://github.com/estiva-app/estiva-docs/blob/main/decisions/a-files-path-is-the-same-on-every-apps-host.md
  */
-export async function fileLinkOf(context: Pick<AgentContext, 'relay'>, address: string, title?: string, fallback?: string): Promise<string | undefined> {
+export async function fileLinkOf(
+  context: Pick<AgentContext, 'relay'>,
+  address: string,
+  title?: string,
+  fallback?: string,
+  where?: { scopedTo?: string },
+): Promise<string | undefined> {
   let manifests: readonly LinkManifest[]
   try {
     manifests = await manifestsOf(context)()
@@ -119,7 +185,7 @@ export async function fileLinkOf(context: Pick<AgentContext, 'relay'>, address: 
     held = { words: fileLinkWordsOf(manifests), origins: originsByShape(manifests) }
     wordsOf.set(manifests, held)
   }
-  const path = filePathOf(address, held.words, title)
+  const path = filePathOf(address, held.words, title, { inside: title ? await insideOf(context, address, where) : false })
   if (path === null) return fallback
   const kind = address.slice(0, address.indexOf(':'))
   const word = path.startsWith('/o/') ? undefined : path.split('/')[1]

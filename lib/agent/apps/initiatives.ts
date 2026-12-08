@@ -56,7 +56,7 @@ const idOf = (address: string) => address.split(':').slice(2).join(':')
 
 async function lineOf(context: AgentContext, address: string, object: ForeignObject): Promise<InitiativeLine> {
   const title = object.slots.title?.value || UNTITLED
-  return { title, address, url: await fileLinkOf(context, address, title, object.openUrl) }
+  return { title, address, url: await fileLinkOf(context, address, title, object.openUrl, object) }
 }
 
 /**
