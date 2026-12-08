@@ -277,6 +277,10 @@ console.log('\n— a file that converted (ATO-3, SPEC §6.15) —')
   const afterBack = (await loadWorkspace(relay([...asIssue, back]).context)).issues.some((one) => one.addr === ISSUE)
   check('…and no longer listed as an issue', !afterBack)
   check('…with what was set while it was an issue still on it and in its history', turned.fields?.ref === 'ATQ-1' && turned.history?.some((line: { field: string }) => line.field === 'assignee'), JSON.stringify(turned.fields))
+  // Turned back into a To-do, it is no issue of the project: its convert's `A` stays on the relay, its plan drops it.
+  const backRead = JSON.parse(await show(relay([...accepted, back]).context, into.addr))
+  const backListed = [...(backRead.issues ?? []), ...(backRead.plan ?? []).flatMap((group: { issues: object[] }) => group.issues)]
+  check('show of the project leaves out an issue turned back into a To-do', !backListed.some((one: { addr: string }) => one.addr === ISSUE || one.addr === TODO), JSON.stringify(backListed.filter((one: { addr: string }) => one.addr.endsWith(X))))
   check('…and both converts as lines of it', JSON.stringify(turned.history?.filter((line: { field: string }) => line.field === 'type').map((line: { value: string; was: string }) => [line.value, line.was])) === JSON.stringify([['issue', 'To-do'], ['To-do', 'issue']]))
 
   // A highlight that is no To-do and never was an issue is no Ship file: show finds nothing, as before.
