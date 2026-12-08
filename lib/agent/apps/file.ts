@@ -144,7 +144,7 @@ export async function commentOnFile(context: AgentContext, address: string, args
   return {
     [thread ? 'repliedTo' : 'commented']: {
       file: title,
-      url: await fileLinkOf(context, address, file.slots.title?.value, file.openUrl),
+      url: await fileLinkOf(context, address, file.slots.title?.value, file.openUrl, file),
       ...(thread ? { comment: thread.root.id, opening: thread.root.body.slice(0, 80), ...placeOn(thread.root, textOf(file)) } : {}),
     },
     eventId: result.eventId,
@@ -475,7 +475,7 @@ export const fileApp: AgentApp = {
 
         const file = await resolveForeignObject(addrToNaddr(address), query, async () => ({}))
         return {
-          created: { title, type, address, folder: folder.name ?? folder.id, ...(summary ? { summary } : {}), url: await fileLinkOf(context, address, title, file?.openUrl) },
+          created: { title, type, address, folder: folder.name ?? folder.id, ...(summary ? { summary } : {}), url: await fileLinkOf(context, address, title, file?.openUrl, file ?? undefined) },
           eventId: signed.id,
           ...(body?.blocks ? { blocks: body.blocks.added } : {}),
           ...mentioned,
@@ -508,7 +508,7 @@ export const fileApp: AgentApp = {
           // `file create --folder` takes it, where two Folders can share a name.
           folderId,
           address,
-          url: await fileLinkOf(context, address, file.slots.title?.value, file.openUrl),
+          url: await fileLinkOf(context, address, file.slots.title?.value, file.openUrl, file),
           // The initiatives whose list names it (CLA-1), or "none".
           initiatives,
           /*
@@ -596,7 +596,7 @@ export const fileApp: AgentApp = {
           : []
         return {
           // The save this one made is the version the next `describe` takes.
-          changed: { file: title, address, url: await fileLinkOf(context, address, file.slots.title?.value, file.openUrl), version: result.eventId },
+          changed: { file: title, address, url: await fileLinkOf(context, address, file.slots.title?.value, file.openUrl, file), version: result.eventId },
           ...(next.blocks ? { blocks: next.blocks } : {}),
           eventId: result.eventId,
           ...(merged ? { merged } : {}),
@@ -695,7 +695,7 @@ export const fileApp: AgentApp = {
         published(result, `${archived ? 'archiving' : 'unarchiving'} ${title}`)
 
         return {
-          changed: { file: title, address, url: await fileLinkOf(context, address, file.slots.title?.value, file.openUrl) },
+          changed: { file: title, address, url: await fileLinkOf(context, address, file.slots.title?.value, file.openUrl, file) },
           archived,
           ...(note ? { resolution: note } : {}),
           eventId: result.eventId,
@@ -746,7 +746,7 @@ export const fileApp: AgentApp = {
         if (!thread.root.folder) throw new BadRequest('That thread names no team, so a resolution of it has nowhere to be published. Nothing was published.')
 
         const opening = edited(edits, thread.root).body.slice(0, 80)
-        const fileUrl = await fileLinkOf(context, address, file.slots.title?.value, file.openUrl)
+        const fileUrl = await fileLinkOf(context, address, file.slots.title?.value, file.openUrl, file)
         const place = placeOn(thread.root, textOf(file))
         const current = states[thread.root.id]
         const isResolved = current?.action === 'resolved'

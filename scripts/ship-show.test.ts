@@ -196,6 +196,18 @@ check('…named by its title', (archived.url ?? '').includes(`/issue/${inArchive
   check('…on Ship’s host, never one a manifest that does not own issues declares', linkOf('issue', inArchived.addr).test(shown.url ?? ''), shown.url)
 }
 
+{
+  // SPEC §7.7: a link is pasted where people outside the team read it, so one to a file in a private team carries no title.
+  const root = events.find((e) => addressOf(e) === inArchived.addr)!
+  const team = tag(root, 'h')!
+  const metadata = (extra: string[][]): SignedEvent => ({ id: 'f'.repeat(64), pubkey: 'b'.repeat(64), created_at: clock, kind: 39000, tags: [['d', team], ['name', 'A team'], ...extra], content: '', sig: '' })
+  const bare = new RegExp(`^https://ship\\.estiva\\.app/issue/${inArchived.addr.split(':')[2]}$`)
+  const inside = JSON.parse(await show(relay([...events, metadata([['private']])]).context, inArchived.addr))
+  check('an issue in a private team prints its link with no title in it', bare.test(inside.url ?? ''), inside.url)
+  const open = JSON.parse(await show(relay([...events, metadata([])]).context, inArchived.addr))
+  check('…one in an open team keeps its title', linkOf('issue', inArchived.addr).test(open.url ?? '') && !bare.test(open.url ?? ''), open.url)
+}
+
 const dated = await show(relay(events).context, planted.addr)
 check('a change with a planted ts still shows, dated when it was made', !dated.startsWith('refused') && JSON.parse(dated).history.at(-1)?.at === new Date(clock * 1000).toISOString(), dated.slice(0, 120))
 
