@@ -8,7 +8,7 @@
  */
 import { KIND_CHANGE } from '@estiva-app/conversation'
 import type { SignedEvent } from '@estiva-app/protocol'
-import { KIND_SUGGESTION, suggestionsFor, todoPlaceOf, type TodoPlace } from '@estiva-app/interop'
+import { ISSUE_MILESTONE_FIELD, KIND_SUGGESTION, suggestionsFor, todoPlaceOf, type TodoPlace } from '@estiva-app/interop'
 import { relayQuery } from '../act-on-file'
 import type { AgentContext } from '../cli'
 import { profilesOf } from '../profiles'
@@ -71,10 +71,17 @@ export interface SuggestionLine {
  * `goesToLabel`): the move, never only a name, so "Mark Not doing" is not read as the To-do's status.
  * A project is named by its title, since a reader here is in no project.
  */
-export function placeLabel(place: TodoPlace, projectTitle?: string): string {
+export function placeLabel(place: TodoPlace, project?: ProjectNamed): string {
   switch (place.to) {
-    case 'issue':
-      return `Add to ${projectTitle ?? 'a project this read cannot name'}`
+    case 'issue': {
+      const title = typeof project === 'string' ? project : project?.title
+      const to = `Add to ${title ?? 'a project this read cannot name'}`
+      if (!place.milestone) return to
+      const milestones = typeof project === 'string' ? undefined : project?.milestones
+      if (!milestones) return `${to}, into one of its milestones`
+      const milestone = milestones.find((m) => m.id === place.milestone)
+      return milestone ? `${to}, ${milestone.number}. ${milestone.name}` : `${to}, into a milestone removed since`
+    }
     case 'new-project':
       return `Add to a new project: ${place.title}`
     case 'keep':
@@ -88,7 +95,13 @@ export function placeLabel(place: TodoPlace, projectTitle?: string): string {
  * The title of a project that can still take a To-do, by its address: `undefined` for one the reader does not
  * hold, one archived, or one in another team than `team`. Read lazily where the caller has no workspace at hand.
  */
-export type ProjectTitle = (address: string) => string | undefined | Promise<string | undefined>
+export type ProjectTitle = (address: string) => ProjectNamed | undefined | Promise<ProjectNamed | undefined>
+
+/**
+ * A project as a suggestion names it: its title, and its milestones when the caller holds them, so a suggestion
+ * into one is named by its place in the plan and lapses while the project no longer lists it (TYPES.md, ISSU-6).
+ */
+export type ProjectNamed = string | { title: string; milestones?: readonly { id: string; number: number; name: string }[] }
 
 const day = (ms: number) => new Date(ms).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' })
 
@@ -124,16 +137,22 @@ export async function suggestionsAbout(
   const mayAnswer = (key: string) => profiles.has(key) && profiles.get(key)?.bot !== true
   // Each project a suggestion names, read before the states: one the reader does not hold (deleted, or not
   // readable here) cannot take the To-do, so its suggestion is no longer offered (§6.16).
-  const titles = new Map<string, string | undefined>()
+  const titles = new Map<string, ProjectNamed | undefined>()
   for (const event of stored) {
     const parent = event.tags.find((t) => t[0] === 'A')?.[1]
     if (parent && !titles.has(parent)) titles.set(parent, await projectTitle(parent))
   }
   const parentGone = knowsProjects ? (address: string) => titles.get(address) === undefined : undefined
+  // A suggestion into a milestone the project no longer lists is not offered while that holds (TYPES.md, ISSU-6);
+  // a caller that names a project by its title alone says nothing about its milestones.
+  const parentLacks = (address: string, field: string, value: string) => {
+    const named = titles.get(address)
+    return field === ISSUE_MILESTONE_FIELD && typeof named === 'object' && named.milestones !== undefined && !named.milestones.some((m) => m.id === value)
+  }
   for (const file of files) {
     const read = suggestionsFor(
       { id: file.id, team: file.team },
-      { events, heads: file.heads, ...(file.first ? { first: file.first } : {}), mayAnswer, ...(parentGone ? { parentGone } : {}) },
+      { events, heads: file.heads, ...(file.first ? { first: file.first } : {}), mayAnswer, ...(parentGone ? { parentGone } : {}), parentLacks },
     )
     const lines = read.map(
       ({ suggestion, state }): SuggestionLine => {
@@ -144,7 +163,9 @@ export async function suggestionsAbout(
             ? `accepted by ${name(state.by)}, ${day(state.at)}`
             : state.state === 'declined'
               ? `declined by ${name(state.by)}, ${day(state.at)}`
-              : state.state === 'lapsed'
+              : state.state === 'lapsed' && state.because === 'parent-lacks'
+                ? 'not offered: its milestone was removed since; offered again if it is put back'
+                : state.state === 'lapsed'
                 ? 'no longer offered: it was answered another way, or changed since'
                 : 'waiting'
         return { suggests, reason: suggestion.reason, by: name(suggestion.by), state: reads, at: new Date(suggestion.at).toISOString(), id: suggestion.id }

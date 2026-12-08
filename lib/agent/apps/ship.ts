@@ -1886,7 +1886,7 @@ async function showProject(
   // Its open To-dos beside it, about it and about each of its issues (ATO-5).
   const { journal, todos } = journalAndTodos(
     await journalOf(context, new Map([[project.id, project.title], ...issues.map((issue) => [issue.id, refOf(issue)] as [string, string])]), url, (address) =>
-      state.projects.find((other) => other.addr === address && !other.archived && other.contentFolder === project.contentFolder)?.title,
+      state.projects.find((other) => other.addr === address && !other.archived && other.contentFolder === project.contentFolder),
     ),
   )
   // Each issue in the plan without its project and milestone, which the group already says.
@@ -1957,7 +1957,7 @@ async function showIssue(
   // Its link as Copy link gives it in Ship (LIN-6).
   const url = await fileLinkOf(context, issue.addr, issue.title)
   // The entries about this issue, as its page lists them (THE-24); its project's are on the project's `show`.
-  const projectTitle = (address: string) => state.projects.find((project) => project.addr === address && !project.archived && project.contentFolder === issue.folder)?.title
+  const projectTitle = (address: string) => state.projects.find((project) => project.addr === address && !project.archived && project.contentFolder === issue.folder)
   const { journal, todos } = journalAndTodos(await journalOf(context, new Map([[issue.id, refOf(issue)]]), url, projectTitle))
   // What was suggested about it while it was a To-do, and who accepted it (SPEC §6.16): one read when there is none.
   const suggestions = await suggestionsOfOne(
@@ -2570,9 +2570,9 @@ export const shipApp: AgentApp = {
             const team = file.root.tags.find((t) => t[0] === 'h')?.[1]
             if (!isTodo || !team) return shown
             // Only when one names a project is Ship's workspace read, for the project's title.
-            let titles: Promise<Map<string, string>> | undefined
+            let titles: Promise<Map<string, Project>> | undefined
             const projectTitle = async (address: string) => {
-              titles ??= loadWorkspace(context, query).then((loaded) => new Map(loaded.projects.filter((project) => !project.archived && project.contentFolder === team).map((project) => [project.addr, project.title])))
+              titles ??= loadWorkspace(context, query).then((loaded) => new Map(loaded.projects.filter((project) => !project.archived && project.contentFolder === team).map((project) => [project.addr, project])))
               return (await titles).get(address)
             }
             const suggestions = (await suggestionsAbout(context, [{ id, team, ...headsOf(file as never) }], projectTitle)).get(id) ?? []

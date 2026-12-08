@@ -688,6 +688,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
           },
           reason: { type: 'string', description: 'With `suggest`: why you would put it there, one sentence a person reads beside the To-do.' },
           place: { type: 'string', description: "With `suggest: issue`, the project when it is not the one the To-do is about; with `suggest: new-project`, the new project's title." },
+          milestone: { type: 'string', description: 'With `suggest: issue`: the milestone of that project it would go into, by its number or name. Left out, it would be in no milestone.' },
         },
         required: ['word', 'about', 'title'],
         additionalProperties: false,
@@ -1181,7 +1182,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
       }
 
       case 'ship_journal': {
-        const flags = flagsFrom(input, ['word', 'about', 'title', 'why', 'text', 'by', 'answer', 'from', 'suggest', 'reason', 'place'])
+        const flags = flagsFrom(input, ['word', 'about', 'title', 'why', 'text', 'by', 'answer', 'from', 'suggest', 'reason', 'place', 'milestone'])
         if (input.wider_ok === true) flags['wider-ok'] = true
         return await dispatch(command('journal'), args(flags))
       }
