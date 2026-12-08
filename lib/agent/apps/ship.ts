@@ -1870,7 +1870,8 @@ async function showProject(
   readMore?: (addresses: string[]) => Promise<Workspace>,
   threads?: Promise<Map<string, Conversation[]>>,
 ) {
-  const issues = state.issues.filter((issue) => issue.projectAddr === project.addr)
+  // A deleted issue is on no list (SPEC §6.5), its project's plan included; it is read here only because a read by id finds it.
+  const issues = state.issues.filter((issue) => issue.projectAddr === project.addr && !issue.deleted)
   // The initiatives it is in, as its page lists them (CLA-1): read beside the rest.
   const initiatives = printedInitiatives(context, project.id)
   const { directory, historyNote, history, conversation } = await timelineFor(
@@ -2099,7 +2100,17 @@ async function oneFile(context: AgentContext, query: QueryFn, reference: string)
   const scope = [...new Set([...candidates, ...projects, ...theirIssues])]
   const [first, moved] = await Promise.all([read(scope), movedIn])
   let state = first
-  const late = moved.flatMap((change) => tag(change, 'a') ?? []).filter((addr) => !scope.includes(addr))
+  // A change that put an issue in the project names the issue it moved. A To-do turned into an issue gets its project
+  // from the convert's change, whose `a` is the To-do's form (SPEC §6.15): it is read as the issue form that file's id
+  // has now, as `issues` reads it (AGE-23). The id is the one in the change's `a`, the one the fold counts it on.
+  const issueFormsOf = (id: string) => roots.flatMap((root) => (root.kind === KIND.ISSUE && tag(root, 'd') === id ? [addressOf(root)] : []))
+  const movedIssues = moved.flatMap((change) => {
+    const target = tag(change, 'a')
+    if (!target || target.startsWith(`${KIND.ISSUE}:`)) return target ? [target] : []
+    const id = fileIdOfReference(target)
+    return id ? issueFormsOf(id) : []
+  })
+  const late = [...new Set(movedIssues)].filter((addr) => !scope.includes(addr))
   if (late.length) {
     scope.push(...new Set(late))
     state = await read(scope)
