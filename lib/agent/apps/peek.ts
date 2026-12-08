@@ -816,7 +816,12 @@ async function publishTeamChange(context: AgentContext, event: { id: string }, w
 async function personIsOut(context: AgentContext, team: FolderSummary): Promise<boolean> {
   const person = context.owner?.()
   if (!person) return false
-  const [roster] = await context.relay.queryAll([{ kinds: [39002], '#d': [team.id], limit: 1 }] as never).catch(() => [])
+  // Only the roster the team's own signer (the relay) wrote counts, as `readersOf` in journal.ts reads it.
+  const read = (filter: Record<string, unknown>) =>
+    context.relay.queryAll([filter] as never).catch(() => []) as Promise<{ pubkey: string; tags: string[][] }[]>
+  const [meta] = await read({ kinds: [KIND_CHANNEL_METADATA], '#d': [team.id], limit: 1 })
+  if (!meta) return false
+  const [roster] = await read({ kinds: [39002], '#d': [team.id], authors: [meta.pubkey], limit: 1 })
   if (!roster) return false
   return !(roster as { tags: string[][] }).tags.some((t) => t[0] === 'p' && t[1] === person)
 }

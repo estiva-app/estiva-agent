@@ -182,6 +182,15 @@ for (const [name, positional, flags] of [
   const refusal = await run('rename-team', context, ['HQ'], { name: 'Headquarters' })
   check("any other refusal is said in the relay's words", /The relay refused renaming HQ: restricted: not-owner/.test(refusal), refusal)
 }
+// A roster someone other than the team's signer wrote says nothing about who is in it.
+{
+  const forged = event(39002, [['d', HQ], ['p', QA2]], '', OUTSIDER)
+  const { context } = relay('invalid: only members can add people in this channel', [...WORKSPACE, event(39002, [['d', HQ], ['p', MIKY]], '', RELAY_KEY), forged])
+  ;(context as { owner?: () => string }).owner = () => MIKY
+  const refusal = await run('add-member', context, ['HQ', QA2])
+  check("a roster another key signed does not make the line say the person is out", !/the person this agent works for/.test(refusal), refusal)
+}
+
 // The relay words add and rename refusals its own way; the roster says whether the person is out.
 for (const [label, roster, out] of [
   ['the person is not on the roster', [['d', HQ], ['p', QA2]], true],

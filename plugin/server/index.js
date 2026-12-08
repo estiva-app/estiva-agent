@@ -35801,7 +35801,10 @@ async function publishTeamChange(context2, event, what, team) {
 async function personIsOut(context2, team) {
   const person = context2.owner?.();
   if (!person) return false;
-  const [roster] = await context2.relay.queryAll([{ kinds: [39002], "#d": [team.id], limit: 1 }]).catch(() => []);
+  const read = (filter) => context2.relay.queryAll([filter]).catch(() => []);
+  const [meta2] = await read({ kinds: [KIND_CHANNEL_METADATA], "#d": [team.id], limit: 1 });
+  if (!meta2) return false;
+  const [roster] = await read({ kinds: [39002], "#d": [team.id], authors: [meta2.pubkey], limit: 1 });
   if (!roster) return false;
   return !roster.tags.some((t) => t[0] === "p" && t[1] === person);
 }
