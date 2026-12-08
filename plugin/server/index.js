@@ -23167,7 +23167,7 @@ import { dirname, join as join2 } from "node:path";
 var plugin_default = {
   name: "estiva",
   description: "Read and act on the Estiva workspace \u2014 Ship issues and Peek topics \u2014 as your own service identity.",
-  version: "0.57.1",
+  version: "0.57.2",
   author: {
     name: "Estiva",
     url: "https://github.com/estiva-app"
@@ -34036,7 +34036,7 @@ async function descriptionLinks(context2, state, subject, readMore) {
   return links.map((link) => !link.title && titles.get(link.to) ? { ...link, title: titles.get(link.to) } : link);
 }
 async function showProject(context2, state, project, { historyText, every }, readMore, threads) {
-  const issues = state.issues.filter((issue2) => issue2.projectAddr === project.addr);
+  const issues = state.issues.filter((issue2) => issue2.projectAddr === project.addr && !issue2.deleted);
   const initiatives = printedInitiatives(context2, project.id);
   const { directory, historyNote, history, conversation } = await timelineFor(
     context2,
@@ -34213,7 +34213,14 @@ async function oneFile(context2, query, reference) {
   const scope = [.../* @__PURE__ */ new Set([...candidates, ...projects, ...theirIssues])];
   const [first, moved] = await Promise.all([read(scope), movedIn]);
   let state = first;
-  const late = moved.flatMap((change2) => tag3(change2, "a") ?? []).filter((addr2) => !scope.includes(addr2));
+  const issueFormsOf = (id) => roots.flatMap((root) => root.kind === KIND2.ISSUE && tag3(root, "d") === id ? [addressOf4(root)] : []);
+  const movedIssues = moved.flatMap((change2) => {
+    const target = tag3(change2, "a");
+    if (target?.startsWith(`${KIND2.ISSUE}:`)) return [target];
+    const id = tag3(change2, "O");
+    return id ? issueFormsOf(id) : [];
+  });
+  const late = [...new Set(movedIssues)].filter((addr2) => !scope.includes(addr2));
   if (late.length) {
     scope.push(...new Set(late));
     state = await read(scope);

@@ -715,7 +715,8 @@ change, since it is the change stream.
 **`show` reads the one file** (APP-6): every root (2.7 MB), the relay's search
 for a renamed title or ref, then only the candidates' own changes — and a
 project's issues, found by their roots and by the `A` every move carries
-(SPEC §7.2; the moves from before it were re-posted with it on 28 Oct) — with
+(SPEC §7.2; the moves from before it were re-posted with it on 28 Oct), a
+To-do made an issue among them, read as its issue form (AGE-23) — with
 the one candidate's conversation read beside them. About 2 s and 2–5 MB where
 the whole read was 8 s and 96 MB — for a ref, a short id, an address or a
 project's whole title. An issue's title or part of any title, an ambiguous

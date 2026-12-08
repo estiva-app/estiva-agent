@@ -255,6 +255,21 @@ console.log('\n— a file that converted (ATO-3, SPEC §6.15) —')
   const listed = (await loadWorkspace(relay(asIssue).context)).issues.find((one) => one.addr === ISSUE)
   check('the converted To-do is listed under the project the convert named', listed?.projectAddr === into.addr && listed.ref === 'ATQ-1', JSON.stringify({ projectAddr: listed?.projectAddr, ref: listed?.ref }))
 
+  // AGE-23: the convert names the project in `A`, as `convert` and Ship's Accept write it; its `a` is the To-do's form.
+  const convertA = { ...convert, tags: [...convert.tags, ['A', into.addr]] }
+  const accepted = [...events, todo, retitled, described, issue, convertA, assigned]
+  const projectRead = await show(relay(accepted).context, into.addr)
+  const ofProject = projectRead.startsWith('refused') ? undefined : JSON.parse(projectRead)
+  const onIt = [...(ofProject?.issues ?? []), ...(ofProject?.plan ?? []).flatMap((group: { issues: object[] }) => group.issues)]
+  check('show of the project lists the issue a To-do became, by its issue address', onIt.some((one: { addr: string }) => one.addr === ISSUE), projectRead.slice(0, 160))
+  check('…once, and never its To-do form', onIt.filter((one: { addr: string }) => one.addr === ISSUE).length === 1 && !onIt.some((one: { addr: string }) => one.addr === TODO))
+
+  // A deleted issue is on no list (§6.5), the project's included, though it was moved in and is read by its id.
+  const gone = [...accepted, change(moved.addr, moved.author, moved.folder, 'deleted', 'true')]
+  const withGone = JSON.parse(await show(relay(gone).context, into.addr))
+  const listedGone = [...(withGone.issues ?? []), ...(withGone.plan ?? []).flatMap((group: { issues: object[] }) => group.issues)]
+  check('show of the project leaves out an issue deleted in it', !listedGone.some((one: { addr: string }) => one.addr === moved.addr) && listedGone.some((one: { addr: string }) => one.addr === ISSUE))
+
   const back = sets(ISSUE, 'osnova.issue', [['form', TODO, convert.id], ['status', 'proposed', convert.id]], 'Wrong To-do.')
   const turnedRead = await show(relay([...asIssue, back]).context, ISSUE)
   const turned = turnedRead.startsWith('refused') ? { refused: turnedRead } : JSON.parse(turnedRead)
