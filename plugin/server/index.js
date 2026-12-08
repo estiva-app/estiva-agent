@@ -23167,7 +23167,7 @@ import { dirname, join as join2 } from "node:path";
 var plugin_default = {
   name: "estiva",
   description: "Read and act on the Estiva workspace \u2014 Ship issues and Peek topics \u2014 as your own service identity.",
-  version: "0.57.0",
+  version: "0.57.1",
   author: {
     name: "Estiva",
     url: "https://github.com/estiva-app"
@@ -29337,7 +29337,23 @@ function planMoveMilestone(pubkey, createdAtMs, args2) {
 }
 function planRemoveMilestone(pubkey, createdAtMs, args2) {
   const m = find2(args2.project, args2.id);
-  return change(pubkey, stamp(createdAtMs, m.prevAt), args2.project.address, args2.folder, milestoneListedField(m.id), "false", m.prev.listed, args2.why ?? "");
+  const list = milestonesOf(args2.project);
+  const at = list.findIndex((x) => x.id === m.id);
+  const writes = [];
+  if (m.order === void 0) {
+    const first = list.findIndex((x) => x.order === void 0);
+    let low = list[first - 1]?.order;
+    for (const x of list.slice(first, at + 1)) {
+      low = keyBetween(low);
+      writes.push({ m: x, key: low });
+    }
+  }
+  const when = stamp(createdAtMs, m.prevAt, ...writes.map((w) => w.m.prevAt));
+  const why = args2.why ?? "";
+  return one([
+    change(pubkey, when, args2.project.address, args2.folder, milestoneListedField(m.id), "false", m.prev.listed, why),
+    ...writes.map((w) => change(pubkey, when, args2.project.address, args2.folder, milestoneOrderField(w.m.id), w.key, w.m.prev.order, why))
+  ]);
 }
 function planRestoreMilestone(pubkey, createdAtMs, args2) {
   const { project, folder } = args2;

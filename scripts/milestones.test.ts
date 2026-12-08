@@ -188,12 +188,14 @@ function workspace() {
   const { context, published, project, build, lau1 } = workspace()
   const removed = await run(context, 'remove-milestone', [addressOf(project), 'Build'])
   const change = mine(published)
-  check('remove-milestone signs one change taking it off the list', change.length === 1 && tag(change[0], 'field') === `milestones:${build}` && tag(change[0], 'value') === 'false', removed.ok ? JSON.stringify(change.map((e) => e.tags)) : removed.message)
+  // Since interop 0.135.0 (ISSU-9) the change also writes its place, so a restore puts it back where it was.
+  const sets = (e: { tags: string[][] }) => Object.fromEntries(e.tags.filter((t) => t[0] === 'set').map((t) => [t[1], t[2]]))
+  check('remove-milestone signs one change taking it off the list, with its place', change.length === 1 && sets(change[0])[`milestones:${build}`] === 'false' && `milestone-order:${build}` in sets(change[0]),removed.ok ? JSON.stringify(change.map((e) => e.tags)) : removed.message)
   check('and says its issues moved to No milestone', removed.ok && /Its 3 issues moved to No milestone/.test(String(removed.answer.note)), removed.ok ? String(removed.answer.note) : '')
   const shown = await run(context, 'show', [addressOf(lau1)])
   check('its issue then reads as in none', shown.ok && shown.answer.milestone === undefined, shown.ok ? String(shown.answer.milestone) : shown.message)
   const restored = await run(context, 'remove-milestone', [addressOf(project), 'Build'], { restore: true })
-  check('--restore puts it back with its issues', restored.ok && tag(mine(published)[1], 'value') === 'true' && /Its 3 issues/.test(String(restored.answer.note)), restored.ok ? JSON.stringify(restored.answer) : restored.message)
+  check('--restore puts it back first, where it was, with its issues', restored.ok && sets(mine(published)[1])[`milestones:${build}`] === 'true' && String(restored.answer.milestones) === '1. Build,2. Ship' && /Its 3 issues/.test(String(restored.answer.note)),restored.ok ? JSON.stringify(restored.answer) : restored.message)
   const again = await run(context, 'show', [addressOf(lau1)])
   check('and its issue is in it again', again.ok && String(again.answer.milestone).endsWith('Build'), again.ok ? String(again.answer.milestone) : again.message)
 }
