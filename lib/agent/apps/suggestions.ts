@@ -164,7 +164,7 @@ export async function suggestionsAbout(
             : state.state === 'declined'
               ? `declined by ${name(state.by)}, ${day(state.at)}`
               : state.state === 'lapsed' && state.because === 'parent-lacks'
-                ? 'not offered while its milestone is off the project; offered again if it is restored'
+                ? 'not offered: its milestone was removed since; offered again if it is put back'
                 : state.state === 'lapsed'
                 ? 'no longer offered: it was answered another way, or changed since'
                 : 'waiting'

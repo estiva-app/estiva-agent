@@ -172,7 +172,16 @@ export const journalCommand: AgentCommand = {
       // A convert never changes the team (SPEC §6.15), so a project of another team could not take it.
       if (project.contentFolder !== about.team) throw new BadRequest(`${project.title} is in another team than ${about.label}, and making a To-do an issue keeps its team. Nothing was recorded.`)
       // One the project lists now (TYPES.md): settled before anything is written, so a wrong name records nothing.
-      const milestone = milestoneFlag !== undefined ? findMilestone(project, project.milestones ?? [], milestoneFlag) : undefined
+      // Its refusal is said in this command's words: nothing is recorded.
+      const named = () => {
+        try {
+          return findMilestone(project, project.milestones ?? [], milestoneFlag!)
+        } catch (e) {
+          if (e instanceof BadRequest) throw new BadRequest(e.message.replace(/Nothing was published\.$/, 'Nothing was recorded.'))
+          throw e
+        }
+      }
+      const milestone = milestoneFlag !== undefined ? named() : undefined
       place = { to: 'issue', project: project.addr, ...(milestone ? { milestone: milestone.id } : {}) }
       placeReads = placeLabel(place, project)
     } else if (suggest === 'new-project') {

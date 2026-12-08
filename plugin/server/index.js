@@ -31763,7 +31763,7 @@ async function suggestionsAbout(context2, files, projectOf) {
       ({ suggestion, state }) => {
         const place = todoPlaceOf(suggestion.answer);
         const suggests = place ? placeLabel(place, place.to === "issue" ? titles.get(place.project) : void 0) : "a change this version cannot name";
-        const reads2 = state.state === "accepted" ? `accepted by ${name(state.by)}, ${day(state.at)}` : state.state === "declined" ? `declined by ${name(state.by)}, ${day(state.at)}` : state.state === "lapsed" && state.because === "parent-lacks" ? "not offered while its milestone is off the project; offered again if it is restored" : state.state === "lapsed" ? "no longer offered: it was answered another way, or changed since" : "waiting";
+        const reads2 = state.state === "accepted" ? `accepted by ${name(state.by)}, ${day(state.at)}` : state.state === "declined" ? `declined by ${name(state.by)}, ${day(state.at)}` : state.state === "lapsed" && state.because === "parent-lacks" ? "not offered: its milestone was removed since; offered again if it is put back" : state.state === "lapsed" ? "no longer offered: it was answered another way, or changed since" : "waiting";
         return { suggests, reason: suggestion.reason, by: name(suggestion.by), state: reads2, at: new Date(suggestion.at).toISOString(), id: suggestion.id };
       }
     );
@@ -32839,7 +32839,15 @@ var journalCommand = {
       const project = placeFlag ? findProject(workspace.projects, placeFlag) : workspace.projects.find((p) => p.addr === about.project);
       if (!project) throw new BadRequest(`${about.label} is in no project, so --suggest issue needs --place: the project it would go to. Nothing was recorded.`);
       if (project.contentFolder !== about.team) throw new BadRequest(`${project.title} is in another team than ${about.label}, and making a To-do an issue keeps its team. Nothing was recorded.`);
-      const milestone = milestoneFlag !== void 0 ? findMilestone(project, project.milestones ?? [], milestoneFlag) : void 0;
+      const named = () => {
+        try {
+          return findMilestone(project, project.milestones ?? [], milestoneFlag);
+        } catch (e) {
+          if (e instanceof BadRequest) throw new BadRequest(e.message.replace(/Nothing was published\.$/, "Nothing was recorded."));
+          throw e;
+        }
+      };
+      const milestone = milestoneFlag !== void 0 ? named() : void 0;
       place = { to: "issue", project: project.addr, ...milestone ? { milestone: milestone.id } : {} };
       placeReads = placeLabel(place, project);
     } else if (suggest === "new-project") {

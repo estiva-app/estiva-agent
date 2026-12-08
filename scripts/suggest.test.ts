@@ -208,7 +208,7 @@ function change(by: string, todo: SignedEvent, field: string, value: string, ans
 
   const before = mine(published).length
   const missing = await run(context, 'journal', [], todoFlags({ title: 'Nowhere', suggest: 'issue', milestone: 'Polish', reason: REASON }))
-  check('a milestone the project does not list is refused with the ones it has, and nothing is recorded', !missing.ok && /Build/.test(missing.message) && mine(published).length === before, missing.ok ? 'written' : missing.message)
+  check('a milestone the project does not list is refused with the ones it has, and nothing is recorded', !missing.ok && /Build/.test(missing.message) && /Nothing was recorded\.$/.test(missing.message) && mine(published).length === before, missing.ok ? 'written' : missing.message)
   const later = await run(context, 'journal', [], todoFlags({ title: 'Later with a milestone', suggest: 'later', milestone: '1', reason: REASON }))
   check('--milestone with anything but --suggest issue is refused, nothing recorded', !later.ok && /--suggest issue/.test(later.message) && mine(published).length === before, later.ok ? 'written' : later.message)
 
@@ -219,7 +219,7 @@ function change(by: string, todo: SignedEvent, field: string, value: string, ans
   // The milestone is removed: the suggestion is no longer offered while it is off the list.
   events.push(signed(QA1, 1851, [['a', addressOf(project)], ['O', PROJECT_ID], ['K', 'osnova.project'], ['h', FOLDER], ['field', 'milestones:m-ship'], ['value', 'false'], ['prev', events.at(-1)!.id]]))
   const removed = todosOf(await run(context, 'show', ['Launch plan'])).find((todo) => todo.title === 'Into Ship')?.suggestions?.[0]
-  check('once its milestone is removed, the suggestion is not offered while it is off the list, and says it comes back', /^not offered while its milestone is off the project; offered again if it is restored$/.test(String(removed?.state)) && removed?.suggests === 'Add to Launch plan, into a milestone removed since', JSON.stringify(removed))
+  check('once its milestone is removed, the suggestion is not offered while it is off the list, and says it comes back', /^not offered: its milestone was removed since; offered again if it is put back$/.test(String(removed?.state)) && removed?.suggests === 'Add to Launch plan, into a milestone removed since', JSON.stringify(removed))
 }
 
 // SCO-4: a To-do a person kept for Later stays among the project's To-dos, marked kept; one kept and then done leaves them.
