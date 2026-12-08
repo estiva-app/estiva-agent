@@ -2101,13 +2101,13 @@ async function oneFile(context: AgentContext, query: QueryFn, reference: string)
   const [first, moved] = await Promise.all([read(scope), movedIn])
   let state = first
   // A change that put an issue in the project names the issue it moved. A To-do turned into an issue gets its project
-  // from the convert's change, whose `a` is the To-do's form and whose `O` is the file's id (SPEC §6.15): it is read as
-  // the issue form that id has now, as `issues` reads it (AGE-23).
+  // from the convert's change, whose `a` is the To-do's form (SPEC §6.15): it is read as the issue form that file's id
+  // has now, as `issues` reads it (AGE-23). The id is the one in the change's `a`, the one the fold counts it on.
   const issueFormsOf = (id: string) => roots.flatMap((root) => (root.kind === KIND.ISSUE && tag(root, 'd') === id ? [addressOf(root)] : []))
   const movedIssues = moved.flatMap((change) => {
     const target = tag(change, 'a')
-    if (target?.startsWith(`${KIND.ISSUE}:`)) return [target]
-    const id = tag(change, 'O')
+    if (!target || target.startsWith(`${KIND.ISSUE}:`)) return target ? [target] : []
+    const id = fileIdOfReference(target)
     return id ? issueFormsOf(id) : []
   })
   const late = [...new Set(movedIssues)].filter((addr) => !scope.includes(addr))

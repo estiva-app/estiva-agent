@@ -34216,8 +34216,8 @@ async function oneFile(context2, query, reference) {
   const issueFormsOf = (id) => roots.flatMap((root) => root.kind === KIND2.ISSUE && tag3(root, "d") === id ? [addressOf4(root)] : []);
   const movedIssues = moved.flatMap((change2) => {
     const target = tag3(change2, "a");
-    if (target?.startsWith(`${KIND2.ISSUE}:`)) return [target];
-    const id = tag3(change2, "O");
+    if (!target || target.startsWith(`${KIND2.ISSUE}:`)) return target ? [target] : [];
+    const id = fileIdOfReference(target);
     return id ? issueFormsOf(id) : [];
   });
   const late = [...new Set(movedIssues)].filter((addr2) => !scope.includes(addr2));
