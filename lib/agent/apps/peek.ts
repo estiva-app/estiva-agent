@@ -51,7 +51,7 @@ import {
   type ForeignObject,
   type ProjectionCache
 } from '@estiva-app/interop'
-import { buildAddMember, KIND } from '@estiva-app/protocol'
+import { buildAddMember, KIND, RELAY_BUSY_MESSAGE } from '@estiva-app/protocol'
 import { KIND_CHANGE } from '@estiva-app/conversation'
 import { actOnFile, archiveOfFile, loadQuery, pointerOf, published, refuseIfArchived, relayQuery } from '../act-on-file'
 import { BadRequest, flagValue, type AgentApp, type AgentContext } from '../cli'
@@ -798,12 +798,27 @@ const teamName = (team: FolderSummary): string => team.name ?? team.id
  */
 async function publishTeamChange(context: AgentContext, event: { id: string }, what: string, team: FolderSummary): Promise<void> {
   const result = await context.relay.publish(event as never)
-  if (!result.ok && /^restricted: not-member:/.test(result.reason ?? '')) {
+  if (!result.ok && result.reason !== RELAY_BUSY_MESSAGE && ((/^restricted: not-member:/.test(result.reason ?? '')) || (await personIsOut(context, team)))) {
     throw new BadRequest(
       `The relay refused ${what}: the person this agent works for is not in ${teamName(team)}, so it may not change it there (${result.reason}).`,
     )
   }
   published(result, what)
+}
+
+/**
+ * Whether the team's roster (its `kind:39002`) leaves out the person this key
+ * works for. The relay words each refusal its own way ("only members can add
+ * people", "actor not authorized for name … changes"), so after one the roster
+ * says whether the cause is the person being out of the team. Unknown (no
+ * attested person, no roster read) is not "out": the relay's words stand.
+ */
+async function personIsOut(context: AgentContext, team: FolderSummary): Promise<boolean> {
+  const person = context.owner?.()
+  if (!person) return false
+  const [roster] = await context.relay.queryAll([{ kinds: [39002], '#d': [team.id], limit: 1 }] as never).catch(() => [])
+  if (!roster) return false
+  return !(roster as { tags: string[][] }).tags.some((t) => t[0] === 'p' && t[1] === person)
 }
 
 /**

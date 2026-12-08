@@ -589,8 +589,8 @@ naming a topic the team itself lists, with the `space` role or without it
 (interop's `planMarkSpace`). The relay lets a person's own agent make each
 change wherever its person may (CLAU-1, record
 a-persons-agent-is-with-them-wherever-they-are-and-is-never-a-member-beside-them),
-so no agent is listed in a team to do it. Its `not-member` refusal is said as
-"the person this agent works for is not in <team>"; any other in the relay's
+so no agent is listed in a team to do it. A refusal is said as
+"the person this agent works for is not in <team>" when the relay says `not-member` or the team's roster (39002) leaves that person out, with the relay's words after it; any other in the relay's
 words. A team is named by its whole name (any case), among the teams at the
 top of Peek's tree, or by its exact id; part of a name is refused with the
 teams that hold it, since an add cannot be taken back by any app yet.
