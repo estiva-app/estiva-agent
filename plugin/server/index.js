@@ -23206,7 +23206,7 @@ import { dirname, join as join2 } from "node:path";
 var plugin_default = {
   name: "estiva",
   description: "Read and act on the Estiva workspace \u2014 Ship issues and Peek topics \u2014 as your own service identity.",
-  version: "0.58.0",
+  version: "0.58.1",
   author: {
     name: "Estiva",
     url: "https://github.com/estiva-app"
@@ -35791,12 +35791,22 @@ async function findTeam(context2, reference, query = loadQuery(context2)) {
 var teamName = (team) => team.name ?? team.id;
 async function publishTeamChange(context2, event, what, team) {
   const result = await context2.relay.publish(event);
-  if (!result.ok && /^restricted: not-member:/.test(result.reason ?? "")) {
+  if (!result.ok && result.reason !== RELAY_BUSY_MESSAGE && (/^restricted: not-member:/.test(result.reason ?? "") || await personIsOut(context2, team))) {
     throw new BadRequest(
       `The relay refused ${what}: the person this agent works for is not in ${teamName(team)}, so it may not change it there (${result.reason}).`
     );
   }
   published(result, what);
+}
+async function personIsOut(context2, team) {
+  const person = context2.owner?.();
+  if (!person) return false;
+  const read = (filter) => context2.relay.queryAll([filter]).catch(() => []);
+  const [meta2] = await read({ kinds: [KIND_CHANNEL_METADATA], "#d": [team.id], limit: 1 });
+  if (!meta2) return false;
+  const [roster] = await read({ kinds: [39002], "#d": [team.id], authors: [meta2.pubkey], limit: 1 });
+  if (!roster) return false;
+  return !roster.tags.some((t) => t[0] === "p" && t[1] === person);
 }
 function markSpaceCommand(space) {
   const name = space ? "mark-space" : "unmark-space";

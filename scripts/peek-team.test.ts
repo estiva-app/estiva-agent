@@ -23,6 +23,7 @@ const SELF = 'a'.repeat(64)
 const RELAY_KEY = 'b'.repeat(64)
 const QA2 = 'c'.repeat(64)
 const OUTSIDER = 'd'.repeat(64)
+const MIKY = 'e'.repeat(64)
 const HQ = '11111111-2222-3333-4444-555555555555'
 const OTHER = '66666666-7777-8888-9999-000000000000'
 const PROJECT_TALK = '12121212-3434-5656-7878-909090909090'
@@ -180,6 +181,25 @@ for (const [name, positional, flags] of [
   const { context } = relay('restricted: not-owner: only owners and admins rename a team')
   const refusal = await run('rename-team', context, ['HQ'], { name: 'Headquarters' })
   check("any other refusal is said in the relay's words", /The relay refused renaming HQ: restricted: not-owner/.test(refusal), refusal)
+}
+// A roster someone other than the team's signer wrote says nothing about who is in it.
+{
+  const forged = event(39002, [['d', HQ], ['p', QA2]], '', OUTSIDER)
+  const { context } = relay('invalid: only members can add people in this channel', [...WORKSPACE, event(39002, [['d', HQ], ['p', MIKY]], '', RELAY_KEY), forged])
+  ;(context as { owner?: () => string }).owner = () => MIKY
+  const refusal = await run('add-member', context, ['HQ', QA2])
+  check("a roster another key signed does not make the line say the person is out", !/the person this agent works for/.test(refusal), refusal)
+}
+
+// The relay words add and rename refusals its own way; the roster says whether the person is out.
+for (const [label, roster, out] of [
+  ['the person is not on the roster', [['d', HQ], ['p', QA2]], true],
+  ['the person is on the roster', [['d', HQ], ['p', MIKY]], false],
+] as const) {
+  const { context } = relay('invalid: only members can add people in this channel', [...WORKSPACE, event(39002, roster.map((t) => [...t]), '', RELAY_KEY)])
+  ;(context as { owner?: () => string }).owner = () => MIKY
+  const refusal = await run('add-member', context, ['HQ', QA2])
+  check(`a refusal in the relay's own words, when ${label}, ${out ? 'says' : 'does not say'} the person is not in the team`, /the person this agent works for is not in HQ/.test(refusal) === out && /only members can add people/.test(refusal), refusal)
 }
 {
   const { context } = relay('restricted: agent-not-member: an agent is never listed in a team')
