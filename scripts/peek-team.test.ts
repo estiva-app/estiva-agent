@@ -48,8 +48,7 @@ const WORKSPACE = [
 ]
 
 /** A relay over the workspace, recording what is published; `refuse` answers a publish as buzz would. */
-function relay(refuse?: string) {
-  const events = WORKSPACE
+function relay(refuse?: string, events: SignedEvent[] = WORKSPACE) {
   const published: SignedEvent[] = []
   const values = (e: SignedEvent, name: string) => e.tags.filter((t) => t[0] === name).map((t) => t[1])
   const matches = (e: SignedEvent, filter: Record<string, unknown>) =>
@@ -133,6 +132,16 @@ async function run(name: string, context: AgentContext, positional: string[], fl
   const { context, published } = relay()
   const refusal = await run('mark-space', context, ['HQ', 'Elsewhere'])
   check('mark-space refuses a topic another team lists, publishing nothing', published.length === 0 && /^No topic matches "Elsewhere"/.test(refusal), refusal)
+}
+
+// A topic a team nested inside this one lists is not this team's to mark.
+{
+  const nested = WORKSPACE.map((e) =>
+    e.kind === 30890 && tag(e, 'd') === HQ ? { ...e, tags: [...e.tags, ['a', `39000:${RELAY_KEY}:${OTHER}`]] } : e,
+  )
+  const { context, published } = relay(undefined, nested)
+  const refusal = await run('mark-space', context, ['HQ', 'Elsewhere'])
+  check('mark-space refuses a topic only a nested team lists, publishing nothing', published.length === 0 && /^No topic matches "Elsewhere"/.test(refusal), refusal)
 }
 
 // A team is found by its whole name only, at the top of Peek's tree; beyond it, by its exact id.
