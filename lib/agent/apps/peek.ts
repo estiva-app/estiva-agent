@@ -765,17 +765,27 @@ export const peekApp: AgentApp = {
 }
 
 /**
- * The team a command names: by name or id among the ones Peek draws at the top
- * of its tree, or by its exact id among every team (an archived one, or one the
- * tree lists inside another). Never by name beyond the tree: a Ship project's
- * conversation is a `kind:39000` too, and a name that misses every team must
- * not land on one.
+ * The team a change names: its whole name, among the ones Peek draws at the top
+ * of its tree, or its exact id among every team (an archived one, or one the
+ * tree lists inside another). Never part of a name: an add cannot be taken back
+ * by any app today, so "Ops" must not add someone to "DevOps". Never a name
+ * beyond the tree: a Ship project's conversation is a `kind:39000` too.
  */
 async function findTeam(context: AgentContext, reference: string, query = loadQuery(context)): Promise<FolderSummary> {
   const all = await listFolders(query, { recordChannels: false })
   const top = topLevelFolders(all)
-  const byId = all.find((folder) => folder.id === reference.trim())
-  return byId && 'none' in resolveMaybe(top, reference, TEAM_BY) ? byId : findFolder(top, reference)
+  const wanted = reference.trim()
+  const byId = all.find((folder) => folder.id === wanted)
+  if (byId) return byId
+  const named = top.filter((folder) => (folder.name ?? '').trim().toLowerCase() === wanted.toLowerCase())
+  if (named.length === 1) return named[0]
+  const candidates = named.length ? named : top.filter((folder) => (folder.name ?? '').toLowerCase().includes(wanted.toLowerCase()))
+  const list = candidates.slice(0, 8).map((folder) => TEAM_BY.label(folder)).join('; ')
+  throw new BadRequest(
+    named.length
+      ? `Two or more teams are named "${wanted}": ${list}. Pass the id. Nothing was published.`
+      : `No team is named "${wanted}"${list ? `; teams whose name holds it: ${list}` : ''}. Pass a team's whole name or its id. Nothing was published.`,
+  )
 }
 
 const teamName = (team: FolderSummary): string => team.name ?? team.id

@@ -135,11 +135,21 @@ async function run(name: string, context: AgentContext, positional: string[], fl
   check('mark-space refuses a topic another team lists, publishing nothing', published.length === 0 && /^No topic matches "Elsewhere"/.test(refusal), refusal)
 }
 
-// A team is found by name only at the top of Peek's tree; beyond it, by its exact id.
+// A team is found by its whole name only, at the top of Peek's tree; beyond it, by its exact id.
+{
+  const { context, published } = relay()
+  const refusal = await run('add-member', context, ['Oth', QA2])
+  check('add-member never adds to a team whose name only holds the words', published.length === 0 && /^No team is named "Oth"; teams whose name holds it: Other/.test(refusal), refusal)
+}
+{
+  const { context, published } = relay()
+  const refusal = await run('add-member', context, ['hq', QA2])
+  check("a team's whole name matches in any case", refusal === '' && tag(published[0], 'h') === HQ, refusal)
+}
 {
   const { context, published } = relay()
   const refusal = await run('rename-team', context, ['Project talk'], { name: 'X' })
-  check("rename-team never lands on a project's conversation by name", published.length === 0 && /^No team matches/.test(refusal), refusal)
+  check("rename-team never lands on a project's conversation by name", published.length === 0 && /^No team is named "Project talk"\. /.test(refusal), refusal)
 }
 {
   const { context, published } = relay()

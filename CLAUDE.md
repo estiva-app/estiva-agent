@@ -591,7 +591,9 @@ change wherever its person may (CLAU-1, record
 a-persons-agent-is-with-them-wherever-they-are-and-is-never-a-member-beside-them),
 so no agent is listed in a team to do it. Its `not-member` refusal is said as
 "the person this agent works for is not in <team>"; any other in the relay's
-words. A team is found at the top of Peek's tree first, then among every team.
+words. A team is named by its whole name (any case), among the teams at the
+top of Peek's tree, or by its exact id; part of a name is refused with the
+teams that hold it, since an add cannot be taken back by any app yet.
 Adding and renaming need the credential's grant of 9000 and 9002 in Estiva ID
 (CLAU-2); without it the command is refused before anything connects.
 There is no command to remove someone from a team or delete one: the

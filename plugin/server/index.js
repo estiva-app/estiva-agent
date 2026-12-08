@@ -35777,8 +35777,16 @@ var peekApp = {
 async function findTeam(context2, reference, query = loadQuery(context2)) {
   const all = await listFolders(query, { recordChannels: false });
   const top = topLevelFolders(all);
-  const byId2 = all.find((folder) => folder.id === reference.trim());
-  return byId2 && "none" in resolveMaybe(top, reference, TEAM_BY) ? byId2 : findFolder2(top, reference);
+  const wanted = reference.trim();
+  const byId2 = all.find((folder) => folder.id === wanted);
+  if (byId2) return byId2;
+  const named = top.filter((folder) => (folder.name ?? "").trim().toLowerCase() === wanted.toLowerCase());
+  if (named.length === 1) return named[0];
+  const candidates = named.length ? named : top.filter((folder) => (folder.name ?? "").toLowerCase().includes(wanted.toLowerCase()));
+  const list = candidates.slice(0, 8).map((folder) => TEAM_BY.label(folder)).join("; ");
+  throw new BadRequest(
+    named.length ? `Two or more teams are named "${wanted}": ${list}. Pass the id. Nothing was published.` : `No team is named "${wanted}"${list ? `; teams whose name holds it: ${list}` : ""}. Pass a team's whole name or its id. Nothing was published.`
+  );
 }
 var teamName = (team) => team.name ?? team.id;
 async function publishTeamChange(context2, event, what, team) {
