@@ -40,6 +40,8 @@ import {
   KIND_BARE_FILE,
   KIND_CHANNEL_METADATA,
   listFolders,
+  planMarkSpace,
+  planRenameFolder,
   resolveActingManifest,
   resolveFolderContents,
   topLevelFolders,
@@ -49,13 +51,13 @@ import {
   type ForeignObject,
   type ProjectionCache
 } from '@estiva-app/interop'
-import { KIND } from '@estiva-app/protocol'
+import { buildAddMember, KIND } from '@estiva-app/protocol'
 import { KIND_CHANGE } from '@estiva-app/conversation'
 import { actOnFile, archiveOfFile, loadQuery, pointerOf, published, refuseIfArchived, relayQuery } from '../act-on-file'
 import { BadRequest, flagValue, type AgentApp, type AgentContext } from '../cli'
 import { edited, findMessage, findThread, publishEdit, readConversation, replyToOf } from '../conversation'
 import { fileLinkOf } from '../links'
-import { askedToMention, withMentions } from '../mentions'
+import { askedToMention, mentionedKeys, relayMembers, withMentions } from '../mentions'
 import { profilesOf, type Directory } from '../profiles'
 import { resolveMaybe, resolveOne, type Resolvable } from '../resolve'
 import { summaryAction, summaryRoute, summaryText, summaryWarning } from '../summary'
@@ -297,13 +299,15 @@ const TOPIC_BY: Resolvable<Topic> = {
 
 /** A Folder by name or id, among the ones Peek draws. */
 function findFolder(folders: FolderSummary[], reference: string): FolderSummary {
-  return resolveOne(folders, reference, {
-    noun: 'team',
-    exact: (folder) => [folder.id, folder.name ?? ''],
-    text: (folder) => folder.name ?? '',
-    label: (folder) => `${folder.name ?? 'unnamed'} (${folder.id.slice(0, 8)}…)`,
-    hint: 'Pass a team name or id.',
-  })
+  return resolveOne(folders, reference, TEAM_BY)
+}
+
+const TEAM_BY: Resolvable<FolderSummary> = {
+  noun: 'team',
+  exact: (folder) => [folder.id, folder.name ?? ''],
+  text: (folder) => folder.name ?? '',
+  label: (folder) => `${folder.name ?? 'unnamed'} (${folder.id.slice(0, 8)}…)`,
+  hint: 'Pass a team name or id.',
 }
 
 /**
@@ -708,5 +712,108 @@ export const peekApp: AgentApp = {
         }
       },
     },
+    /*
+      Changing a team (CLAU-3): the events Peek's own controls write, signed by
+      this key. The relay lets a person's own agent make a change wherever its
+      person may (CLAU-1), so whether it is allowed is the relay's answer, said
+      back in its words.
+      why: https://github.com/estiva-app/estiva-docs/blob/main/decisions/a-persons-agent-is-with-them-wherever-they-are-and-is-never-a-member-beside-them.md
+    */
+    {
+      name: 'add-member',
+      signs: [KIND.NIP29_PUT_USER],
+      summary: 'add someone to a team',
+      usage: 'add-member <team> <person: key, npub or handle>',
+      async run(context, args) {
+        const [teamRef, personRef] = args.positional
+        if (!teamRef || !personRef) throw new BadRequest('add-member needs a team (its name or id) and a person (a key, an npub or a handle).')
+        const team = await findTeam(context, teamRef)
+        const [person, ...more] = await mentionedKeys(personRef, { relayUrl: context.relayUrl, members: () => relayMembers(context) })
+        if (more.length) throw new BadRequest('add-member adds one person at a time.')
+        const event = await context.signer.sign(
+          buildAddMember(context.signer.pubkey, Date.now(), { channelUuid: team.id, targetPubkey: person }),
+        )
+        await publishTeamChange(context, event, `adding ${personRef} to ${teamName(team)}`, team)
+        return { added: { person: personRef, key: person, team: teamName(team) }, eventId: event.id }
+      },
+    },
+    {
+      name: 'rename-team',
+      signs: [KIND.NIP29_EDIT_METADATA],
+      summary: 'rename a team',
+      usage: 'rename-team <team> --name "..."',
+      async run(context, args) {
+        const teamRef = args.positional[0]
+        if (!teamRef) throw new BadRequest('rename-team needs a team: its name or id.')
+        const name = flagValue(args, 'name')?.trim()
+        if (!name) throw new BadRequest('rename-team needs --name.')
+        const team = await findTeam(context, teamRef)
+        const [unsigned, ...stray] = planRenameFolder(context.signer.pubkey, Date.now(), { folder: team.id, name })
+        if (!unsigned || stray.length || unsigned.kind !== KIND.NIP29_EDIT_METADATA) {
+          throw new BadRequest('Renaming this team would write something other than a rename. Nothing was published.')
+        }
+        const event = await context.signer.sign(unsigned)
+        await publishTeamChange(context, event, `renaming ${teamName(team)}`, team)
+        return { renamed: { team: team.id, from: team.name ?? '', to: name }, eventId: event.id }
+      },
+    },
+    markSpaceCommand(true),
+    markSpaceCommand(false),
   ],
+}
+
+/**
+ * The team a command names: among the ones Peek draws at the top of its tree
+ * first, so a name another listing shares does not make it ambiguous, then
+ * among every team, as `topics --folder` finds one (an archived team, or one
+ * the tree lists inside another).
+ */
+async function findTeam(context: AgentContext, reference: string): Promise<FolderSummary> {
+  const all = await listFolders(loadQuery(context), { recordChannels: false })
+  const top = topLevelFolders(all)
+  return 'none' in resolveMaybe(top, reference, TEAM_BY) ? findFolder(all, reference) : findFolder(top, reference)
+}
+
+const teamName = (team: FolderSummary): string => team.name ?? team.id
+
+/**
+ * Publish a change to a team. The relay asks whether the person this key works
+ * for may make it (CLAU-1), so a `not-member` refusal is about that person, and
+ * is said so: "only the team's members …" alone reads as if this key should
+ * have been listed, which no agent is any more.
+ */
+async function publishTeamChange(context: AgentContext, event: { id: string }, what: string, team: FolderSummary): Promise<void> {
+  const result = await context.relay.publish(event as never)
+  if (!result.ok && /\bnot-member\b/.test(result.reason ?? '')) {
+    throw new BadRequest(`The relay refused ${what}: the person this agent works for is not in ${teamName(team)}, so it may not change it there.`)
+  }
+  published(result, what)
+}
+
+/**
+ * Mark a topic one of a team's spaces, or take the mark off: one `kind:1852
+ * add` naming it, with the `space` role or without it (SPEC §3.3), as Peek's
+ * own control writes it. Only a topic the team itself lists can be a space.
+ * why: https://github.com/estiva-app/estiva-docs/blob/main/decisions/a-space-is-the-teams-own-mark-on-a-topic-it-lists.md
+ */
+function markSpaceCommand(space: boolean): AgentApp['commands'][number] {
+  const name = space ? 'mark-space' : 'unmark-space'
+  return {
+    name,
+    signs: [KIND.FOLDER_COMMAND],
+    summary: space ? "mark a topic one of a team's spaces" : "take a topic out of a team's spaces",
+    usage: `${name} <team> <topic>`,
+    async run(context, args) {
+      const [teamRef, topicRef] = args.positional
+      if (!teamRef || !topicRef) throw new BadRequest(`${name} needs a team (its name or id) and a topic it lists (its title or id).`)
+      const query = loadQuery(context)
+      const team = await findTeam(context, teamRef)
+      const listed = (await loadTopics(context, createProjectionCache(), team.id, false, query)).filter((topic) => topic.folder.id === team.id)
+      if (!listed.length) throw new BadRequest(`${teamName(team)} lists no topic, so it has none to ${space ? 'mark' : 'unmark'}.`)
+      const topic = findTopic(listed, topicRef)
+      const event = await context.signer.sign(planMarkSpace(context.signer.pubkey, Date.now(), { team: team.id, address: topic.address, space }))
+      await publishTeamChange(context, event, `${space ? 'marking' : 'unmarking'} ${topic.title} in ${teamName(team)}`, team)
+      return { [space ? 'marked' : 'unmarked']: { topic: topic.title, team: teamName(team) }, eventId: event.id }
+    },
+  }
 }

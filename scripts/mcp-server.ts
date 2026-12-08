@@ -146,6 +146,10 @@ const TOOL_COMMANDS: Record<string, { app: AgentApp; command: string }> = {
   peek_say: { app: peekApp, command: 'say' },
   peek_create_topic: { app: peekApp, command: 'create-topic' },
   peek_edit_topic: { app: peekApp, command: 'edit-topic' },
+  peek_add_member: { app: peekApp, command: 'add-member' },
+  peek_rename_team: { app: peekApp, command: 'rename-team' },
+  // Marking and unmarking sign the same kind, so one names it for both.
+  peek_mark_space: { app: peekApp, command: 'mark-space' },
   file_summarize: { app: fileApp, command: 'summarize' },
   file_create: { app: fileApp, command: 'create' },
   file_describe: { app: fileApp, command: 'describe' },
@@ -829,6 +833,52 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
       },
     },
     {
+      name: 'peek_add_member',
+      description:
+        'Add one person to a Peek team, as its Members dialog does, signed as you. The relay allows it wherever the person you work for may add someone, and refuses it in a team they are not in. ' +
+        PEEK_WRITE_NOTE,
+      inputSchema: {
+        type: 'object',
+        properties: {
+          team: { type: 'string', description: 'The team, by name or id.' },
+          person: { type: 'string', description: "The person to add: a hex key, an npub, or a handle on the workspace's domain (`qa-2`). Never a display name." },
+        },
+        required: ['team', 'person'],
+        additionalProperties: false,
+      },
+    },
+    {
+      name: 'peek_rename_team',
+      description:
+        "Rename a Peek team, signed as you. The relay allows it wherever the person you work for may rename that team. " +
+        PEEK_WRITE_NOTE,
+      inputSchema: {
+        type: 'object',
+        properties: {
+          team: { type: 'string', description: 'The team, by name or id.' },
+          name: { type: 'string', description: 'Its new name.' },
+        },
+        required: ['team', 'name'],
+        additionalProperties: false,
+      },
+    },
+    {
+      name: 'peek_mark_space',
+      description:
+        "Mark a topic one of a team's spaces, or take the mark off (`space: false`), signed as you. Only a topic the team lists can be one of its spaces. The relay allows it wherever the person you work for is in the team. " +
+        PEEK_WRITE_NOTE,
+      inputSchema: {
+        type: 'object',
+        properties: {
+          team: { type: 'string', description: 'The team, by name or id.' },
+          topic: { type: 'string', description: 'A topic the team lists: its title or part of one, or its id from `peek_list_topics`.' },
+          space: { type: 'boolean', description: 'true (the default) marks it a space; false takes the mark off.' },
+        },
+        required: ['team', 'topic'],
+        additionalProperties: false,
+      },
+    },
+    {
       name: 'file_summarize',
       description:
         "Change any file's summary by its address or link, whichever app it belongs to. For an issue, a project or a topic, the tools named for them do the same by title.",
@@ -1039,6 +1089,12 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
       case 'peek_edit_topic':
         // Not `flagsFrom`, which drops an empty string — and an empty summary is how one is cleared.
         return await dispatch(command('edit-topic', peekApp), args(typeof input.summary === 'string' ? { summary: input.summary } : {}, [str(input.topic)]))
+      case 'peek_add_member':
+        return await dispatch(command('add-member', peekApp), args({}, [str(input.team), str(input.person)]))
+      case 'peek_rename_team':
+        return await dispatch(command('rename-team', peekApp), args(flagsFrom(input, ['name']), [str(input.team)]))
+      case 'peek_mark_space':
+        return await dispatch(command(input.space === false ? 'unmark-space' : 'mark-space', peekApp), args({}, [str(input.team), str(input.topic)]))
       case 'file_summarize':
         return await dispatch(command('summarize', fileApp), args(typeof input.summary === 'string' ? { summary: input.summary } : {}, [str(input.address)]))
       case 'file_show':
