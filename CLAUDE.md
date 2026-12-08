@@ -572,7 +572,32 @@ npx tsx scripts/agent.ts peek edit "Planning and sequencing" <conversation> --me
 npx tsx scripts/agent.ts peek say "Planning and sequencing" --body "..."
 npx tsx scripts/agent.ts peek create-topic --folder "Estiva HQ" --title "..." --summary "..."
 npx tsx scripts/agent.ts peek edit-topic "Planning and sequencing" --summary "..."
+npx tsx scripts/agent.ts peek add-member "Estiva HQ" qa-2
+npx tsx scripts/agent.ts peek rename-team "Estiva HQ" --name "..."
+npx tsx scripts/agent.ts peek mark-space "Estiva HQ" "Planning and sequencing"
+npx tsx scripts/agent.ts peek unmark-space "Estiva HQ" "Planning and sequencing"
 ```
+
+**Changing a team** (CLAU-3; MCP `peek_add_member`, `peek_rename_team`,
+`peek_mark_space` with `space: false` to unmark): the events Peek's own
+controls write, signed by this key, so the team's history says Claude did
+it. `add-member` is a `kind:9000` with the team's `h` and the person's `p`
+(a key, an npub or a handle, never a display name; one at a time, no role),
+`rename-team` a `kind:9002` carrying only `name` (interop's
+`planRenameFolder`), and `mark-space`/`unmark-space` one `kind:1852 add`
+naming a topic the team itself lists, with the `space` role or without it
+(interop's `planMarkSpace`). The relay lets a person's own agent make each
+change wherever its person may (CLAU-1, record
+a-persons-agent-is-with-them-wherever-they-are-and-is-never-a-member-beside-them),
+so no agent is listed in a team to do it. Its `not-member` refusal is said as
+"the person this agent works for is not in <team>"; any other in the relay's
+words. A team is named by its whole name (any case), among the teams at the
+top of Peek's tree, or by its exact id; part of a name is refused with the
+teams that hold it, since an add cannot be taken back by any app yet.
+Adding and renaming need the credential's grant of 9000 and 9002 in Estiva ID
+(CLAU-2); without it the command is refused before anything connects.
+There is no command to remove someone from a team or delete one: the
+credential is not granted either.
 
 **A Peek topic is a file** — a bare `kind:30840` listed by a Folder in Peek's
 tree — and its conversation is NIP-22 `kind:1111` comments on that file
