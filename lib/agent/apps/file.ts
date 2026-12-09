@@ -57,7 +57,7 @@ import { BadRequest, flagValue, refuseUnsignable, type AgentApp, type AgentConte
 import { edited, findThread, readConversation, replyToOf, type Conversation } from '../conversation'
 import { descriptionText, formatName } from '../descriptions'
 import { fileLinkOf, fileOfLink, isLink, printedLinks } from '../links'
-import { askedToMention, fileText, mentionedKeys, NO_MENTIONS, planMentionAdds, publishMentionAdds, relayMembers, withMentions } from '../mentions'
+import { askedToMentionInText, fileText, mentionedKeys, NO_MENTIONS, planMentionAdds, publishMentionAdds, relayMembers, withMentions } from '../mentions'
 import { profilesOf } from '../profiles'
 import { resolveOne } from '../resolve'
 import { addToInitiativeCommand, initiativesCommand, printedInitiatives } from './initiatives'
@@ -388,7 +388,7 @@ export const fileApp: AgentApp = {
         if (flagValue(args, 'mention') !== undefined && description === undefined) {
           throw new BadRequest('--mention goes with --description: it names the people the new text mentions. Nothing was published.')
         }
-        const asked = await askedToMention(context, flagValue(args, 'mention'))
+        const asked = await askedToMentionInText(context, flagValue(args, 'mention'))
 
         const query = relayQuery(context)
         // The Folders' own records: `listFolders` also reads every listed file's change history, ~100 s on production (e0e3e907).
@@ -537,7 +537,7 @@ export const fileApp: AgentApp = {
         if (!version) throw new BadRequest('describe needs --version, as `file show` printed it, so a change saved since you read the text is not overwritten.')
         const text = flagValue(args, 'description')
         if (text === undefined) throw new BadRequest('describe needs --description: the whole text, as `file show` printed it, with your change.')
-        const asked = await askedToMention(context, flagValue(args, 'mention'))
+        const asked = await askedToMentionInText(context, flagValue(args, 'mention'))
 
         // Read again now, just before writing: the version is checked against the text as it stands.
         const cache = createProjectionCache()

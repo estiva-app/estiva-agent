@@ -23206,7 +23206,7 @@ import { dirname, join as join2 } from "node:path";
 var plugin_default = {
   name: "estiva",
   description: "Read and act on the Estiva workspace \u2014 Ship issues and Peek topics \u2014 as your own service identity.",
-  version: "0.59.0",
+  version: "0.59.1",
   author: {
     name: "Estiva",
     url: "https://github.com/estiva-app"
@@ -31051,7 +31051,9 @@ async function mentionedKeys(value, workspace) {
     if (!keys.has(key)) keys.set(key, name);
   }
   const members2 = await workspace.members();
-  const outsider = [...keys].find(([key]) => members2.length > 0 && !members2.includes(key));
+  const outside = [...keys.keys()].filter((key) => members2.length > 0 && !members2.includes(key));
+  const personOf2 = outside.length && workspace.personOf ? await workspace.personOf(outside) : null;
+  const outsider = [...keys].find(([key]) => outside.includes(key) && !members2.includes(personOf2?.(key) ?? ""));
   if (outsider) throw new BadRequest(`${outsider[1]} is not a member of this workspace. Nothing was published.`);
   return [...keys.keys()];
 }
@@ -31124,7 +31126,10 @@ function mentionAdds(writer, args2) {
   };
 }
 async function personOfNamed(context2, texts) {
-  const keys = [...new Set(texts.flatMap((text2) => text2 ? [...peopleNamedInText(text2)] : []))];
+  return personOfKeys(context2, texts.flatMap((text2) => text2 ? [...peopleNamedInText(text2)] : []));
+}
+async function personOfKeys(context2, named) {
+  const keys = [...new Set(named)];
   if (keys.length === 0) return (key) => key;
   const events = await context2.relay.queryAll([{ kinds: [0], authors: keys }]).catch((error2) => {
     throw new Error(`Could not read whom the people this text names stand for (${error2.message}). Nothing was published; try again in a moment.`);
@@ -31168,6 +31173,9 @@ async function publishMentionAdds(context2, plan, saved) {
 }
 async function askedToMention(context2, value) {
   return value === void 0 ? [] : mentionedKeys(value, { relayUrl: context2.relayUrl, members: () => relayMembers(context2) });
+}
+async function askedToMentionInText(context2, value) {
+  return value === void 0 ? [] : mentionedKeys(value, { relayUrl: context2.relayUrl, members: () => relayMembers(context2), personOf: (keys) => personOfKeys(context2, keys) });
 }
 
 // lib/agent/profiles.ts
@@ -32293,7 +32301,7 @@ var fileApp = {
         if (flagValue(args2, "mention") !== void 0 && description === void 0) {
           throw new BadRequest("--mention goes with --description: it names the people the new text mentions. Nothing was published.");
         }
-        const asked = await askedToMention(context2, flagValue(args2, "mention"));
+        const asked = await askedToMentionInText(context2, flagValue(args2, "mention"));
         const query = relayQuery(context2);
         const folder = findFolder(await listFolderRecords(query), folderRef);
         if (!folder.hasState) throw new BadRequest(`${folder.name ?? folder.id} is not a team that lists files, so nothing can be started in it. Nothing was published.`);
@@ -32430,7 +32438,7 @@ var fileApp = {
         if (!version2) throw new BadRequest("describe needs --version, as `file show` printed it, so a change saved since you read the text is not overwritten.");
         const text2 = flagValue(args2, "description");
         if (text2 === void 0) throw new BadRequest("describe needs --description: the whole text, as `file show` printed it, with your change.");
-        const asked = await askedToMention(context2, flagValue(args2, "mention"));
+        const asked = await askedToMentionInText(context2, flagValue(args2, "mention"));
         const cache = createProjectionCache();
         const file = await readFile2(context2, address, cache);
         const title = file.slots.title?.value ?? address;
@@ -33456,7 +33464,7 @@ async function descriptionMentions(context2, args2) {
   if (mention !== void 0 && flagValue(args2, "description") === void 0) {
     throw new BadRequest("--mention goes with --description: it names the people the new text mentions. Nothing was published.");
   }
-  return askedToMention(context2, mention);
+  return askedToMentionInText(context2, mention);
 }
 async function addsFor(context2, target, subject, edits, asked) {
   const edit = edits.find((candidate) => candidate.field === "description");

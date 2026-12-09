@@ -19,7 +19,7 @@ import { BadRequest, flagValue, type AgentApp, type AgentContext, type ParsedArg
 import { edited, findMessage, publishEdit } from '../conversation'
 import { describe, descriptionText, formatName } from '../descriptions'
 import { addressesOfUrl, commentLinkTags, fileLinkOf, fileOfLink, isLink, printedLinks } from '../links'
-import { askedToMention, fileText, mentionedKeys, NO_MENTIONS, planMentionAdds, publishMentionAdds, relayMembers, withMentions } from '../mentions'
+import { askedToMentionInText, fileText, mentionedKeys, NO_MENTIONS, planMentionAdds, publishMentionAdds, relayMembers, withMentions } from '../mentions'
 import { profilesOf, type Directory } from '../profiles'
 import { resolveMaybe, resolveOne, short } from '../resolve'
 import { SUMMARY_LENGTH, summaryRoute, summaryText, summaryWarning } from '../summary'
@@ -476,7 +476,7 @@ async function descriptionMentions(context: AgentContext, args: ParsedArgs): Pro
   if (mention !== undefined && flagValue(args, 'description') === undefined) {
     throw new BadRequest('--mention goes with --description: it names the people the new text mentions. Nothing was published.')
   }
-  return askedToMention(context, mention)
+  return askedToMentionInText(context, mention)
 }
 
 /**
