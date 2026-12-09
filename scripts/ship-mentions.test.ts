@@ -12,6 +12,9 @@ import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { addrToNaddr, encodeNpub, type SignedEvent } from '@estiva-app/protocol'
+import { schnorr } from '@noble/curves/secp256k1'
+import { sha256 } from '@noble/hashes/sha256'
+import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils'
 import type { AgentContext } from '../lib/agent/cli'
 import { withListRead } from './list-read'
 import { shipApp } from '../lib/agent/apps/ship'
@@ -126,6 +129,53 @@ console.log('— A mention in a description adds the person —')
   const out = await run('create-issue', context, [], { project: addressOf(project), title: 'Mentioning', description: `For nostr:${QA2_NPUB}.`, mention: QA2_NPUB })
   const add = addOf(published, QA2)
   check('ship create-issue whose description names QA-2 adds QA-2 to the new issue', tag(add, 'a') === out.created?.addr && tag(add, 'p') === QA2, JSON.stringify(published.map((e) => e.kind)))
+}
+
+console.log('\n— Naming a person’s agent adds its person (CLAU-7) —')
+{
+  // A real owner key, so the NIP-OA tag on the agent's profile verifies as Estiva ID's does.
+  const ownerSecret = new Uint8Array(32).fill(7)
+  const OWNER = bytesToHex(schnorr.getPublicKey(ownerSecret))
+  const AGENT = 'd'.repeat(64)
+  const LONE_BOT = 'e'.repeat(64)
+  const auth = bytesToHex(schnorr.sign(sha256(utf8ToBytes(`nostr:agent-auth:${AGENT}:`)), ownerSecret))
+  const profile = (pubkey: string, tags: string[][]) =>
+    ({ kind: 0, pubkey, created_at: 1_700_000_000, tags, content: JSON.stringify({ name: 'Claude', bot: true }), id: pubkey.slice(0, 63) + '0', sig: '' }) as SignedEvent
+  const withAgents = () => {
+    const made = workspace()
+    made.context.relay.publish({ ...profile(AGENT, [['auth', OWNER, '', auth]]) } as SignedEvent)
+    made.context.relay.publish({ ...profile(LONE_BOT, []) } as SignedEvent)
+    made.published.length = 0
+    return made
+  }
+  const npub = (key: string) => encodeNpub(key)
+
+  {
+    const { context, published } = withAgents()
+    const out = await run('edit-issue', context, [ISSUE], { version: await versionOf(context), description: `Ask nostr:${npub(AGENT)} about it.`, mention: npub(AGENT) })
+    check(
+      'edit-issue naming QA-2’s agent anew adds the agent’s person, and never the agent',
+      Boolean(addOf(published, OWNER)) && !addOf(published, AGENT) && published.length === 2,
+      JSON.stringify(published.map((e) => e.tags.find((t) => t[0] === 'field'))),
+    )
+    check('…and says whom the agent stood for', out.mentioned?.[0]?.added === `nostr:${npub(OWNER)}` && /agent of/.test(out.agents?.[0] ?? ''), JSON.stringify({ mentioned: out.mentioned, agents: out.agents }))
+  }
+  {
+    const { context, published } = withAgents()
+    await run('edit-issue', context, [ISSUE], { version: await versionOf(context), description: `Ask nostr:${npub(OWNER)}.`, mention: npub(OWNER) })
+    published.length = 0
+    const out = await run('edit-issue', context, [ISSUE], { version: await versionOf(context), description: `Ask nostr:${npub(AGENT)}.`, mention: npub(AGENT) })
+    check(
+      'swapping a person’s name for their agent’s adds nobody, so a person who left stays out',
+      published.length === 1 && !addOf(published, OWNER) && !addOf(published, AGENT) && /named before/.test(out.agents?.[0] ?? ''),
+      JSON.stringify({ published: published.length, agents: out.agents }),
+    )
+  }
+  {
+    const { context, published } = withAgents()
+    await run('edit-issue', context, [ISSUE], { version: await versionOf(context), description: `Ask nostr:${npub(LONE_BOT)}.`, mention: npub(LONE_BOT) })
+    check('naming an agent nobody owns adds nobody', published.length === 1 && !addOf(published, LONE_BOT), `${published.length} published`)
+  }
 }
 
 console.log('\n— How each link draws —')

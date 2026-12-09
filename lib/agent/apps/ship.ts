@@ -19,7 +19,7 @@ import { BadRequest, flagValue, type AgentApp, type AgentContext, type ParsedArg
 import { edited, findMessage, publishEdit } from '../conversation'
 import { describe, descriptionText, formatName } from '../descriptions'
 import { addressesOfUrl, commentLinkTags, fileLinkOf, fileOfLink, isLink, printedLinks } from '../links'
-import { askedToMention, fileText, mentionAdds, mentionedKeys, NO_MENTIONS, publishMentionAdds, relayMembers, withMentions } from '../mentions'
+import { askedToMention, fileText, mentionedKeys, NO_MENTIONS, planMentionAdds, publishMentionAdds, relayMembers, withMentions } from '../mentions'
 import { profilesOf, type Directory } from '../profiles'
 import { resolveMaybe, resolveOne, short } from '../resolve'
 import { SUMMARY_LENGTH, summaryRoute, summaryText, summaryWarning } from '../summary'
@@ -485,7 +485,7 @@ async function descriptionMentions(context: AgentContext, args: ParsedArgs): Pro
  * anything is published, so a mention `--mention` does not name is refused
  * with nothing written.
  */
-function addsFor(
+async function addsFor(
   context: AgentContext,
   target: { addr: string; folder: string },
   subject: Pick<Project, 'description' | 'descriptionFormat'> | undefined,
@@ -494,7 +494,7 @@ function addsFor(
 ) {
   const edit = edits.find((candidate) => candidate.field === 'description')
   if (!edit) return NO_MENTIONS
-  return mentionAdds(context.signer.pubkey, {
+  return planMentionAdds(context, {
     file: target.addr,
     folder: target.folder,
     saved: fileText(edit.value, edit.contentFormat),
@@ -1449,7 +1449,7 @@ async function writeEdits(
   target: { addr: string; author: string; folder: string },
   edits: FieldEdit[],
   made: string | undefined,
-  plan: ReturnType<typeof addsFor>,
+  plan: Awaited<ReturnType<typeof addsFor>>,
 ) {
   const applied: (ReturnType<typeof appliedEdit> & { merged?: string })[] = []
   let mentioned = {}
@@ -3007,7 +3007,7 @@ export const shipApp: AgentApp = {
         const beside = move && (milestoneId !== undefined || issueFields?.fields.milestone?.value) ? (milestoneId ?? '') : undefined
         const target = { addr: issue.addr, author: issue.author, folder }
 
-        const plan = addsFor(context, { addr: issue.addr, folder }, subject, edits, asked)
+        const plan = await addsFor(context, { addr: issue.addr, folder }, subject, edits, asked)
         const { applied, mentioned } = await writeEdits(context, state, issue, target, beside === undefined ? edits : edits.filter((edit) => edit !== move), made, plan)
         const standing = () => `Already published and standing: ${applied.map((entry) => entry.field).join(', ') || 'nothing'}.`
         const from = issue.milestone ? milestoneLabel(issue.milestone) : ''
@@ -3133,7 +3133,7 @@ export const shipApp: AgentApp = {
           answer names the ones that landed rather than reporting the whole call
           as failed and leaving a person guessing about half of it.
         */
-        const plan = addsFor(context, { addr: project.addr, folder }, subject, edits, asked)
+        const plan = await addsFor(context, { addr: project.addr, folder }, subject, edits, asked)
         const { applied, mentioned } = await writeEdits(context, state, project, { addr: project.addr, author: project.author, folder }, edits, made, plan)
 
         return { changed: { title: project.title, addr: project.addr, folder }, applied, ...mentioned }
@@ -3347,7 +3347,7 @@ export const shipApp: AgentApp = {
         const description = flagValue(args, 'description')
         const body = description ? await describePlacing(context, '', undefined, description) : undefined
         const adds = body
-          ? mentionAdds(context.signer.pubkey, { file: `${KIND.PROJECT}:${context.signer.pubkey}:${id}`, folder: team.id, saved: fileText(body.value, body.contentFormat), editedFrom: null, asked })
+          ? await planMentionAdds(context, { file: `${KIND.PROJECT}:${context.signer.pubkey}:${id}`, folder: team.id, saved: fileText(body.value, body.contentFormat), editedFrom: null, asked })
           : NO_MENTIONS
         const manifest = state.manifestFor(`${KIND.PROJECT}:${context.signer.pubkey}:${id}`)
         // Seeded on the record when the manifest takes it, and then readable by
@@ -3439,7 +3439,7 @@ export const shipApp: AgentApp = {
         const body = description ? await describePlacing(context, '', undefined, description) : undefined
         const addr =`${KIND.ISSUE}:${context.signer.pubkey}:${id}`
         // A mention in the new text adds the person beside it (§11.8); built now, so a refusal publishes nothing.
-        const adds = body ? mentionAdds(context.signer.pubkey, { file: addr, folder, saved: fileText(body.value, body.contentFormat), editedFrom: null, asked }) : NO_MENTIONS
+        const adds = body ? await planMentionAdds(context, { file: addr, folder, saved: fileText(body.value, body.contentFormat), editedFrom: null, asked }) : NO_MENTIONS
         const summary = summaryText(flagValue(args, 'summary') ?? '')
         const route = summary ? summaryRoute(state.manifestFor(project.addr)?.manifest, 'add-issue', KIND.ISSUE) : undefined
         if (summary && !route) throw new BadRequest(`Ship's manifest declares no summary for an issue yet, so --summary has nowhere to go. Nothing was published.`)

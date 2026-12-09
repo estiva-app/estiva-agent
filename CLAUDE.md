@@ -369,6 +369,14 @@ reason `comment --mention` refuses an npub it was not given. A later save that
 still names them adds nobody, so a person who left stays out. The write
 answers `mentioned` with whom it added.
 
+**Naming a person's agent adds its person** (CLAU-7, record
+naming-a-persons-agent-places-its-person): the Add names the agent's owner,
+read from the NIP-OA tag on its profile (protocol's `parseProfile`), never
+the agent, which the relay refuses on a file (`agent-not-member`). `--mention`
+still takes the agent's key as the text names it; the answer's `agents` says
+whom each stood for. An agent nobody owns adds nobody, and a text that swaps a
+person's name for their agent's (or back) adds nobody either.
+
 A nested list, a checklist and a callout are text like any other block
 (d98a5636, SPEC §13.3 "A description as text"): an indented item prints two
 spaces a level and is read relative to the item above, a checklist item as

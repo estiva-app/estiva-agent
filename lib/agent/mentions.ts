@@ -15,8 +15,17 @@
  * Generic rather than per-app: a person is the protocol's, not Ship's or
  * Peek's, and `peek say --mention` will want the same answer.
  */
-import { BLOCK_DOCUMENT_FORMAT, decodeNpub, encodeNpub, RELAY_BUSY_MESSAGE, type UnsignedEvent } from '@estiva-app/protocol'
-import { MAX_MENTIONED_PEOPLE, mentionAddsFor, mentionTagsFor, newlyNamedPeople, peopleNamedInText, type FileText } from '@estiva-app/conversation'
+import { BLOCK_DOCUMENT_FORMAT, decodeNpub, encodeNpub, parseProfile, RELAY_BUSY_MESSAGE, type SignedEvent, type UnsignedEvent } from '@estiva-app/protocol'
+import {
+  MAX_MENTIONED_PEOPLE,
+  mentionAddsFor,
+  mentionTagsFor,
+  newlyNamedPeople,
+  peopleNamedInText,
+  personOfFrom,
+  type FileText,
+  type PersonOf,
+} from '@estiva-app/conversation'
 import { BadRequest, type AgentContext } from './cli'
 
 /**
@@ -138,13 +147,21 @@ export const fileText = (content: string, format: string | undefined): FileText 
  * copied out of somebody else's text would add a person nobody asked to reach.
  * Refused, so nothing is published.
  *
+ * **A person's agent named is its person** (`personOf`, from {@link personOfNamed}):
+ * the Add names the agent's owner, never the agent, which the relay refuses on
+ * a file; an agent nobody owns adds nobody. `--mention` still names the keys
+ * the text names, the agent's included, and the answer says whom it stood for.
+ *
  * why: https://github.com/estiva-app/estiva-docs/blob/main/decisions/a-mention-in-a-files-text-adds-the-person-with-no-unread.md
+ * why: https://github.com/estiva-app/estiva-docs/blob/main/decisions/naming-a-persons-agent-places-its-person.md
  */
 export function mentionAdds(
   writer: string,
-  args: { file: string; folder: string; saved: FileText; editedFrom: FileText | null; asked: readonly string[] },
+  args: { file: string; folder: string; saved: FileText; editedFrom: FileText | null; asked: readonly string[]; personOf?: PersonOf },
 ): MentionPlan {
+  const personOf = args.personOf ?? ((key: string) => key)
   const named = peopleNamedInText(args.saved)
+  // The keys named anew, as written: what --mention is checked against.
   const anew = newlyNamedPeople(args.saved, args.editedFrom).filter((person) => person !== writer)
   const unasked = anew.find((person) => !args.asked.includes(person))
   if (unasked) {
@@ -158,20 +175,66 @@ export function mentionAdds(
     throw new BadRequest(`--mention names nostr:${encodeNpub(absent)}, whom the text does not mention. Nothing was published.`)
   }
   // The helper adds at most this many; past it some would be named and never added, with nothing said.
-  if (anew.length > MAX_MENTIONED_PEOPLE) {
-    throw new BadRequest(`The text mentions ${anew.length} people it did not before; one save adds at most ${MAX_MENTIONED_PEOPLE}. Nothing was published.`)
+  const people = newlyNamedPeople(args.saved, args.editedFrom, personOf).filter((person) => person !== writer)
+  if (people.length > MAX_MENTIONED_PEOPLE) {
+    throw new BadRequest(`The text mentions ${people.length} people it did not before; one save adds at most ${MAX_MENTIONED_PEOPLE}. Nothing was published.`)
   }
+  const adds = mentionAddsFor(writer, Date.now(), { file: args.file, folder: args.folder, saved: args.saved, editedFrom: args.editedFrom, personOf })
+  const added = new Set(adds.map((add) => add.tags.find((tag) => tag[0] === 'p')?.[1]))
+  const npub = (key: string) => `nostr:${encodeNpub(key)}`
+  const agents = args.asked.filter((key) => anew.includes(key) && personOf(key) !== key)
   return {
-    adds: mentionAddsFor(writer, Date.now(), { file: args.file, folder: args.folder, saved: args.saved, editedFrom: args.editedFrom }),
+    adds,
     // Asked, but named before this save too: nobody is added for them, so a person who left stays out. Said back, so the agent does not report them as told.
-    already: args.asked.filter((person) => !anew.includes(person)).map((person) => `nostr:${encodeNpub(person)}`),
+    already: args.asked.filter((person) => !anew.includes(person)).map(npub),
+    // An agent named anew: said back with whom it stood for, so nobody reads the agent as added.
+    agents: agents.map((agent) => {
+      const person = personOf(agent)
+      if (!person) return `${npub(agent)} is an agent nobody owns: nobody was added for it.`
+      return added.has(person)
+        ? `${npub(agent)} is the agent of ${npub(person)}, who was added in its place; an agent is never added to a file.`
+        : `${npub(agent)} is the agent of ${npub(person)}, who was named before or wrote this: nobody was added for it.`
+    }),
   }
+}
+
+/**
+ * Who each key the texts name stands for (record
+ * naming-a-persons-agent-places-its-person): an agent its person, by the
+ * NIP-OA tag on its profile, which protocol's `parseProfile` verifies; an agent
+ * nobody owns, nobody; any other key, its profile unread included, itself. One
+ * read of the named keys' `kind:0`; both texts, so a name swapped for its
+ * person's agent (or back) adds nobody.
+ */
+export async function personOfNamed(context: AgentContext, texts: readonly (FileText | null)[]): Promise<PersonOf> {
+  const keys = [...new Set(texts.flatMap((text) => (text ? [...peopleNamedInText(text)] : [])))]
+  if (keys.length === 0) return (key) => key
+  const events = (await context.relay.queryAll([{ kinds: [0], authors: keys }] as never)) as SignedEvent[]
+  const newest = new Map<string, SignedEvent>()
+  for (const event of events) {
+    if (!keys.includes(event.pubkey)) continue
+    const held = newest.get(event.pubkey)
+    if (!held || held.created_at < event.created_at) newest.set(event.pubkey, event)
+  }
+  return personOfFrom([...newest.values()].map((event) => ({ ...parseProfile(event), pubkey: event.pubkey })))
+}
+
+/** {@link mentionAdds} with each named key read for whom it stands ({@link personOfNamed}). */
+export async function planMentionAdds(
+  context: AgentContext,
+  args: { file: string; folder: string; saved: FileText; editedFrom: FileText | null; asked: readonly string[] },
+): Promise<MentionPlan> {
+  // A save that names nobody anew reads no profile.
+  const anew = newlyNamedPeople(args.saved, args.editedFrom)
+  const personOf = anew.length ? await personOfNamed(context, [args.saved, args.editedFrom]) : undefined
+  return mentionAdds(context.signer.pubkey, { ...args, personOf })
 }
 
 /** What a save of a file's text writes beside itself for its mentions ({@link mentionAdds}). */
 export interface MentionPlan {
   adds: UnsignedEvent[]
   already: string[]
+  agents?: string[]
 }
 export const NO_MENTIONS: MentionPlan = { adds: [], already: [] }
 
@@ -185,7 +248,7 @@ export async function publishMentionAdds(
   context: AgentContext,
   plan: MentionPlan,
   saved: string,
-): Promise<{ mentioned?: { added: string; eventId: string }[]; notAdded?: string }> {
+): Promise<{ mentioned?: { added: string; eventId: string }[]; notAdded?: string; agents?: string[] }> {
   const out: { added: string; eventId: string }[] = []
   for (const add of plan.adds) {
     const person = add.tags.find((tag) => tag[0] === 'p')?.[1] ?? ''
@@ -208,6 +271,7 @@ export async function publishMentionAdds(
     ...(plan.already.length
       ? { notAdded: `${plan.already.join(', ')}: already mentioned before this save, so nobody was added or told; a person who left stays out.` }
       : {}),
+    ...(plan.agents?.length ? { agents: plan.agents } : {}),
   }
 }
 
