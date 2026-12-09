@@ -31172,6 +31172,9 @@ async function publishMentionAdds(context2, plan, saved) {
   };
 }
 async function askedToMention(context2, value) {
+  return value === void 0 ? [] : mentionedKeys(value, { relayUrl: context2.relayUrl, members: () => relayMembers(context2) });
+}
+async function askedToMentionInText(context2, value) {
   return value === void 0 ? [] : mentionedKeys(value, { relayUrl: context2.relayUrl, members: () => relayMembers(context2), personOf: (keys) => personOfKeys(context2, keys) });
 }
 
@@ -32298,7 +32301,7 @@ var fileApp = {
         if (flagValue(args2, "mention") !== void 0 && description === void 0) {
           throw new BadRequest("--mention goes with --description: it names the people the new text mentions. Nothing was published.");
         }
-        const asked = await askedToMention(context2, flagValue(args2, "mention"));
+        const asked = await askedToMentionInText(context2, flagValue(args2, "mention"));
         const query = relayQuery(context2);
         const folder = findFolder(await listFolderRecords(query), folderRef);
         if (!folder.hasState) throw new BadRequest(`${folder.name ?? folder.id} is not a team that lists files, so nothing can be started in it. Nothing was published.`);
@@ -32435,7 +32438,7 @@ var fileApp = {
         if (!version2) throw new BadRequest("describe needs --version, as `file show` printed it, so a change saved since you read the text is not overwritten.");
         const text2 = flagValue(args2, "description");
         if (text2 === void 0) throw new BadRequest("describe needs --description: the whole text, as `file show` printed it, with your change.");
-        const asked = await askedToMention(context2, flagValue(args2, "mention"));
+        const asked = await askedToMentionInText(context2, flagValue(args2, "mention"));
         const cache = createProjectionCache();
         const file = await readFile2(context2, address, cache);
         const title = file.slots.title?.value ?? address;
@@ -33461,7 +33464,7 @@ async function descriptionMentions(context2, args2) {
   if (mention !== void 0 && flagValue(args2, "description") === void 0) {
     throw new BadRequest("--mention goes with --description: it names the people the new text mentions. Nothing was published.");
   }
-  return askedToMention(context2, mention);
+  return askedToMentionInText(context2, mention);
 }
 async function addsFor(context2, target, subject, edits, asked) {
   const edit = edits.find((candidate) => candidate.field === "description");

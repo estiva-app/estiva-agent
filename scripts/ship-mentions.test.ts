@@ -18,6 +18,7 @@ import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils'
 import type { AgentContext } from '../lib/agent/cli'
 import { withListRead } from './list-read'
 import { shipApp } from '../lib/agent/apps/ship'
+import { askedToMention } from '../lib/agent/mentions'
 
 const here = dirname(fileURLToPath(import.meta.url))
 
@@ -176,6 +177,19 @@ console.log('\n— Naming a person’s agent adds its person (CLAU-7) —')
       .then(() => '')
       .catch((error: Error) => error.message)
     check('…while an agent nobody owns, off the list, is still not a member', /not a member/.test(refused), refused)
+    // A message's --mention (peek say/reply), an assignee and a decider read the list as it is: no file's Add stands in.
+    const asMessage = await askedToMention(context, npub(AGENT)).then(() => '', (error: Error) => error.message)
+    check('…and a message or an assignee naming that agent is still refused', /not a member/.test(asMessage), asMessage)
+  }
+  {
+    // The agent's person is off the member list too: naming the agent would add an outsider.
+    const { context, published } = withAgents()
+    context.relay.publish({ kind: 13534, pubkey: 'f'.repeat(64), created_at: 1_700_000_000, tags: [['member', context.signer.pubkey, 'member']], content: '', id: '2'.repeat(64), sig: '' } as SignedEvent)
+    published.length = 0
+    const refused = await run('edit-issue', context, [ISSUE], { version: await versionOf(context), description: `Ask nostr:${npub(AGENT)}.`, mention: npub(AGENT) })
+      .then(() => '')
+      .catch((error: Error) => error.message)
+    check('an agent whose person is not a member is not a member either, and nothing is published', /not a member/.test(refused) && published.length === 0, refused)
   }
   {
     const { context, published } = withAgents()

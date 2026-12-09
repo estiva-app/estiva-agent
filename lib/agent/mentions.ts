@@ -295,6 +295,14 @@ export async function publishMentionAdds(
 
 /** The keys a `--mention` flag names, resolved as `comment --mention` resolves them; none when it is absent. */
 export async function askedToMention(context: AgentContext, value: string | undefined): Promise<string[]> {
+  return value === undefined ? [] : mentionedKeys(value, { relayUrl: context.relayUrl, members: () => relayMembers(context) })
+}
+
+/**
+ * {@link askedToMention} for a file's text, whose save adds the person a mention names: a person's agent counts as
+ * its person, who must be a member. A message, an assignee or a decider is not this: there the agent stays refused.
+ */
+export async function askedToMentionInText(context: AgentContext, value: string | undefined): Promise<string[]> {
   return value === undefined
     ? []
     : mentionedKeys(value, { relayUrl: context.relayUrl, members: () => relayMembers(context), personOf: (keys) => personOfKeys(context, keys) })
