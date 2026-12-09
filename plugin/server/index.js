@@ -31111,20 +31111,24 @@ function mentionAdds(writer, args2) {
   const agents = args2.asked.filter((key) => anew.includes(key) && personOf2(key) !== key);
   return {
     adds,
-    // Asked, but named before this save too: nobody is added for them, so a person who left stays out. Said back, so the agent does not report them as told.
-    already: args2.asked.filter((person) => !anew.includes(person)).map(npub),
+    // Asked, but already named by this text before (themselves or through their agent): nobody is added for them, so a person who left stays out. Said back, so the agent does not report them as told.
+    already: args2.asked.filter((key) => personOf2(key) === key && !added.has(key) && key !== writer).map(npub),
     // An agent named anew: said back with whom it stood for, so nobody reads the agent as added.
     agents: agents.map((agent) => {
       const person = personOf2(agent);
       if (!person) return `${npub(agent)} is an agent nobody owns: nobody was added for it.`;
-      return added.has(person) ? `${npub(agent)} is the agent of ${npub(person)}, who was added in its place; an agent is never added to a file.` : `${npub(agent)} is the agent of ${npub(person)}, who was named before or wrote this: nobody was added for it.`;
+      if (added.has(person)) return `${npub(agent)} is the agent of ${npub(person)}, who was added in its place; an agent is never added to a file.`;
+      if (person === writer) return `${npub(agent)} is your own agent: nobody was added for it.`;
+      return `${npub(agent)} is the agent of ${npub(person)}, whom this text already named: nobody was added for it.`;
     })
   };
 }
 async function personOfNamed(context2, texts) {
   const keys = [...new Set(texts.flatMap((text2) => text2 ? [...peopleNamedInText(text2)] : []))];
   if (keys.length === 0) return (key) => key;
-  const events = await context2.relay.queryAll([{ kinds: [0], authors: keys }]);
+  const events = await context2.relay.queryAll([{ kinds: [0], authors: keys }]).catch((error2) => {
+    throw new Error(`Could not read whom the people this text names stand for (${error2.message}). Nothing was published; try again in a moment.`);
+  });
   const newest = /* @__PURE__ */ new Map();
   for (const event of events) {
     if (!keys.includes(event.pubkey)) continue;

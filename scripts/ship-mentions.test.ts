@@ -167,8 +167,19 @@ console.log('\n— Naming a person’s agent adds its person (CLAU-7) —')
     const out = await run('edit-issue', context, [ISSUE], { version: await versionOf(context), description: `Ask nostr:${npub(AGENT)}.`, mention: npub(AGENT) })
     check(
       'swapping a person’s name for their agent’s adds nobody, so a person who left stays out',
-      published.length === 1 && !addOf(published, OWNER) && !addOf(published, AGENT) && /named before/.test(out.agents?.[0] ?? ''),
+      published.length === 1 && !addOf(published, OWNER) && !addOf(published, AGENT) && /already named/.test(out.agents?.[0] ?? ''),
       JSON.stringify({ published: published.length, agents: out.agents }),
+    )
+  }
+  {
+    const { context, published } = withAgents()
+    await run('edit-issue', context, [ISSUE], { version: await versionOf(context), description: `Ask nostr:${npub(AGENT)}.`, mention: npub(AGENT) })
+    published.length = 0
+    const out = await run('edit-issue', context, [ISSUE], { version: await versionOf(context), description: `Ask nostr:${npub(OWNER)}.`, mention: npub(OWNER) })
+    check(
+      'swapping an agent’s name for its person’s adds nobody, and says the person was already named',
+      published.length === 1 && !addOf(published, OWNER) && /already mentioned/.test(out.notAdded ?? '') && out.notAdded?.includes(npub(OWNER)),
+      JSON.stringify({ published: published.length, notAdded: out.notAdded }),
     )
   }
   {
