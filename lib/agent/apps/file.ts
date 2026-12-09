@@ -57,7 +57,7 @@ import { BadRequest, flagValue, refuseUnsignable, type AgentApp, type AgentConte
 import { edited, findThread, readConversation, replyToOf, type Conversation } from '../conversation'
 import { descriptionText, formatName } from '../descriptions'
 import { fileLinkOf, fileOfLink, isLink, printedLinks } from '../links'
-import { askedToMention, fileText, mentionAdds, mentionedKeys, NO_MENTIONS, publishMentionAdds, relayMembers, withMentions } from '../mentions'
+import { askedToMention, fileText, mentionedKeys, NO_MENTIONS, planMentionAdds, publishMentionAdds, relayMembers, withMentions } from '../mentions'
 import { profilesOf } from '../profiles'
 import { resolveOne } from '../resolve'
 import { addToInitiativeCommand, initiativesCommand, printedInitiatives } from './initiatives'
@@ -410,7 +410,7 @@ export const fileApp: AgentApp = {
         if (description && !describeAction(resolved.manifest, kind)) throw new BadRequest(`A ${type} takes no text, so --description has nowhere to go. Nothing was published.`)
         const body = description ? await describePlacing(context, '', undefined, description) : undefined
         // A mention in the new text adds the person beside it (§11.8); built now, so a refusal publishes nothing.
-        const adds = body ? mentionAdds(context.signer.pubkey, { file: address, folder: folder.id, saved: fileText(body.value, body.contentFormat), editedFrom: null, asked }) : NO_MENTIONS
+        const adds = body ? await planMentionAdds(context, { file: address, folder: folder.id, saved: fileText(body.value, body.contentFormat), editedFrom: null, asked }) : NO_MENTIONS
 
         const built = buildActionEvents({
           manifest: creator,
@@ -570,7 +570,7 @@ export const fileApp: AgentApp = {
         // A mention in the new text adds the person beside the save (§11.8); built first, so a refusal publishes nothing.
         const folder = await folderOfFile(context, address)
         if (!folder) throw new BadRequest(`${title} has no team on the relay, so there is nowhere to write. Nothing was published.`)
-        const adds = mentionAdds(context.signer.pubkey, { file: address, folder, saved: fileText(next.value, next.contentFormat), editedFrom: fileText(before.value, before.format), asked })
+        const adds = await planMentionAdds(context, { file: address, folder, saved: fileText(next.value, next.contentFormat), editedFrom: fileText(before.value, before.format), asked })
         const result = await actOnFile(
           context,
           { address, title },

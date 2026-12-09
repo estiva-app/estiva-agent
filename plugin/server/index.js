@@ -23206,7 +23206,7 @@ import { dirname, join as join2 } from "node:path";
 var plugin_default = {
   name: "estiva",
   description: "Read and act on the Estiva workspace \u2014 Ship issues and Peek topics \u2014 as your own service identity.",
-  version: "0.58.1",
+  version: "0.59.0",
   author: {
     name: "Estiva",
     url: "https://github.com/estiva-app"
@@ -24407,12 +24407,31 @@ function peopleNamedInText(text2) {
     namedInRuns(markersToInlineNodes(text2.content), out);
   return out;
 }
-function newlyNamedPeople(saved, editedFrom) {
-  const before = editedFrom ? peopleNamedInText(editedFrom) : /* @__PURE__ */ new Set();
-  return [...peopleNamedInText(saved)].filter((person) => !before.has(person));
+function newlyNamedPeople(saved, editedFrom, personOf2 = (key) => key) {
+  const persons = (text2) => {
+    const out = /* @__PURE__ */ new Set();
+    for (const key of peopleNamedInText(text2)) {
+      const person = personOf2(key);
+      if (person)
+        out.add(person);
+    }
+    return out;
+  };
+  const before = editedFrom ? persons(editedFrom) : /* @__PURE__ */ new Set();
+  return [...persons(saved)].filter((person) => !before.has(person));
+}
+function personOfFrom(profiles) {
+  const stands = /* @__PURE__ */ new Map();
+  for (const p of profiles) {
+    if (p.owner && p.owner !== p.pubkey)
+      stands.set(p.pubkey, p.owner);
+    else if (p.bot)
+      stands.set(p.pubkey, null);
+  }
+  return (key) => stands.has(key) ? stands.get(key) : key;
 }
 function mentionAddsFor(writer, createdAtMs, args2) {
-  return newlyNamedPeople(args2.saved, args2.editedFrom).filter((person) => person !== writer).slice(0, MAX_MENTIONED_PEOPLE).map((person) => buildMembershipChange(writer, createdAtMs, { file: args2.file, folder: args2.folder, person, member: true, ...args2.type !== void 0 ? { type: args2.type } : {} }));
+  return newlyNamedPeople(args2.saved, args2.editedFrom, args2.personOf).filter((person) => person !== writer).slice(0, MAX_MENTIONED_PEOPLE).map((person) => buildMembershipChange(writer, createdAtMs, { file: args2.file, folder: args2.folder, person, member: true, ...args2.type !== void 0 ? { type: args2.type } : {} }));
 }
 
 // node_modules/@estiva-app/conversation/dist/archivedLine.js
@@ -31068,6 +31087,7 @@ function withMentions(body, keys) {
 }
 var fileText = (content, format) => format === "blocks" || format === BLOCK_DOCUMENT_FORMAT ? { content, format: BLOCK_DOCUMENT_FORMAT } : { content };
 function mentionAdds(writer, args2) {
+  const personOf2 = args2.personOf ?? ((key) => key);
   const named = peopleNamedInText(args2.saved);
   const anew = newlyNamedPeople(args2.saved, args2.editedFrom).filter((person) => person !== writer);
   const unasked = anew.find((person) => !args2.asked.includes(person));
@@ -31081,14 +31101,46 @@ function mentionAdds(writer, args2) {
   if (absent) {
     throw new BadRequest(`--mention names nostr:${encodeNpub(absent)}, whom the text does not mention. Nothing was published.`);
   }
-  if (anew.length > MAX_MENTIONED_PEOPLE) {
-    throw new BadRequest(`The text mentions ${anew.length} people it did not before; one save adds at most ${MAX_MENTIONED_PEOPLE}. Nothing was published.`);
+  const people = newlyNamedPeople(args2.saved, args2.editedFrom, personOf2).filter((person) => person !== writer);
+  if (people.length > MAX_MENTIONED_PEOPLE) {
+    throw new BadRequest(`The text mentions ${people.length} people it did not before; one save adds at most ${MAX_MENTIONED_PEOPLE}. Nothing was published.`);
   }
+  const adds = mentionAddsFor(writer, Date.now(), { file: args2.file, folder: args2.folder, saved: args2.saved, editedFrom: args2.editedFrom, personOf: personOf2 });
+  const added = new Set(adds.map((add) => add.tags.find((tag3) => tag3[0] === "p")?.[1]));
+  const npub = (key) => `nostr:${encodeNpub(key)}`;
+  const agents = args2.asked.filter((key) => anew.includes(key) && personOf2(key) !== key);
   return {
-    adds: mentionAddsFor(writer, Date.now(), { file: args2.file, folder: args2.folder, saved: args2.saved, editedFrom: args2.editedFrom }),
-    // Asked, but named before this save too: nobody is added for them, so a person who left stays out. Said back, so the agent does not report them as told.
-    already: args2.asked.filter((person) => !anew.includes(person)).map((person) => `nostr:${encodeNpub(person)}`)
+    adds,
+    // Asked, but already named by this text before (themselves or through their agent): nobody is added for them, so a person who left stays out. Said back, so the agent does not report them as told.
+    already: args2.asked.filter((key) => personOf2(key) === key && !added.has(key) && key !== writer).map(npub),
+    // An agent named anew: said back with whom it stood for, so nobody reads the agent as added.
+    agents: agents.map((agent) => {
+      const person = personOf2(agent);
+      if (!person) return `${npub(agent)} is an agent nobody owns: nobody was added for it.`;
+      if (added.has(person)) return `${npub(agent)} is the agent of ${npub(person)}, who was added in its place; an agent is never added to a file.`;
+      if (person === writer) return `${npub(agent)} is your own agent: nobody was added for it.`;
+      return `${npub(agent)} is the agent of ${npub(person)}, whom this text already named: nobody was added for it.`;
+    })
   };
+}
+async function personOfNamed(context2, texts) {
+  const keys = [...new Set(texts.flatMap((text2) => text2 ? [...peopleNamedInText(text2)] : []))];
+  if (keys.length === 0) return (key) => key;
+  const events = await context2.relay.queryAll([{ kinds: [0], authors: keys }]).catch((error2) => {
+    throw new Error(`Could not read whom the people this text names stand for (${error2.message}). Nothing was published; try again in a moment.`);
+  });
+  const newest = /* @__PURE__ */ new Map();
+  for (const event of events) {
+    if (!keys.includes(event.pubkey)) continue;
+    const held = newest.get(event.pubkey);
+    if (!held || held.created_at < event.created_at) newest.set(event.pubkey, event);
+  }
+  return personOfFrom([...newest.values()].map((event) => ({ ...parseProfile(event), pubkey: event.pubkey })));
+}
+async function planMentionAdds(context2, args2) {
+  const anew = newlyNamedPeople(args2.saved, args2.editedFrom);
+  const personOf2 = anew.length ? await personOfNamed(context2, [args2.saved, args2.editedFrom]) : void 0;
+  return mentionAdds(context2.signer.pubkey, { ...args2, personOf: personOf2 });
 }
 var NO_MENTIONS = { adds: [], already: [] };
 async function publishMentionAdds(context2, plan, saved) {
@@ -31110,7 +31162,8 @@ async function publishMentionAdds(context2, plan, saved) {
   }
   return {
     ...out.length ? { mentioned: out } : {},
-    ...plan.already.length ? { notAdded: `${plan.already.join(", ")}: already mentioned before this save, so nobody was added or told; a person who left stays out.` } : {}
+    ...plan.already.length ? { notAdded: `${plan.already.join(", ")}: already mentioned before this save, so nobody was added or told; a person who left stays out.` } : {},
+    ...plan.agents?.length ? { agents: plan.agents } : {}
   };
 }
 async function askedToMention(context2, value) {
@@ -32256,7 +32309,7 @@ var fileApp = {
         if (summary && !route) throw new BadRequest(`A ${type} takes no summary yet, so --summary has nowhere to go. Nothing was published.`);
         if (description && !describeAction(resolved.manifest, kind)) throw new BadRequest(`A ${type} takes no text, so --description has nowhere to go. Nothing was published.`);
         const body = description ? await describePlacing(context2, "", void 0, description) : void 0;
-        const adds = body ? mentionAdds(context2.signer.pubkey, { file: address, folder: folder.id, saved: fileText(body.value, body.contentFormat), editedFrom: null, asked }) : NO_MENTIONS;
+        const adds = body ? await planMentionAdds(context2, { file: address, folder: folder.id, saved: fileText(body.value, body.contentFormat), editedFrom: null, asked }) : NO_MENTIONS;
         const built = buildActionEvents({
           manifest: creator,
           kind: KIND_CHANNEL_METADATA,
@@ -32398,7 +32451,7 @@ var fileApp = {
         const next = await describePlacing(context2, before.value, before.format, text2);
         const folder = await folderOfFile(context2, address);
         if (!folder) throw new BadRequest(`${title} has no team on the relay, so there is nowhere to write. Nothing was published.`);
-        const adds = mentionAdds(context2.signer.pubkey, { file: address, folder, saved: fileText(next.value, next.contentFormat), editedFrom: fileText(before.value, before.format), asked });
+        const adds = await planMentionAdds(context2, { file: address, folder, saved: fileText(next.value, next.contentFormat), editedFrom: fileText(before.value, before.format), asked });
         const result = await actOnFile(
           context2,
           { address, title },
@@ -33405,10 +33458,10 @@ async function descriptionMentions(context2, args2) {
   }
   return askedToMention(context2, mention);
 }
-function addsFor(context2, target, subject, edits, asked) {
+async function addsFor(context2, target, subject, edits, asked) {
   const edit = edits.find((candidate) => candidate.field === "description");
   if (!edit) return NO_MENTIONS;
-  return mentionAdds(context2.signer.pubkey, {
+  return planMentionAdds(context2, {
     file: target.addr,
     folder: target.folder,
     saved: fileText(edit.value, edit.contentFormat),
@@ -34929,7 +34982,7 @@ Pass an address to say which.`
         const issueFields = state.fieldsOf(issue2.addr);
         const beside = move && (milestoneId !== void 0 || issueFields?.fields.milestone?.value) ? milestoneId ?? "" : void 0;
         const target = { addr: issue2.addr, author: issue2.author, folder };
-        const plan = addsFor(context2, { addr: issue2.addr, folder }, subject, edits, asked);
+        const plan = await addsFor(context2, { addr: issue2.addr, folder }, subject, edits, asked);
         const { applied, mentioned } = await writeEdits(context2, state, issue2, target, beside === void 0 ? edits : edits.filter((edit) => edit !== move), made, plan);
         const standing = () => `Already published and standing: ${applied.map((entry2) => entry2.field).join(", ") || "nothing"}.`;
         const from = issue2.milestone ? milestoneLabel(issue2.milestone) : "";
@@ -35002,7 +35055,7 @@ Pass an address to say which.`
             `\u201C${project.title}\u201D names no team for its record, so a change to it has nowhere to be published.`
           );
         }
-        const plan = addsFor(context2, { addr: project.addr, folder }, subject, edits, asked);
+        const plan = await addsFor(context2, { addr: project.addr, folder }, subject, edits, asked);
         const { applied, mentioned } = await writeEdits(context2, state, project, { addr: project.addr, author: project.author, folder }, edits, made, plan);
         return { changed: { title: project.title, addr: project.addr, folder }, applied, ...mentioned };
       }
@@ -35182,7 +35235,7 @@ Pass an address to say which.`
         const id = randomUUID3();
         const description = flagValue(args2, "description");
         const body = description ? await describePlacing(context2, "", void 0, description) : void 0;
-        const adds = body ? mentionAdds(context2.signer.pubkey, { file: `${KIND2.PROJECT}:${context2.signer.pubkey}:${id}`, folder: team.id, saved: fileText(body.value, body.contentFormat), editedFrom: null, asked }) : NO_MENTIONS;
+        const adds = body ? await planMentionAdds(context2, { file: `${KIND2.PROJECT}:${context2.signer.pubkey}:${id}`, folder: team.id, saved: fileText(body.value, body.contentFormat), editedFrom: null, asked }) : NO_MENTIONS;
         const manifest = state.manifestFor(`${KIND2.PROJECT}:${context2.signer.pubkey}:${id}`);
         const summary = summaryText(flagValue(args2, "summary") ?? "");
         const route = summary ? summaryRoute(manifest?.manifest, "add-project", KIND2.PROJECT) : void 0;
@@ -35244,7 +35297,7 @@ Pass an address to say which.`
         const description = flagValue(args2, "description");
         const body = description ? await describePlacing(context2, "", void 0, description) : void 0;
         const addr2 = `${KIND2.ISSUE}:${context2.signer.pubkey}:${id}`;
-        const adds = body ? mentionAdds(context2.signer.pubkey, { file: addr2, folder, saved: fileText(body.value, body.contentFormat), editedFrom: null, asked }) : NO_MENTIONS;
+        const adds = body ? await planMentionAdds(context2, { file: addr2, folder, saved: fileText(body.value, body.contentFormat), editedFrom: null, asked }) : NO_MENTIONS;
         const summary = summaryText(flagValue(args2, "summary") ?? "");
         const route = summary ? summaryRoute(state.manifestFor(project.addr)?.manifest, "add-issue", KIND2.ISSUE) : void 0;
         if (summary && !route) throw new BadRequest(`Ship's manifest declares no summary for an issue yet, so --summary has nowhere to go. Nothing was published.`);
