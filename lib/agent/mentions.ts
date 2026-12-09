@@ -63,7 +63,13 @@ export const nip05Lookup: HandleLookup = async (domain, name) => {
  */
 export async function mentionedKeys(
   value: string,
-  workspace: { relayUrl: string; members: () => Promise<string[]>; lookup?: HandleLookup },
+  workspace: {
+    relayUrl: string
+    members: () => Promise<string[]>
+    lookup?: HandleLookup
+    /** Whom keys stand for: given, a person's agent counts as its person, who must be a member (a description's mention). */
+    personOf?: (keys: string[]) => Promise<PersonOf>
+  },
 ): Promise<string[]> {
   const names = value
     .split(',')
@@ -83,7 +89,11 @@ export async function mentionedKeys(
   // An empty roster is a relay that publishes none, not a workspace of nobody:
   // the keys stand as named, as `assign` takes them.
   const members = await workspace.members()
-  const outsider = [...keys].find(([key]) => members.length > 0 && !members.includes(key))
+  const outside = [...keys.keys()].filter((key) => members.length > 0 && !members.includes(key))
+  // No agent is on the workspace's list (CLAU-4): a person's agent named in a description is its person, a member,
+  // whom the save adds in its place (record naming-a-persons-agent-places-its-person). An agent nobody owns stays out.
+  const personOf = outside.length && workspace.personOf ? await workspace.personOf(outside) : null
+  const outsider = [...keys].find(([key]) => outside.includes(key) && !members.includes(personOf?.(key) ?? ''))
   if (outsider) throw new BadRequest(`${outsider[1]} is not a member of this workspace. Nothing was published.`)
   return [...keys.keys()]
 }
@@ -207,7 +217,12 @@ export function mentionAdds(
  * person's agent (or back) adds nobody.
  */
 export async function personOfNamed(context: AgentContext, texts: readonly (FileText | null)[]): Promise<PersonOf> {
-  const keys = [...new Set(texts.flatMap((text) => (text ? [...peopleNamedInText(text)] : [])))]
+  return personOfKeys(context, texts.flatMap((text) => (text ? [...peopleNamedInText(text)] : [])))
+}
+
+/** {@link personOfNamed} for keys given as they are. */
+async function personOfKeys(context: AgentContext, named: readonly string[]): Promise<PersonOf> {
+  const keys = [...new Set(named)]
   if (keys.length === 0) return (key) => key
   // Unread, an agent would be added in its person's place and refused after the save landed: nothing is published instead.
   const events = (await context.relay.queryAll([{ kinds: [0], authors: keys }] as never).catch((error: Error) => {
@@ -280,5 +295,7 @@ export async function publishMentionAdds(
 
 /** The keys a `--mention` flag names, resolved as `comment --mention` resolves them; none when it is absent. */
 export async function askedToMention(context: AgentContext, value: string | undefined): Promise<string[]> {
-  return value === undefined ? [] : mentionedKeys(value, { relayUrl: context.relayUrl, members: () => relayMembers(context) })
+  return value === undefined
+    ? []
+    : mentionedKeys(value, { relayUrl: context.relayUrl, members: () => relayMembers(context), personOf: (keys) => personOfKeys(context, keys) })
 }

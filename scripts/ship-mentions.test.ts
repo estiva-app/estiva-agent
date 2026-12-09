@@ -161,6 +161,23 @@ console.log('\n— Naming a person’s agent adds its person (CLAU-7) —')
     check('…and says whom the agent stood for', out.mentioned?.[0]?.added === `nostr:${npub(OWNER)}` && /agent of/.test(out.agents?.[0] ?? ''), JSON.stringify({ mentioned: out.mentioned, agents: out.agents }))
   }
   {
+    // As on production since CLAU-4: the relay's member list holds the people, and no agent.
+    const { context, published } = withAgents()
+    context.relay.publish({ kind: 13534, pubkey: 'f'.repeat(64), created_at: 1_700_000_000, tags: [['member', OWNER, 'member'], ['member', context.signer.pubkey, 'member']], content: '', id: '1'.repeat(64), sig: '' } as SignedEvent)
+    published.length = 0
+    const out = await run('edit-issue', context, [ISSUE], { version: await versionOf(context), description: `Ask nostr:${npub(AGENT)} about it.`, mention: npub(AGENT) })
+      .catch((error: Error) => ({ refused: error.message, mentioned: undefined }))
+    check(
+      'a person’s agent left off the member list is named as its person, a member: the save lands and adds its person',
+      Boolean(addOf(published, OWNER)) && !addOf(published, AGENT) && out.mentioned?.[0]?.added === `nostr:${npub(OWNER)}`,
+      JSON.stringify({ fields: published.map((e) => e.tags.find((t) => t[0] === 'field')), out }),
+    )
+    const refused = await run('edit-issue', context, [ISSUE], { version: await versionOf(context), description: `Ask nostr:${npub(LONE_BOT)}.`, mention: npub(LONE_BOT) })
+      .then(() => '')
+      .catch((error: Error) => error.message)
+    check('…while an agent nobody owns, off the list, is still not a member', /not a member/.test(refused), refused)
+  }
+  {
     const { context, published } = withAgents()
     await run('edit-issue', context, [ISSUE], { version: await versionOf(context), description: `Ask nostr:${npub(OWNER)}.`, mention: npub(OWNER) })
     published.length = 0
