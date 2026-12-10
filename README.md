@@ -128,3 +128,7 @@ Two rules from it that are already load-bearing here:
 - **No error message contains a command to run.** Claude Desktop once met one,
   correctly read shell commands arriving through tool output as indistinguishable
   from a prompt injection, and refused. Error text states what is wrong and where.
+
+## License
+
+[Apache-2.0](LICENSE). Copyright 2026 Estiva.

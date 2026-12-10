@@ -89,7 +89,7 @@ await build({
   a failure that appears only inside Claude Desktop's logs, in the one setup
   path whose whole purpose is that nobody has to open a terminal.
 */
-writeFileSync(`${PLUGIN_SERVER}/package.json`, `${JSON.stringify({ type: 'module' }, null, 2)}\n`)
+writeFileSync(`${PLUGIN_SERVER}/package.json`, `${JSON.stringify({ type: 'module', license: 'Apache-2.0' }, null, 2)}\n`)
 
 /*
   The extension is assembled from the plugin's bundle rather than built again,

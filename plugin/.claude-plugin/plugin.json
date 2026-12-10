@@ -2,6 +2,7 @@
   "name": "estiva",
   "description": "Read and act on the Estiva workspace — Ship issues and Peek topics — as your own service identity.",
   "version": "0.60.1",
+  "license": "Apache-2.0",
   "author": {
     "name": "Estiva",
     "url": "https://github.com/estiva-app"
