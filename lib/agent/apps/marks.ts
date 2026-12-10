@@ -269,7 +269,7 @@ export const markCommand: AgentCommand = {
     const [profile] = page.maker === me ? [] : ((await context.relay.queryAll([{ kinds: [0], authors: [page.maker] }] as never)) as SignedEvent[]).sort((a, b) => b.created_at - a.created_at)
     const tell = tellOf(page.maker, profile, me, context.owner?.())
     const d = randomUUID()
-    const built = markHighlightEvent({ d, team: page.team, title, word, sources: { file: page.d, passages }, ...(tell ? { tell } : {}) } as never, Date.now())
+    const built = markHighlightEvent({ d, team: page.team, title, word, sources: { file: page.d, passages }, ...(tell ? { tell } : {}) }, Date.now())
     const signed = await context.signer.sign({ ...built, pubkey: me })
     published(await context.relay.publish(signed), `the highlight "${title}"`)
     return {

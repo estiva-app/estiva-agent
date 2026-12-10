@@ -22722,11 +22722,21 @@ function markHighlightEvent(mark, createdAtMs) {
   if (!title)
     throw new Error("a highlight has a title");
   const word = mark.word?.trim();
+  if (mark.tell !== void 0 && !/^[0-9a-f]{64}$/.test(mark.tell))
+    throw new Error("a mark names whose file it is by their public key");
   return {
     kind: 30852,
     created_at: Math.floor(createdAtMs / 1e3),
     content: "",
-    tags: [["d", mark.d], ["k", HIGHLIGHT_SOURCE_TYPE], ["h", mark.team], ["set", "title", title], ...word ? [["set", "word", word]] : [], ...highlightSourceTags(mark.sources)]
+    tags: [
+      ["d", mark.d],
+      ["k", HIGHLIGHT_SOURCE_TYPE],
+      ["h", mark.team],
+      ["set", "title", title],
+      ...word ? [["set", "word", word]] : [],
+      ...highlightSourceTags(mark.sources),
+      ...mark.tell ? [["p", mark.tell]] : []
+    ]
   };
 }
 
