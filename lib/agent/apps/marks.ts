@@ -207,7 +207,7 @@ export function tellOf(maker: string, makerProfile: SignedEvent | undefined, me:
 
 export const blocksCommand: AgentCommand = {
   name: 'blocks',
-  summary: 'a page’s blocks by id with the save they are in, and the highlights already marked from it, for `file mark`',
+  summary: 'a page’s blocks by id with the save they are in, and the signals already marked from it, for `file mark`',
   usage: 'blocks <kind:pubkey:d | app link>',
   async run(context, args) {
     const page = await readPage(context, await fileArg(context, args, 'blocks'))
@@ -222,7 +222,7 @@ export const blocksCommand: AgentCommand = {
       blocks: blocks.filter((b) => b.text.trim()),
       marked: marked.map((h) => ({
         address: h.address,
-        word: h.word ?? 'highlight',
+        word: h.word ?? 'signal',
         title: h.title,
         byThisAgent: h.by === context.signer.pubkey,
         passages: h.passages.map((p) => ('comment' in p ? { comment: p.comment } : { blocks: p.blocks, words: wordsIn(p, text) })),
@@ -234,7 +234,7 @@ export const blocksCommand: AgentCommand = {
 export const markCommand: AgentCommand = {
   name: 'mark',
   signs: [KIND_HIGHLIGHT],
-  summary: 'mark passages of a page as one highlight with a word and no project, pinned to the save `file blocks` printed',
+  summary: 'mark passages of a page as one signal with a word and no project, pinned to the save `file blocks` printed',
   usage: 'mark <kind:pubkey:d | app link> --pin <from blocks> --word <decision|update|insight|concern|question|blocker|todo> --title "..." --passages \'[{"blocks":["id"],"words":"exact words"}]\'',
   async run(context, args) {
     const address = await fileArg(context, args, 'mark')
@@ -260,7 +260,7 @@ export const markCommand: AgentCommand = {
     const passages = asked.map((p) => passageOf(page.doc, page.pin, p))
     const text = new Map(blocksOfDocument(page.doc).map((b) => [b.id, b.text]))
     if (passages.some((p, i) => passages.slice(0, i).some((q) => samePassage(q, p, text)))) {
-      throw new BadRequest('Two of these passages mark the same words: a highlight names each passage once. Nothing was published.')
+      throw new BadRequest('Two of these passages mark the same words: a signal names each passage once. Nothing was published.')
     }
     const marked = await readMarked(context, page)
     for (const passage of passages) {
@@ -279,7 +279,7 @@ export const markCommand: AgentCommand = {
     const d = randomUUID()
     const built = markHighlightEvent({ d, team: page.team, title, word, sources: { file: page.d, passages }, ...(tell ? { tell } : {}) }, Date.now())
     const signed = await context.signer.sign({ ...built, pubkey: me })
-    published(await context.relay.publish(signed), `the highlight "${title}"`)
+    published(await context.relay.publish(signed), `the signal "${title}"`)
     return {
       marked: { address: `${KIND_HIGHLIGHT}:${me}:${d}`, word, title, passages: passages.map((p) => ('comment' in p ? p : { blocks: p.blocks, ...(p.quote ? { quote: p.quote as Quote } : {}) })) },
       ...(tell ? { tells: tell } : {}),

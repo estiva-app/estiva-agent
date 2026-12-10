@@ -82,7 +82,7 @@ const commentsOf = (events: SignedEvent[]) => events.filter((e) => e.kind === 11
   const refused = await run(context, 'comment', [String(decision.answer.recorded)], { body: 'x' })
   check(
     'a Journal Decision is no To-do and no issue: refused by its title, nothing written',
-    !refused.ok && refused.message.includes('“Ship it on Friday” is a highlight (decision), not an issue or a To-do') && mine(published).length === after,
+    !refused.ok && refused.message.includes('“Ship it on Friday” is a signal (decision), not an issue or a To-do') && mine(published).length === after,
     refused.ok ? JSON.stringify(refused.answer) : refused.message,
   )
 }
