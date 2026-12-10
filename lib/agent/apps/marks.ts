@@ -161,7 +161,7 @@ export function samePassage(a: Passage, b: Passage, text: Map<string, string>): 
   return wa.includes(b.quote.start.slice(0, 40)) || wb.includes(a.quote.start.slice(0, 40))
 }
 
-interface Page {
+export interface Page {
   address: string
   d: string
   team: string
@@ -171,7 +171,7 @@ interface Page {
   maker: string
 }
 
-async function readPage(context: AgentContext, address: string): Promise<Page> {
+export async function readPage(context: AgentContext, address: string): Promise<Page> {
   const pointer = pointerOf(address)
   const query = relayQuery(context)
   const [opened, team] = await Promise.all([openFile(query, { kind: pointer.kind, pubkey: pointer.pubkey, d: pointer.identifier }, { text: true }), folderOfFile(context, address)])
@@ -185,7 +185,7 @@ async function readPage(context: AgentContext, address: string): Promise<Page> {
   return { address, d: pointer.identifier, team, pin, doc: parseBlockDocument(text.value), title, maker: pointer.pubkey }
 }
 
-async function readMarked(context: AgentContext, page: Page): Promise<MarkedHighlight[]> {
+export async function readMarked(context: AgentContext, page: Page): Promise<MarkedHighlight[]> {
   const query = relayQuery(context)
   const roots = await query([{ kinds: [KIND_HIGHLIGHT], '#k': [HIGHLIGHT], '#o': [page.d] }])
   if (roots.length === 0) return []

@@ -77,3 +77,11 @@ The tools wait out the relay's rate limit themselves; do not add waits.
 Tell the person how many signals you marked, by word, with the page's link,
 and list any you skipped for being personal in one line without quoting them.
 Do not list every signal: the page shows them.
+
+## Then, as its own step: Ship's finder
+
+Marking is done and names no project. Now start the `find-signals` skill on
+the same page: a separate step that suggests the page's signals to the Ship
+projects they bear on, as Ship's suggestions. Say it in one line ("Next,
+Ship's finder: suggesting them to the projects they bear on") and follow that
+skill.
