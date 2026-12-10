@@ -29833,7 +29833,8 @@ function suggestionState(suggestion, context2) {
   const mayAnswer = (e) => context2.mayAnswer?.(e.pubkey) ?? true;
   const marked = (marker) => events.filter((e) => e.kind === KIND_CHANGE7 && tagValue5(e, "O") === suggestion.file.id && tagValue5(e, "h") === suggestion.file.team && mayAnswer(e) && e.tags.some((t) => t[0] === "e" && t[1] === suggestion.id && t[3] === marker));
   const undone = new Set(events.filter((e) => e.kind === KIND_DELETION3).flatMap((e) => tagsNamed(e, "e").map((t) => `${e.pubkey}:${t[1]}`)));
-  const stated = (action) => events.filter((e) => e.kind === KIND_ASSERTION2 && !undone.has(`${e.pubkey}:${e.id}`) && tagValue5(e, "h") === suggestion.file.team && tagValue5(e, "t") === "suggestion" && tagValue5(e, "action") === action && e.tags.find((t) => t[0] === "e" && !t[3])?.[1] === suggestion.id);
+  const stated = (action) => events.filter((e) => e.kind === KIND_ASSERTION2 && // Only a no is undone so (§6.16); a withdrawal is a statement, never a deletion.
+  !(action === "declined" && undone.has(`${e.pubkey}:${e.id}`)) && tagValue5(e, "h") === suggestion.file.team && tagValue5(e, "t") === "suggestion" && tagValue5(e, "action") === action && e.tags.find((t) => t[0] === "e" && !t[3])?.[1] === suggestion.id);
   const earliest = (list) => list.reduce((first, e) => !first || later2(first, e) ? e : first, void 0);
   const { sets = [], form, alsoBasedOn = [] } = suggestion.answer;
   const makesIt = (change2) => {
