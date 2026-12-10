@@ -152,7 +152,7 @@ it, a body naming anybody is still refused.
 
 `ship comment` takes a To-do too (CLA-4; MCP `ship_comment`), by its link or
 its address, as `show` lists it under `todos`: the comment is
-the highlight's own `comment` action, the event `file comment` writes, and
+the signal's own `comment` action, the event `file comment` writes, and
 shows under the To-do's Comments in Ship (checked as QA-1, 7 Dec). A To-do
 that became an issue is the issue: its old address comments on the issue. Any
 other file it names (a Decision, a project) is refused with its title, nothing
@@ -178,7 +178,7 @@ there is frozen too. Unarchive it first, if the person asked for that.
 **`ship journal` records a Decision or an Update on a project's Journal**
 (THE-29; MCP `ship_journal`): `--word decision|update --about <issue|project>
 --title "…" --why "…" [--text "…"] [--by <key|npub|handle>] [--from <team|file>[,…]] [--wider-ok]`.
-An entry is a highlight (`osnova.highlight`, a `kind:30852`) filed in the
+An entry is a signal (`osnova.highlight`, a `kind:30852`) filed in the
 issue's team, written as its first record (title, word), its text, and one
 change setting `about`, `decider` and `status` together, each change's note
 the `--why` (SPEC §6.2). A decision the person you work for gave you in the
@@ -209,7 +209,7 @@ member can change a field.
 **A To-do, and turning one into an issue** (ATO-5, SPEC §6.15; MCP
 `ship_journal` with `word: todo`, `ship_convert`): `journal --word todo
 --about <issue|project> --title "…" --why "…"` parks a light task, a
-highlight whose word is `todo`; it takes no `--by` and reads Proposed. `show`
+signal whose word is `todo`; it takes no `--by` and reads Proposed. `show`
 lists under `todos`, beside `journal`, the ones nobody has answered and the
 ones a person kept for Later (status `open`, marked `kept`: decided, so not
 asked again); a turned-down (`rejected`) or kept-then-done (`resolved`) one
@@ -825,7 +825,7 @@ it are easy to break:
 the person names a page and asks Claude to go through it, it reads the page
 with `file blocks` and marks it with `file mark` (MCP `file_blocks`,
 `file_mark`). `blocks` prints each block's id and words, `pin` (the save they
-are in) and `marked`, the highlights already marked from the page (`#o`, a
+are in) and `marked`, the signals already marked from the page (`#o`, a
 deleted one left out) with each passage's words. `mark <page> --pin --word
 --title --passages '[{"blocks":[ids],"words":"…","end":"…"}]'` writes one
 `kind:30852` with protocol's `markHighlightEvent`, filed in the page's team,

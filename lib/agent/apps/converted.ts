@@ -62,7 +62,7 @@ const FORM_KINDS = [30840, 30842, 30851, 30852]
 const BASE_NAMES: Record<number, string> = { 30840: 'topic', 30842: 'document', 30850: 'project', 30851: 'issue' }
 const WORD_NAMES: Record<string, string> = { todo: 'To-do' }
 
-/** How a person names the type of a form: a base type by its kind, a highlight by its word. */
+/** How a person names the type of a form: a base type by its kind, a signal by its word (record what-every-app-called-a-highlight-is-called-a-signal). */
 export function typeNameOf(address: string, file: Pick<FileFields, 'forms' | 'fields'> | undefined): string {
   const kind = Number(address.split(':')[0])
   if (BASE_NAMES[kind]) return BASE_NAMES[kind]
@@ -71,7 +71,7 @@ export function typeNameOf(address: string, file: Pick<FileFields, 'forms' | 'fi
   if (k !== 'osnova.highlight') return k ?? `kind ${kind}`
   // The word is a field: its newest change, else the first record's seed (§6.1).
   const word = file?.fields.word?.value ?? form?.tags.find((t) => t[0] === 'set' && t[1] === 'word')?.[2]
-  return (word && WORD_NAMES[word]) ?? (word ? `highlight (${word})` : 'highlight')
+  return (word && WORD_NAMES[word]) ?? (word ? `signal (${word})` : 'signal')
 }
 
 /** The file holding `id`, as it is now, by any of its forms: one read by `#d`, then the file opened. */
