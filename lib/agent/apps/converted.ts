@@ -62,7 +62,10 @@ const FORM_KINDS = [30840, 30842, 30851, 30852]
 const BASE_NAMES: Record<number, string> = { 30840: 'topic', 30842: 'document', 30850: 'project', 30851: 'issue' }
 const WORD_NAMES: Record<string, string> = { todo: 'To-do' }
 
-/** How a person names the type of a form: a base type by its kind, a signal by its word (record what-every-app-called-a-highlight-is-called-a-signal). */
+/**
+ * How a person names the type of a form: a base type by its kind, a signal by its word.
+ * why: https://github.com/estiva-app/estiva-docs/blob/main/decisions/what-every-app-called-a-highlight-is-called-a-signal.md
+ */
 export function typeNameOf(address: string, file: Pick<FileFields, 'forms' | 'fields'> | undefined): string {
   const kind = Number(address.split(':')[0])
   if (BASE_NAMES[kind]) return BASE_NAMES[kind]
