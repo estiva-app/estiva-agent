@@ -821,7 +821,22 @@ it are easy to break:
   the plugin root. A file in the wrong place is not an error: it is ignored, and
   presents as a plugin that installs cleanly and contributes no tools.
 
-**The plugin carries one skill, `skills/journal/SKILL.md`** (THE-25): when
+**The plugin's second skill, `skills/mark-a-page/SKILL.md`** (HIGH-5): when
+the person names a page and asks Claude to go through it, it reads the page
+with `file blocks` and marks it with `file mark` (MCP `file_blocks`,
+`file_mark`). `blocks` prints each block's id and words, `pin` (the save they
+are in) and `marked`, the highlights already marked from the page (`#o`, a
+deleted one left out) with each passage's words. `mark <page> --pin --word
+--title --passages '[{"blocks":[ids],"words":"…","end":"…"}]'` writes one
+`kind:30852` with protocol's `markHighlightEvent`, filed in the page's team,
+its passages in `sources` (SPEC §6.1): the words must be in the block word for
+word, a passage already marked or a page saved since `pin` is refused with
+nothing published. When someone other than the person this agent works for
+made the page, the mark names them (`p`), which tells them and places them on
+nothing (record
+an-agents-mark-on-a-page-someone-else-made-names-them-and-places-them-on-nothing).
+
+**The plugin's first skill, `skills/journal/SKILL.md`** (THE-25): when
 any session records a Decision or an Update on a project's Journal, with no
 process skills of ours. The Desktop extension and Cursor take no skills, so
 the server's MCP `instructions` (`JOURNAL_INSTRUCTIONS` in
