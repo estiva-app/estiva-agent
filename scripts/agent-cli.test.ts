@@ -1407,6 +1407,59 @@ console.log('— move-project: what the relay is sent, and what the agent says (
       String(said instanceof Error ? said.message : said.why),
     )
   }
+  {
+    /*
+      85a28cac: an agent archives a team for its person. Readers count the archive when the person this agent works
+      for is one of the team's owners or admins, and never for the agent's own row (SPEC §3.2, §3.3), so the command
+      publishes in the first case and refuses, with nothing sent, in the second.
+    */
+    const [person, stranger] = ['b'.repeat(64), 'c'.repeat(64)]
+    const agent = 'a'.repeat(64)
+    const owned = (id: string, name: string, owners: string[]) => [
+      relayEvent(39000, [['d', id], ['name', name]]),
+      relayEvent(39001, [['d', id], ...owners.map((key) => ['p', key, 'owner'])]),
+      relayEvent(30890, [['d', id]]),
+    ]
+    const archive = async (folders: SignedEvent[], owner: string | undefined) => {
+      const events = [...fixture.events, manifest.event, ...folders]
+      const sent: SignedEvent[] = []
+      const values = (e: SignedEvent, name: string) => e.tags.filter((t) => t[0] === name).map((t) => t[1])
+      const matches = (e: SignedEvent, filter: Record<string, unknown>) =>
+        (!Array.isArray(filter.ids) || filter.ids.includes(e.id)) &&
+        (!Array.isArray(filter.kinds) || filter.kinds.includes(e.kind)) &&
+        (!Array.isArray(filter.authors) || filter.authors.includes(e.pubkey)) &&
+        Object.entries(filter).every(([key, wanted]) => !key.startsWith('#') || (wanted as string[]).some((v) => values(e, key.slice(1)).includes(v)))
+      const queryAll = withListRead(() => events, (filters) => [...new Set(filters.flatMap((filter) => events.filter((e) => matches(e, filter))))])
+      const context = {
+        relayUrl: 'https://estiva.example',
+        relay: { queryAll, query: queryAll, publish: async (event: SignedEvent) => (sent.push(event), { ok: true, eventId: event.id }) },
+        signer: { pubkey: agent, sign: async (event: SignedEvent) => ({ ...event, id: String(sent.length).padStart(64, '0'), sig: '' }) },
+        owner: () => owner,
+      }
+      const command = shipApp.commands.find((c) => c.name === 'archive')!
+      const said = await command.run(context as never, { positional: ['Alpha'], flags: { resolution: 'done' } } as never).then(
+        (result) => result as Record<string, any>,
+        (error: Error) => error,
+      )
+      return { said, sent }
+    }
+    {
+      const { said, sent } = await archive(owned(alpha, 'Alpha', [person]), person)
+      check(
+        'an agent whose person owns a team archives it: one archived change on the team, signed by the agent',
+        sent.length === 1 && sent[0].pubkey === agent && tag(sent[0], 'h') === alpha && JSON.stringify(sent[0].tags).includes('archived'),
+        String(said instanceof Error ? said.message : JSON.stringify(sent.map((e) => e.tags))),
+      )
+    }
+    {
+      const { said, sent } = await archive(owned(alpha, 'Alpha', [agent, stranger]), person)
+      check(
+        'an agent listed as an owner itself, whose person is not, is refused with nothing published: its own row counts for nothing',
+        sent.length === 0 && said instanceof BadRequest && said.message.includes('the person this agent works for is neither'),
+        String(said instanceof Error ? said.message : JSON.stringify(sent.map((e) => e.tags))),
+      )
+    }
+  }
 }
 
 console.log(failures === 0 ? '\nAll agent CLI checks passed.' : `\n${failures} failed.`)

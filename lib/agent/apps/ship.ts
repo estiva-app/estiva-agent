@@ -1729,9 +1729,17 @@ async function archiveFile(context: AgentContext, args: ParsedArgs, command: 'ar
   if (target.kind === 'team') {
     const folder = target.file
     if (!folder.channel) throw new BadRequest(`The team “${name}” has no channel address on the relay, so there is nothing to set archived on.`)
-    // The relay accepts this from any member; readers count it only from an owner or admin (SPEC §3.2), so from anybody else it would be accepted and ignored.
-    if (folder.admins && !folder.admins.includes(context.signer.pubkey)) {
-      throw new BadRequest(`Only the owners and admins of “${name}” can archive it — readers ignore an archive from anybody else, and this identity is neither. Nothing was published.`)
+    // The relay accepts this from any member; readers count it only from an owner or admin, or a person's own agent
+    // whose person is one (SPEC §3.2, §3.3), so from anybody else it would be accepted and ignored. An agent's own row
+    // on the list counts for nothing: it archives for its person.
+    // why: https://github.com/estiva-app/estiva-docs/blob/main/decisions/the-relay-reads-whose-agent-a-key-is-from-its-current-profile.md
+    const person = context.owner?.()
+    if (folder.admins && !folder.admins.includes(person ?? context.signer.pubkey)) {
+      throw new BadRequest(
+        person
+          ? `Only the owners and admins of “${name}”, and their own agents, can archive it — the person this agent works for is neither, so readers would ignore it. Nothing was published.`
+          : `Only the owners and admins of “${name}” can archive it — readers ignore an archive from anybody else, and this identity is neither. Nothing was published.`,
+      )
     }
     const [change] = planArchiveFolder(context.signer.pubkey, Date.now(), {
       folder: folder.id,
