@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict'
 import { answering, buildDecline, buildSuggestion, buildUndoAdd, listAnswer, suggestionOf } from '@estiva-app/interop'
 import type { SignedEvent } from '@estiva-app/protocol'
-import { answeredBy, listEntries, openProjects } from '../lib/agent/apps/finder'
+import { addedSomewhere, answeredBy, listEntries, openProjects } from '../lib/agent/apps/finder'
 
 const CLAUDE = 'c'.repeat(64)
 const MIKY = 'a'.repeat(64)
@@ -44,9 +44,15 @@ console.log('✅ the finder skips signals the project already suggested, decline
   const s = offer('s6', 1_800_000_000_000)
   const add = signed(answering({ ...entry('s6', 'true', 1_800_000_050), id: undefined, sig: undefined } as never, s.id, 'accepts') as object)
   const undo = signed(buildUndoAdd({ pubkey: MIKY, add, createdAtMs: 1_800_000_060_000 }) as object)
+  // As read in production: the suggestions' `#e` read returns the add (it names the suggestion), never the undo (it
+  // names only the add); the undo comes with the list's own changes, read by `#o`.
   assert.equal(answeredBy(project, [s, add], [add]).get('s6'), 'listed', 'an add lists it')
-  assert.equal(answeredBy(project, [s, add, undo], [add, undo]).get('s6'), 'suggested', 'an undone add lists nothing and the offer waits again')
+  assert.equal(answeredBy(project, [s, add], [add, undo]).get('s6'), 'suggested', 'an undone add lists nothing and the offer waits again')
+  const elsewhere = signed({ ...entry('s7', 'true', 1_800_000_000), tags: entry('s7', 'true', 1_800_000_000).tags.map((t) => (t[0] === 'h' ? ['h', 'another-team'] : t)) })
+  assert.equal(answeredBy(project, [], [elsewhere]).get('s7'), undefined, 'a change filed in another team that names the project lists nothing on it')
   assert.equal(listEntries(project, [add, undo]).get('s6'), undefined, 'the next offer follows no entry')
+  assert.equal(addedSomewhere('s6', [add], () => true), true, "a person's standing add keeps Claude's signal from fading")
+  assert.equal(addedSomewhere('s6', [add, undo], () => true), false, 'an undone add keeps nothing, as Ship reads it')
   console.log('✅ an add undone by a change naming it reads as never made: the signal is not listed and the offer waits')
 }
 

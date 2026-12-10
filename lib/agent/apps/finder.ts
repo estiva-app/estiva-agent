@@ -62,13 +62,37 @@ async function answersAbout(context: AgentContext, projects: readonly Project[])
   return [...suggestions, ...statements, ...undone]
 }
 
+const tagOf = (event: { tags: string[][] }, name: string): string | undefined => event.tags.find((t) => t[0] === name)?.[1]
+
+/**
+ * Whether a person's add of the signal stands on any file's list (§6.1 "added"), as Ship reads it: per file, the entry
+ * that stands once undone adds are left out (`listHeads`), set to `true` by a person.
+ */
+export function addedSomewhere(d: string, lists: readonly SignedEvent[], isPerson: (key: string) => boolean): boolean {
+  const byFile = new Map<string, SignedEvent[]>()
+  for (const e of lists) {
+    if (tagOf(e, 'field') !== `lists:${d}`) continue
+    const file = tagOf(e, 'a') ?? ''
+    byFile.set(file, [...(byFile.get(file) ?? []), e])
+  }
+  for (const entries of byFile.values()) {
+    const head = listHeads(entries).get(`lists:${d}`)
+    const stands = head ? entries.find((e) => e.id === head) : undefined
+    if (stands && tagOf(stands, 'value') === 'true' && isPerson(stands.pubkey)) return true
+  }
+  return false
+}
+
 /** What one project already says about each signal: listed, suggested (waiting), declined, or answered before. */
 /**
  * The project's list as it stands: the newest entry per signal (§6.14), by signal d, read by interop's `listHeads`,
  * so an add someone undid and its undo read as if neither was made (§6.16; Miky, 10 Dec).
  */
-export function listEntries(project: Pick<Project, 'id'>, lists: readonly SignedEvent[]): Map<string, SignedEvent> {
-  const own = lists.filter((e) => e.tags.find((t) => t[0] === 'O')?.[1] === project.id && (e.tags.find((t) => t[0] === 'field')?.[1] ?? '').startsWith('lists:'))
+export function listEntries(project: Pick<Project, 'id' | 'contentFolder'>, lists: readonly SignedEvent[]): Map<string, SignedEvent> {
+  // Its own changes, filed in its team: never one filed elsewhere that names it (review-security).
+  const own = lists.filter(
+    (e) => tagOf(e, 'O') === project.id && tagOf(e, 'h') === project.contentFolder && (tagOf(e, 'field') ?? '').startsWith('lists:'),
+  )
   const byId = new Map(own.map((e) => [e.id, e]))
   const newest = new Map<string, SignedEvent>()
   for (const [field, id] of listHeads(own)) {
@@ -82,7 +106,9 @@ export function answeredBy(project: Pick<Project, 'id' | 'contentFolder'>, event
   const out = new Map<string, string>()
   const newest = listEntries(project, lists)
   const heads = new Map([...newest].map(([d, e]) => [`lists:${d}`, e.id]))
-  for (const { suggestion, state } of suggestionsFor({ id: project.id, team: project.contentFolder }, { events, heads })) {
+  // An add's undo names only the add, so the suggestions' `#e` read never returns it: it is among the list's changes.
+  const all = [...new Map([...events, ...lists].map((e) => [e.id, e])).values()]
+  for (const { suggestion, state } of suggestionsFor({ id: project.id, team: project.contentFolder }, { events: all, heads })) {
     const d = listedBy(suggestion)
     // A lapsed one (the list changed since) answers nothing: it may be offered again.
     if (d && !out.has(d) && state.state !== 'lapsed') out.set(d, state.state === 'waiting' ? 'suggested' : state.state)
@@ -108,9 +134,7 @@ export function findSignalsCommand(load: (context: AgentContext) => Promise<{ pr
         answersAbout(context, open),
       ])
       const isPerson = await peopleAmong(context, [...marked.map((m) => m.by), ...touches.map((t) => t.pubkey), ...lists.map((e) => e.pubkey)])
-      const listedTrue = new Set(
-        lists.filter((e) => e.tags.find((t) => t[0] === 'value')?.[1] === 'true' && isPerson(e.pubkey)).flatMap((e) => e.tags.filter((t) => t[0] === 'o').map((t) => t[1])),
-      )
+      const listedTrue = new Set(ds.filter((d) => addedSomewhere(d, lists, isPerson)))
       const now = Date.now()
       const answered = open.map((p) => ({ project: p, said: answeredBy(p, answers, lists) }))
       return {

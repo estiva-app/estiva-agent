@@ -32435,8 +32435,25 @@ async function answersAbout(context2, projects) {
   const undone = statements.length ? await query([{ kinds: [5], "#e": statements.map((s) => s.id) }]) : [];
   return [...suggestions, ...statements, ...undone];
 }
+var tagOf4 = (event, name) => event.tags.find((t) => t[0] === name)?.[1];
+function addedSomewhere(d, lists, isPerson) {
+  const byFile = /* @__PURE__ */ new Map();
+  for (const e of lists) {
+    if (tagOf4(e, "field") !== `lists:${d}`) continue;
+    const file = tagOf4(e, "a") ?? "";
+    byFile.set(file, [...byFile.get(file) ?? [], e]);
+  }
+  for (const entries of byFile.values()) {
+    const head = listHeads(entries).get(`lists:${d}`);
+    const stands = head ? entries.find((e) => e.id === head) : void 0;
+    if (stands && tagOf4(stands, "value") === "true" && isPerson(stands.pubkey)) return true;
+  }
+  return false;
+}
 function listEntries2(project, lists) {
-  const own2 = lists.filter((e) => e.tags.find((t) => t[0] === "O")?.[1] === project.id && (e.tags.find((t) => t[0] === "field")?.[1] ?? "").startsWith("lists:"));
+  const own2 = lists.filter(
+    (e) => tagOf4(e, "O") === project.id && tagOf4(e, "h") === project.contentFolder && (tagOf4(e, "field") ?? "").startsWith("lists:")
+  );
   const byId2 = new Map(own2.map((e) => [e.id, e]));
   const newest = /* @__PURE__ */ new Map();
   for (const [field, id] of listHeads(own2)) {
@@ -32449,7 +32466,8 @@ function answeredBy2(project, events, lists) {
   const out = /* @__PURE__ */ new Map();
   const newest = listEntries2(project, lists);
   const heads = new Map([...newest].map(([d, e]) => [`lists:${d}`, e.id]));
-  for (const { suggestion, state } of suggestionsFor({ id: project.id, team: project.contentFolder }, { events, heads })) {
+  const all = [...new Map([...events, ...lists].map((e) => [e.id, e])).values()];
+  for (const { suggestion, state } of suggestionsFor({ id: project.id, team: project.contentFolder }, { events: all, heads })) {
     const d = listedBy(suggestion);
     if (d && !out.has(d) && state.state !== "lapsed") out.set(d, state.state === "waiting" ? "suggested" : state.state);
   }
@@ -32473,9 +32491,7 @@ function findSignalsCommand(load) {
         answersAbout(context2, open2)
       ]);
       const isPerson = await peopleAmong(context2, [...marked.map((m) => m.by), ...touches.map((t) => t.pubkey), ...lists.map((e) => e.pubkey)]);
-      const listedTrue = new Set(
-        lists.filter((e) => e.tags.find((t) => t[0] === "value")?.[1] === "true" && isPerson(e.pubkey)).flatMap((e) => e.tags.filter((t) => t[0] === "o").map((t) => t[1]))
-      );
+      const listedTrue = new Set(ds.filter((d) => addedSomewhere(d, lists, isPerson)));
       const now = Date.now();
       const answered = open2.map((p) => ({ project: p, said: answeredBy2(p, answers2, lists) }));
       return {
@@ -33795,15 +33811,15 @@ var journalCommand = {
   }
 };
 var MAX_ENTRIES = 300;
-var tagOf4 = (event, name) => event.tags.find((t) => t[0] === name)?.[1];
+var tagOf5 = (event, name) => event.tags.find((t) => t[0] === name)?.[1];
 async function journalOf(context2, abouts, host, projectTitle) {
   if (!abouts.size) return [];
   const reader2 = relayQuery(context2);
   const changes = await reader2([{ kinds: [KIND_CHANGE], "#o": [...abouts.keys()], "#K": [TYPE] }]);
   const named = /* @__PURE__ */ new Set();
   for (const change2 of [...changes].sort((a, b) => b.created_at - a.created_at)) {
-    const a = tagOf4(change2, "a");
-    if (tagOf4(change2, "K") === TYPE && a?.startsWith(`${KIND_HIGHLIGHT4}:`)) named.add(a);
+    const a = tagOf5(change2, "a");
+    if (tagOf5(change2, "K") === TYPE && a?.startsWith(`${KIND_HIGHLIGHT4}:`)) named.add(a);
   }
   const addresses = [...named].slice(0, MAX_ENTRIES);
   if (!addresses.length) return [];
@@ -33811,7 +33827,7 @@ async function journalOf(context2, abouts, host, projectTitle) {
   const wanted = new Set(addresses);
   const entries = files.flatMap((file) => {
     const { root, fields } = file;
-    if (!wanted.has(file.address) || tagOf4(root, "k") !== TYPE) return [];
+    if (!wanted.has(file.address) || tagOf5(root, "k") !== TYPE) return [];
     if (fields.deleted?.value === "true" || fields.archived?.value === "true") return [];
     const onRoot = (field) => root.tags.find((t) => t[0] === "set" && t[1] === field)?.[2];
     const word = fields.word?.value ?? onRoot("word");
@@ -33822,13 +33838,13 @@ async function journalOf(context2, abouts, host, projectTitle) {
   const names2 = await profilesOf(reader2, entries.flatMap(({ file, decider }) => [file.root.pubkey, decider, file.fields.status?.event.pubkey, file.fields.decider?.event.pubkey]));
   const name = (key) => names2.get(key)?.name ?? `${key.slice(0, 8)}\u2026`;
   const titleOf2 = (file) => file.fields.title?.value ?? file.root.tags.find((t) => t[0] === "set" && t[1] === "title")?.[2] ?? "";
-  const byD = new Map(files.map((file) => [tagOf4(file.root, "d"), file]));
-  const idOf2 = (file) => tagOf4(file.root, "d") ?? "";
+  const byD = new Map(files.map((file) => [tagOf5(file.root, "d"), file]));
+  const idOf2 = (file) => tagOf5(file.root, "d") ?? "";
   const suggested = await suggestionsAbout(
     context2,
     entries.filter(({ word }) => word === "todo").map(({ file }) => ({
       id: idOf2(file),
-      team: tagOf4(file.root, "h") ?? "",
+      team: tagOf5(file.root, "h") ?? "",
       ...headsOf(file)
     })),
     projectTitle
