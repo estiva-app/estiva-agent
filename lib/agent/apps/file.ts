@@ -61,6 +61,7 @@ import { askedToMentionInText, fileText, mentionedKeys, NO_MENTIONS, planMention
 import { profilesOf } from '../profiles'
 import { resolveOne } from '../resolve'
 import { addToInitiativeCommand, initiativesCommand, printedInitiatives } from './initiatives'
+import { blocksCommand, markCommand } from './marks'
 import { summaryAction, summaryRoute, summaryText, summaryWarning } from '../summary'
 import { mergedLine, textAsks } from '../text-merge'
 
@@ -526,6 +527,8 @@ export const fileApp: AgentApp = {
         }
       },
     },
+    blocksCommand,
+    markCommand,
     {
       name: 'describe',
       signs: [KIND_CHANGE],

@@ -604,4 +604,36 @@ console.log('\n— Every verb takes the file’s link (ANA-2) —')
 }
 
 console.log(failures ? `\n${failures} failed.` : '\nAll file checks passed.')
+console.log('— Marking a page (HIGH-5) —')
+{
+  const MIKY = 'd'.repeat(64)
+  const mark = async (maker: string, owner: string | undefined, passages: unknown[]) => {
+    const { context, published } = workspace()
+    const ctx = context as unknown as { signer: { pubkey: string }; owner?: () => string | undefined }
+    ctx.signer.pubkey = maker
+    const made = await run('create', context, [], { folder: 'QA', type: 'document', title: 'Meeting', description: 'We ship Friday.\n\nKaterina: the export could wait.' })
+    ctx.signer.pubkey = SELF
+    ctx.owner = () => owner
+    const read = await run('blocks', context, [made.created.address], {})
+    const ids = (read.blocks as { id: string }[]).map((b) => b.id)
+    const before = published.length
+    const refused = await refusal(run('mark', context, [made.created.address], { pin: read.pin, word: 'decision', title: 'Ship Friday', passages: JSON.stringify(passages.map((p) => (p === 0 ? { blocks: [ids[0]], words: 'ship Friday' } : { blocks: [ids[1]] }))) }))
+    return { refused, wrote: published.slice(before), page: made.created.address as string }
+  }
+  const other = await mark(QA2, MIKY, [0, 1])
+  const [h] = other.wrote
+  check(
+    'file mark on a page QA-2 made signs one highlight, filed in the page’s team, from the page, naming QA-2 and nobody else',
+    other.wrote.length === 1 && h.kind === 30852 && h.pubkey === SELF && tag(h, 'k') === 'osnova.highlight' && tag(h, 'h') === FOLDER &&
+      tag(h, 'o') === other.page.split(':')[2] && JSON.stringify(tags(h, 'p')) === JSON.stringify([QA2]),
+    other.refused || JSON.stringify(h?.tags),
+  )
+  const own = await mark(MIKY, MIKY, [0])
+  check('…and on a page the person this agent works for made, names nobody', own.wrote.length === 1 && tags(own.wrote[0], 'p').length === 0, own.refused || JSON.stringify(own.wrote[0]?.tags))
+  const unknown = await mark(QA2, undefined, [0])
+  check('…and with no owner from Estiva ID, refuses with nothing published', unknown.wrote.length === 0 && unknown.refused.includes('no owner'), unknown.refused)
+  const twice = await mark(QA2, MIKY, [0, 0])
+  check('…and refuses the same passage twice in one mark, nothing published', twice.wrote.length === 0 && twice.refused.includes('same words'), twice.refused)
+}
+
 process.exit(failures ? 1 : 0)

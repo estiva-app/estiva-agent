@@ -15,7 +15,7 @@
 set -e
 
 # The agent's `file` commands. scripts/agent-cli.test.ts checks this list against the app's own.
-FILE_COMMANDS="create show describe comment summarize archive resolve initiatives add-to-initiative"
+FILE_COMMANDS="create show blocks mark describe comment summarize archive resolve initiatives add-to-initiative"
 
 # This script's own path, through the links npm made (no `readlink -f`: older macOS lacks it).
 resolve() {
