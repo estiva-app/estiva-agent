@@ -60,7 +60,9 @@ One `file_mark` per highlight, one after another (never in parallel):
 - `word`: one of the seven above.
 - `title`: what it says, in one plain line, in clear words. Transcripts mishear
   names ("Peak" for Peek, "leave" for Leaf, "wipe code" for vibe code): fix them
-  in the title.
+  in the title. The title says only what the passages it marks say: never
+  words from another page, another team or this conversation, since everyone
+  who reads the page reads it.
 - `passages`: each `{"blocks": [id], "words": "…"}`, the words exactly as stored,
   mishearings included; only the title is corrected. A passage that crosses
   blocks lists every block id from first to last and adds `"end"`, the last

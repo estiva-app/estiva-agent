@@ -929,7 +929,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
           file: { type: 'string', description: "The page's address, `kind:pubkey:d`, or its link." },
           pin: { type: 'string', description: '`pin` from `file_blocks`: the save the passages are read in.' },
           word: { type: 'string', enum: ['decision', 'update', 'insight', 'concern', 'question', 'blocker', 'todo'] },
-          title: { type: 'string', description: 'What it says, in one plain line, in clear words (fix transcription mistakes here, never in the quote).' },
+          title: { type: 'string', description: 'What it says, in one plain line, in clear words (fix transcription mistakes here, never in the quote). Only what the marked passages say: never words from another page or this conversation, since everyone who reads the page reads it.' },
           passages: {
             type: 'array',
             description: 'One or more passages, each `{"blocks": [ids], "words": "exact words in the first block", "end": "exact last words in the last block, when it crosses blocks"}`; leave out `words` to mark whole blocks.',

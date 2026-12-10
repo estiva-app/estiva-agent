@@ -2,6 +2,9 @@
  * `file blocks` / `file mark` (HIGH-5): the passage a run writes for the words it quotes, how a second run finds a
  * passage already marked, which highlights count as already on the page, and whom a mark names. Offline.
  */
+import { schnorr } from '@noble/curves/secp256k1'
+import { sha256 } from '@noble/hashes/sha256'
+import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils'
 import type { SignedEvent } from '@estiva-app/protocol'
 import { blocksOfDocument, foldMarked, passageOf, samePassage, tellOf } from '../lib/agent/apps/marks'
 
@@ -88,6 +91,22 @@ const KATERINA = 'f'.repeat(64)
 check('a page someone else made: the mark names them', tellOf(KATERINA, undefined, ME, MIKY) === KATERINA)
 check('a page the person this agent works for made: nobody (a run you started tells you nothing)', tellOf(MIKY, undefined, ME, MIKY) === undefined)
 check('a page this agent made: nobody', tellOf(ME, undefined, ME, MIKY) === undefined)
+
+// A page another agent made: its profile names its person (NIP-OA, signed by that person), and the mark names them.
+const agentOf = (ownerSecret: Uint8Array): { pubkey: string; profile: SignedEvent } => {
+  const agentSecret = schnorr.utils.randomPrivateKey()
+  const pubkey = bytesToHex(schnorr.getPublicKey(agentSecret))
+  const owner = bytesToHex(schnorr.getPublicKey(ownerSecret))
+  const sig = bytesToHex(schnorr.sign(sha256(utf8ToBytes(`nostr:agent-auth:${pubkey}:`)), ownerSecret))
+  return { pubkey, profile: { id: '0'.repeat(64), pubkey, kind: 0, created_at: 1, sig: '', content: JSON.stringify({ name: 'Claude', bot: true }), tags: [['auth', owner, '', sig]] } as SignedEvent }
+}
+const katerinaSecret = schnorr.utils.randomPrivateKey()
+const katerina = bytesToHex(schnorr.getPublicKey(katerinaSecret))
+const herAgent = agentOf(katerinaSecret)
+check('a page another person’s agent made: the mark names that person, not the agent', tellOf(herAgent.pubkey, herAgent.profile, ME, MIKY) === katerina)
+const mikySecret = schnorr.utils.randomPrivateKey()
+const mikysOtherAgent = agentOf(mikySecret)
+check('a page another agent of the person this agent works for made: nobody', tellOf(mikysOtherAgent.pubkey, mikysOtherAgent.profile, ME, bytesToHex(schnorr.getPublicKey(mikySecret))) === undefined)
 
 if (failures) {
   console.log(`${failures} mark check(s) failed`)
