@@ -32407,12 +32407,7 @@ async function answersAbout(context2, projects) {
   const undone = statements.length ? await query([{ kinds: [5], "#e": statements.map((s) => s.id) }]) : [];
   return [...suggestions, ...statements, ...undone];
 }
-function answeredBy2(project, events, lists) {
-  const out = /* @__PURE__ */ new Map();
-  for (const { suggestion, state } of suggestionsFor({ id: project.id, team: project.contentFolder }, { events, heads: /* @__PURE__ */ new Map() })) {
-    const d = listedBy(suggestion);
-    if (d && !out.has(d)) out.set(d, state.state === "waiting" || state.state === "lapsed" ? "suggested" : state.state);
-  }
+function listEntries2(project, lists) {
   const newest = /* @__PURE__ */ new Map();
   for (const e of lists) {
     if (e.tags.find((t) => t[0] === "O")?.[1] !== project.id) continue;
@@ -32421,6 +32416,16 @@ function answeredBy2(project, events, lists) {
     const d = field.slice("lists:".length);
     const was = newest.get(d);
     if (!was || e.created_at > was.created_at || e.created_at === was.created_at && e.id > was.id) newest.set(d, e);
+  }
+  return newest;
+}
+function answeredBy2(project, events, lists) {
+  const out = /* @__PURE__ */ new Map();
+  const newest = listEntries2(project, lists);
+  const heads = new Map([...newest].map(([d, e]) => [`lists:${d}`, e.id]));
+  for (const { suggestion, state } of suggestionsFor({ id: project.id, team: project.contentFolder }, { events, heads })) {
+    const d = listedBy(suggestion);
+    if (d && !out.has(d) && state.state !== "lapsed") out.set(d, state.state === "waiting" ? "suggested" : state.state);
   }
   for (const [d, e] of newest) if (e.tags.find((t) => t[0] === "value")?.[1] === "true") out.set(d, "listed");
   return out;
@@ -32441,7 +32446,7 @@ function findSignalsCommand(load) {
         ds.length ? query([{ kinds: [KIND_CHANGE8], "#o": ds }]) : [],
         answersAbout(context2, open2)
       ]);
-      const isPerson = await peopleAmong(context2, [...marked.map((m) => m.by), ...touches.map((t) => t.pubkey)]);
+      const isPerson = await peopleAmong(context2, [...marked.map((m) => m.by), ...touches.map((t) => t.pubkey), ...lists.map((e) => e.pubkey)]);
       const listedTrue = new Set(
         lists.filter((e) => e.tags.find((t) => t[0] === "value")?.[1] === "true" && isPerson(e.pubkey)).flatMap((e) => e.tags.filter((t) => t[0] === "o").map((t) => t[1]))
       );
@@ -32489,15 +32494,17 @@ function suggestSignalCommand(load, findProject2) {
         query([{ kinds: [KIND_CHANGE8], "#o": [d] }]),
         answersAbout(context2, [project])
       ]);
-      const deleted = changes.filter((c) => c.tags.find((t) => t[0] === "field")?.[1] === "deleted").sort((a, b) => b.created_at - a.created_at)[0];
-      if (!root || deleted?.tags.find((t) => t[0] === "value")?.[1] === "true") throw new BadRequest(`No signal readable at ${signal}. Nothing was published.`);
+      const latest2 = (field) => changes.filter((c) => c.tags.find((t) => t[0] === "field")?.[1] === field).sort((a, b) => b.created_at - a.created_at)[0]?.tags.find((t) => t[0] === "value")?.[1];
+      if (!root || latest2("deleted") === "true") throw new BadRequest(`No signal readable at ${signal}. Nothing was published.`);
+      if (latest2("archived") === "true") throw new BadRequest(`The signal at ${signal} is archived. Nothing was published.`);
       const said = answeredBy2(project, answers2, lists).get(d);
       if (said) throw new BadRequest(`${project.title} already answered this signal (${said}). Nothing was published.`);
       const title = (changes.filter((c) => c.tags.find((t) => t[0] === "field")?.[1] === "title").sort((a, b) => b.created_at - a.created_at)[0]?.tags.find((t) => t[0] === "value")?.[1] ?? root.tags.find((t) => t[0] === "title")?.[1] ?? "").trim();
       const unsigned = buildSuggestion({
         pubkey: context2.signer.pubkey,
         file: { address: project.addr, id: project.id, type: PROJECT_TYPE3, team: project.contentFolder },
-        answer: listAnswer(d),
+        // It follows the project's current entry for the signal, a taken-off one included (§6.16 `based`).
+        answer: listAnswer(d, listEntries2(project, lists).get(d)?.id ?? ""),
         reason: title || "A signal from a page",
         createdAtMs: Date.now()
       });

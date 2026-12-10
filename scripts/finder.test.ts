@@ -26,6 +26,18 @@ const said = answeredBy(project, [s1, s2, no], [entry('s3', 'true', 1_800_000_00
 assert.deepEqual(Object.fromEntries(said), { s1: 'suggested', s2: 'declined', s3: 'listed' }, 'a waiting, a declined and a listed signal are answered; one taken off the list is not')
 console.log('✅ the finder skips signals the project already suggested, declined or lists, and offers one it took off again')
 
+{
+  // A signal taken off the list and offered again: the offer that follows the take-off waits (and shows in Ship);
+  // one made before it, on the empty list, lapsed and answers nothing, so the finder may offer it again.
+  const on = entry('s5', 'true', 1_800_000_000)
+  const off = entry('s5', 'false', 1_800_000_100)
+  const stale = offer('s5', 1_800_000_000_500)
+  assert.equal(answeredBy(project, [stale], [on, off]).get('s5'), undefined, 'an offer made on an older list answers nothing')
+  const fresh = signed(buildSuggestion({ pubkey: CLAUDE, file, answer: listAnswer('s5', off.id), reason: 'A decision', createdAtMs: 1_800_000_200_000 }) as object)
+  assert.equal(answeredBy(project, [fresh], [on, off]).get('s5'), 'suggested', 'an offer following the take-off waits')
+  console.log('✅ an offer of a signal taken off follows that entry and waits; an older offer lapsed and does not block')
+}
+
 const base = { addr: '', title: '', description: '', status: '', author: '', createdAt: 0, contentFolder: TEAM, rootId: '' }
 const open = openProjects([
   { ...base, id: 'a', archived: false, stage: 'started' },

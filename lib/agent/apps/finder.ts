@@ -63,13 +63,8 @@ async function answersAbout(context: AgentContext, projects: readonly Project[])
 }
 
 /** What one project already says about each signal: listed, suggested (waiting), declined, or answered before. */
-export function answeredBy(project: Pick<Project, 'id' | 'contentFolder'>, events: readonly SignedEvent[], lists: readonly SignedEvent[]): Map<string, string> {
-  const out = new Map<string, string>()
-  for (const { suggestion, state } of suggestionsFor({ id: project.id, team: project.contentFolder }, { events, heads: new Map() })) {
-    const d = listedBy(suggestion)
-    if (d && !out.has(d)) out.set(d, state.state === 'waiting' || state.state === 'lapsed' ? 'suggested' : state.state)
-  }
-  // The project's list as it stands: the newest entry per signal (§6.14).
+/** The project's list as it stands: the newest entry per signal (§6.14), by signal d. */
+export function listEntries(project: Pick<Project, 'id'>, lists: readonly SignedEvent[]): Map<string, SignedEvent> {
   const newest = new Map<string, SignedEvent>()
   for (const e of lists) {
     if (e.tags.find((t) => t[0] === 'O')?.[1] !== project.id) continue
@@ -78,6 +73,18 @@ export function answeredBy(project: Pick<Project, 'id' | 'contentFolder'>, event
     const d = field.slice('lists:'.length)
     const was = newest.get(d)
     if (!was || e.created_at > was.created_at || (e.created_at === was.created_at && e.id > was.id)) newest.set(d, e)
+  }
+  return newest
+}
+
+export function answeredBy(project: Pick<Project, 'id' | 'contentFolder'>, events: readonly SignedEvent[], lists: readonly SignedEvent[]): Map<string, string> {
+  const out = new Map<string, string>()
+  const newest = listEntries(project, lists)
+  const heads = new Map([...newest].map(([d, e]) => [`lists:${d}`, e.id]))
+  for (const { suggestion, state } of suggestionsFor({ id: project.id, team: project.contentFolder }, { events, heads })) {
+    const d = listedBy(suggestion)
+    // A lapsed one (the list changed since) answers nothing: it may be offered again.
+    if (d && !out.has(d) && state.state !== 'lapsed') out.set(d, state.state === 'waiting' ? 'suggested' : state.state)
   }
   for (const [d, e] of newest) if (e.tags.find((t) => t[0] === 'value')?.[1] === 'true') out.set(d, 'listed')
   return out
@@ -99,7 +106,7 @@ export function findSignalsCommand(load: (context: AgentContext) => Promise<{ pr
         ds.length ? (query([{ kinds: [KIND_CHANGE], '#o': ds }]) as Promise<SignedEvent[]>) : [],
         answersAbout(context, open),
       ])
-      const isPerson = await peopleAmong(context, [...marked.map((m) => m.by), ...touches.map((t) => t.pubkey)])
+      const isPerson = await peopleAmong(context, [...marked.map((m) => m.by), ...touches.map((t) => t.pubkey), ...lists.map((e) => e.pubkey)])
       const listedTrue = new Set(
         lists.filter((e) => e.tags.find((t) => t[0] === 'value')?.[1] === 'true' && isPerson(e.pubkey)).flatMap((e) => e.tags.filter((t) => t[0] === 'o').map((t) => t[1])),
       )
@@ -148,10 +155,11 @@ export function suggestSignalCommand(load: (context: AgentContext) => Promise<{ 
         query([{ kinds: [KIND_CHANGE], '#o': [d] }]) as Promise<SignedEvent[]>,
         answersAbout(context, [project]),
       ])
-      const deleted = changes
-        .filter((c) => c.tags.find((t) => t[0] === 'field')?.[1] === 'deleted')
-        .sort((a, b) => b.created_at - a.created_at)[0]
-      if (!root || deleted?.tags.find((t) => t[0] === 'value')?.[1] === 'true') throw new BadRequest(`No signal readable at ${signal}. Nothing was published.`)
+      const latest = (field: string) =>
+        changes.filter((c) => c.tags.find((t) => t[0] === 'field')?.[1] === field).sort((a, b) => b.created_at - a.created_at)[0]?.tags.find((t) => t[0] === 'value')?.[1]
+      if (!root || latest('deleted') === 'true') throw new BadRequest(`No signal readable at ${signal}. Nothing was published.`)
+      // Ship never shows an archived signal, so a suggestion of one would wait unseen and block the next.
+      if (latest('archived') === 'true') throw new BadRequest(`The signal at ${signal} is archived. Nothing was published.`)
       const said = answeredBy(project, answers, lists).get(d)
       if (said) throw new BadRequest(`${project.title} already answered this signal (${said}). Nothing was published.`)
       const title = (changes.filter((c) => c.tags.find((t) => t[0] === 'field')?.[1] === 'title').sort((a, b) => b.created_at - a.created_at)[0]?.tags.find((t) => t[0] === 'value')?.[1] ??
@@ -161,7 +169,8 @@ export function suggestSignalCommand(load: (context: AgentContext) => Promise<{ 
       const unsigned = buildSuggestion({
         pubkey: context.signer.pubkey,
         file: { address: project.addr, id: project.id, type: PROJECT_TYPE, team: project.contentFolder },
-        answer: listAnswer(d),
+        // It follows the project's current entry for the signal, a taken-off one included (§6.16 `based`).
+        answer: listAnswer(d, listEntries(project, lists).get(d)?.id ?? ''),
         reason: title || 'A signal from a page',
         createdAtMs: Date.now(),
       })
