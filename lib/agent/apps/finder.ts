@@ -10,7 +10,7 @@
  * why: https://github.com/estiva-app/estiva-docs/blob/main/decisions/a-highlight-is-made-on-one-side-and-used-on-the-other-and-only-the-using-app-answers-for-itself.md
  * why: https://github.com/estiva-app/estiva-docs/blob/main/decisions/an-app-that-uses-a-signal-lists-it-on-its-own-file-and-the-add-counts-for-that-files-readers.md
  */
-import { buildSuggestion, listAnswer, listedBy, signalFades, suggestionOf, suggestionRefusal, suggestionsFor } from '@estiva-app/interop'
+import { buildSuggestion, listAnswer, listedBy, listHeads, signalFades, suggestionOf, suggestionRefusal, suggestionsFor } from '@estiva-app/interop'
 import { parseProfile, type SignedEvent } from '@estiva-app/protocol'
 import { relayQuery } from '../act-on-file'
 import { BadRequest, flagValue, type AgentCommand, type AgentContext } from '../cli'
@@ -63,16 +63,17 @@ async function answersAbout(context: AgentContext, projects: readonly Project[])
 }
 
 /** What one project already says about each signal: listed, suggested (waiting), declined, or answered before. */
-/** The project's list as it stands: the newest entry per signal (§6.14), by signal d. */
+/**
+ * The project's list as it stands: the newest entry per signal (§6.14), by signal d, read by interop's `listHeads`,
+ * so an add someone undid and its undo read as if neither was made (§6.16; Miky, 10 Dec).
+ */
 export function listEntries(project: Pick<Project, 'id'>, lists: readonly SignedEvent[]): Map<string, SignedEvent> {
+  const own = lists.filter((e) => e.tags.find((t) => t[0] === 'O')?.[1] === project.id && (e.tags.find((t) => t[0] === 'field')?.[1] ?? '').startsWith('lists:'))
+  const byId = new Map(own.map((e) => [e.id, e]))
   const newest = new Map<string, SignedEvent>()
-  for (const e of lists) {
-    if (e.tags.find((t) => t[0] === 'O')?.[1] !== project.id) continue
-    const field = e.tags.find((t) => t[0] === 'field')?.[1] ?? ''
-    if (!field.startsWith('lists:')) continue
-    const d = field.slice('lists:'.length)
-    const was = newest.get(d)
-    if (!was || e.created_at > was.created_at || (e.created_at === was.created_at && e.id > was.id)) newest.set(d, e)
+  for (const [field, id] of listHeads(own)) {
+    const e = byId.get(id)
+    if (e) newest.set(field.slice('lists:'.length), e)
   }
   return newest
 }

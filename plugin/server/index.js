@@ -29831,8 +29831,9 @@ function fieldsSetIn(change2) {
 function suggestionState(suggestion, context2) {
   const { events } = context2;
   const mayAnswer = (e) => context2.mayAnswer?.(e.pubkey) ?? true;
-  const marked = (marker) => events.filter((e) => e.kind === KIND_CHANGE7 && tagValue5(e, "O") === suggestion.file.id && tagValue5(e, "h") === suggestion.file.team && mayAnswer(e) && e.tags.some((t) => t[0] === "e" && t[1] === suggestion.id && t[3] === marker));
   const undone = new Set(events.filter((e) => e.kind === KIND_DELETION3).flatMap((e) => tagsNamed(e, "e").map((t) => `${e.pubkey}:${t[1]}`)));
+  const undoneAdds = listedBy(suggestion) !== void 0 ? undoneChanges(events) : /* @__PURE__ */ new Set();
+  const marked = (marker) => events.filter((e) => e.kind === KIND_CHANGE7 && tagValue5(e, "O") === suggestion.file.id && tagValue5(e, "h") === suggestion.file.team && mayAnswer(e) && !undoneAdds.has(`${e.pubkey}:${e.id}`) && e.tags.some((t) => t[0] === "e" && t[1] === suggestion.id && t[3] === marker));
   const stated = (action) => events.filter((e) => e.kind === KIND_ASSERTION2 && // Only a no is undone so (§6.16); a withdrawal is a statement, never a deletion.
   !(action === "declined" && undone.has(`${e.pubkey}:${e.id}`)) && tagValue5(e, "h") === suggestion.file.team && tagValue5(e, "t") === "suggestion" && tagValue5(e, "action") === action && e.tags.find((t) => t[0] === "e" && !t[3])?.[1] === suggestion.id);
   const earliest = (list) => list.reduce((first, e) => !first || later2(first, e) ? e : first, void 0);
@@ -29886,6 +29887,33 @@ function suggestionsFor(file, context2) {
     out.push({ suggestion, state });
   }
   return out.sort((a, b) => b.suggestion.at - a.suggestion.at || (a.suggestion.id < b.suggestion.id ? 1 : -1));
+}
+var UNDOES = "undoes";
+function undoneChanges(events) {
+  const byId2 = new Map(events.filter((e) => e.kind === KIND_CHANGE7).map((e) => [e.id, e]));
+  const out = /* @__PURE__ */ new Set();
+  for (const e of byId2.values()) {
+    for (const t of tagsNamed(e, "e")) {
+      const target = t[3] === UNDOES ? byId2.get(t[1]) : void 0;
+      if (target && target.pubkey === e.pubkey && tagValue5(target, "field") === tagValue5(e, "field") && msOf3(e) >= msOf3(target))
+        out.add(`${target.pubkey}:${target.id}`);
+    }
+  }
+  return out;
+}
+function listHeads(entries) {
+  const undone = undoneChanges(entries);
+  const undoes = new Set(entries.filter((e) => e.tags.some((t) => t[0] === "e" && t[3] === UNDOES && undone.has(`${e.pubkey}:${t[1]}`))).map((e) => e.id));
+  const best = /* @__PURE__ */ new Map();
+  for (const e of entries) {
+    const field = tagValue5(e, "field");
+    if (e.kind !== KIND_CHANGE7 || !field?.startsWith(LISTS2) || undoes.has(e.id) || undone.has(`${e.pubkey}:${e.id}`))
+      continue;
+    const was = best.get(field);
+    if (!was || later2(e, was))
+      best.set(field, e);
+  }
+  return new Map([...best].map(([field, e]) => [field, e.id]));
 }
 var SIGNAL_FADE_MS = 30 * 24 * 60 * 60 * 1e3;
 function signalFades(input) {
@@ -32408,14 +32436,12 @@ async function answersAbout(context2, projects) {
   return [...suggestions, ...statements, ...undone];
 }
 function listEntries2(project, lists) {
+  const own2 = lists.filter((e) => e.tags.find((t) => t[0] === "O")?.[1] === project.id && (e.tags.find((t) => t[0] === "field")?.[1] ?? "").startsWith("lists:"));
+  const byId2 = new Map(own2.map((e) => [e.id, e]));
   const newest = /* @__PURE__ */ new Map();
-  for (const e of lists) {
-    if (e.tags.find((t) => t[0] === "O")?.[1] !== project.id) continue;
-    const field = e.tags.find((t) => t[0] === "field")?.[1] ?? "";
-    if (!field.startsWith("lists:")) continue;
-    const d = field.slice("lists:".length);
-    const was = newest.get(d);
-    if (!was || e.created_at > was.created_at || e.created_at === was.created_at && e.id > was.id) newest.set(d, e);
+  for (const [field, id] of listHeads(own2)) {
+    const e = byId2.get(id);
+    if (e) newest.set(field.slice("lists:".length), e);
   }
   return newest;
 }

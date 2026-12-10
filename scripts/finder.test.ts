@@ -3,9 +3,9 @@
  * added (accepted), or on its list — and never offers a signal to a closed or archived project.
  */
 import assert from 'node:assert/strict'
-import { buildDecline, buildSuggestion, listAnswer, suggestionOf } from '@estiva-app/interop'
+import { answering, buildDecline, buildSuggestion, buildUndoAdd, listAnswer, suggestionOf } from '@estiva-app/interop'
 import type { SignedEvent } from '@estiva-app/protocol'
-import { answeredBy, openProjects } from '../lib/agent/apps/finder'
+import { answeredBy, listEntries, openProjects } from '../lib/agent/apps/finder'
 
 const CLAUDE = 'c'.repeat(64)
 const MIKY = 'a'.repeat(64)
@@ -36,6 +36,18 @@ console.log('✅ the finder skips signals the project already suggested, decline
   const fresh = signed(buildSuggestion({ pubkey: CLAUDE, file, answer: listAnswer('s5', off.id), reason: 'A decision', createdAtMs: 1_800_000_200_000 }) as object)
   assert.equal(answeredBy(project, [fresh], [on, off]).get('s5'), 'suggested', 'an offer following the take-off waits')
   console.log('✅ an offer of a signal taken off follows that entry and waits; an older offer lapsed and does not block')
+}
+
+{
+  // A person pressed Add, then Undo: the undo names the add, so the list reads as before and the offer waits again,
+  // and the next offer follows no entry.
+  const s = offer('s6', 1_800_000_000_000)
+  const add = signed(answering({ ...entry('s6', 'true', 1_800_000_050), id: undefined, sig: undefined } as never, s.id, 'accepts') as object)
+  const undo = signed(buildUndoAdd({ pubkey: MIKY, add, createdAtMs: 1_800_000_060_000 }) as object)
+  assert.equal(answeredBy(project, [s, add], [add]).get('s6'), 'listed', 'an add lists it')
+  assert.equal(answeredBy(project, [s, add, undo], [add, undo]).get('s6'), 'suggested', 'an undone add lists nothing and the offer waits again')
+  assert.equal(listEntries(project, [add, undo]).get('s6'), undefined, 'the next offer follows no entry')
+  console.log('✅ an add undone by a change naming it reads as never made: the signal is not listed and the offer waits')
 }
 
 const base = { addr: '', title: '', description: '', status: '', author: '', createdAt: 0, contentFolder: TEAM, rootId: '' }
