@@ -964,8 +964,9 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
         properties: {
           project: { type: 'string', description: "The project's address or ref, from `ship_find_signals`." },
           signal: { type: 'string', description: "The signal's address, `30852:pubkey:d`." },
+          why: { type: 'string', description: "One line, in your words, on why the signal bears on this project; never the signal's own words." },
         },
-        required: ['project', 'signal'],
+        required: ['project', 'signal', 'why'],
         additionalProperties: false,
       },
     },
@@ -1174,7 +1175,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
       case 'ship_find_signals':
         return await dispatch(command('find-signals', shipApp), args({}, [str(input.file)]))
       case 'ship_suggest_signal':
-        return await dispatch(command('suggest-signal', shipApp), args(flagsFrom(input, ['project', 'signal'])))
+        return await dispatch(command('suggest-signal', shipApp), args(flagsFrom(input, ['project', 'signal', 'why'])))
       case 'file_create':
         return await dispatch(command('create', fileApp), args(flagsFrom(input, ['folder', 'type', 'title', 'summary', 'description', 'mention'])))
       case 'file_describe':

@@ -842,9 +842,10 @@ an-app-that-uses-a-signal-lists-it-on-its-own-file-and-the-add-counts-for-that-f
 can start it any time. `ship find-signals <page>` (MCP `ship_find_signals`)
 prints the page's signals (`faded` per §6.1, interop's `signalFades`) and the
 open projects with what each already `answered`; `ship suggest-signal
---project --signal` (MCP `ship_suggest_signal`) signs one `kind:1853` about
-the project proposing `lists:<d>` = `true` (interop's `listAnswer`), its reason
-only the signal's title. A person answers in Ship; the agent never does.
+--project --signal --why` (MCP `ship_suggest_signal`) signs one `kind:1853` about
+the project proposing `lists:<d>` = `true` (interop's `listAnswer`), following
+the project's current entry for it; its reason is the finder's one-line why,
+never the signal's words (Miky, 10 Dec), and an archived signal is refused. A person answers in Ship; the agent never does.
 Code: `lib/agent/apps/finder.ts`.
 
 **The plugin's first skill, `skills/journal/SKILL.md`** (THE-25): when
