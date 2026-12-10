@@ -47,6 +47,7 @@ import {
 } from './ship-workspace'
 import { convertCommand, isTodo as isTodoForm } from './convert'
 import { headsOf, suggestionsAbout, suggestionsOfOne } from './suggestions'
+import { findSignalsCommand, suggestSignalCommand } from './finder'
 import { printedInitiatives } from './initiatives'
 import { commentOnFile } from './file'
 import { journalAndTodos, journalCommand, journalOf } from './journal'
@@ -2241,6 +2242,9 @@ export const shipApp: AgentApp = {
     journalCommand,
     convertCommand,
     ...milestoneCommands,
+    // Ship's finder (HIGH-6): the projects a page's signals bear on, and a suggestion to one.
+    findSignalsCommand(async (context) => (await loadWithFolders(context)).state),
+    suggestSignalCommand(async (context) => (await loadWithFolders(context)).state, findProject),
     {
       name: 'projects',
       summary: 'every project, with status and lead',

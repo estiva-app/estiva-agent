@@ -1,0 +1,176 @@
+/**
+ * Ship's finder (HIGH-6): Claude finds which open projects a page's signals bear on and suggests them there, as
+ * Ship's own suggestion, never as a note of the run that marked the page.
+ *
+ * `ship find-signals <page>` reads the page's signals, which of them fade for agents (§6.1), the open projects they
+ * could be offered to, and what each project already answered. `ship suggest-signal --project --signal` writes one
+ * suggestion about the project, a `kind:1853` proposing that its list name the signal (SPEC §6.14, §6.16), signed by
+ * this agent. A person answers it in Ship: Add lists the signal, ✕ says no. The agent never answers one.
+ *
+ * why: https://github.com/estiva-app/estiva-docs/blob/main/decisions/a-highlight-is-made-on-one-side-and-used-on-the-other-and-only-the-using-app-answers-for-itself.md
+ * why: https://github.com/estiva-app/estiva-docs/blob/main/decisions/an-app-that-uses-a-signal-lists-it-on-its-own-file-and-the-add-counts-for-that-files-readers.md
+ */
+import { buildSuggestion, listAnswer, listedBy, signalFades, suggestionOf, suggestionRefusal, suggestionsFor } from '@estiva-app/interop'
+import { parseProfile, type SignedEvent } from '@estiva-app/protocol'
+import { relayQuery } from '../act-on-file'
+import { BadRequest, flagValue, type AgentCommand, type AgentContext } from '../cli'
+import { fileOfLink, isLink } from '../links'
+import { readMarked, readPage } from './marks'
+import type { Project } from './ship-workspace'
+
+const KIND_HIGHLIGHT = 30852
+const KIND_SUGGESTION = 1853
+const KIND_CHANGE = 1851
+const KIND_COMMENT = 1111
+const KIND_ASSERTION = 9101
+const PROJECT_TYPE = 'osnova.project'
+
+/** The projects a signal may be offered to: open (not done, not cancelled) and not archived. */
+export function openProjects(projects: readonly Project[]): Project[] {
+  return projects.filter((p) => !p.archived && p.stage !== 'done' && p.stage !== 'dropped')
+}
+
+async function pageArg(context: AgentContext, given: string | undefined, command: string): Promise<string> {
+  if (given && isLink(given)) return fileOfLink(context, given.trim())
+  if (!given || !/^\d+:[0-9a-f]{64}:[^\s]+$/.test(given)) throw new BadRequest(`${command} needs a page's address, kind:pubkey:d, or its link.`)
+  return given
+}
+
+/** Each signal's first record, by its address. */
+async function rootsOf(context: AgentContext, pageD: string): Promise<Map<string, SignedEvent>> {
+  const roots = (await relayQuery(context)([{ kinds: [KIND_HIGHLIGHT], '#o': [pageD] }])) as SignedEvent[]
+  return new Map(roots.map((r) => [`${KIND_HIGHLIGHT}:${r.pubkey}:${r.tags.find((t) => t[0] === 'd')?.[1]}`, r]))
+}
+
+/** Whether a key is a person's: an agent's profile names the person it works for (NIP-OA). */
+async function peopleAmong(context: AgentContext, keys: readonly string[]): Promise<(key: string) => boolean> {
+  const unique = [...new Set(keys)]
+  if (!unique.length) return () => true
+  const profiles = (await relayQuery(context)([{ kinds: [0], authors: unique }])) as SignedEvent[]
+  const agents = new Set(profiles.filter((p) => parseProfile(p)?.owner).map((p) => p.pubkey))
+  return (key) => !agents.has(key)
+}
+
+/** The suggestions about these projects and what answers them: the 1853s, then their 9101s and the 5s undoing those. */
+async function answersAbout(context: AgentContext, projects: readonly Project[]): Promise<SignedEvent[]> {
+  if (!projects.length) return []
+  const query = relayQuery(context)
+  const suggestions = (await query([{ kinds: [KIND_SUGGESTION], '#O': projects.map((p) => p.id) }])) as SignedEvent[]
+  if (!suggestions.length) return []
+  const statements = (await query([{ kinds: [KIND_CHANGE, KIND_ASSERTION], '#e': suggestions.map((s) => s.id) }])) as SignedEvent[]
+  const undone = statements.length ? ((await query([{ kinds: [5], '#e': statements.map((s) => s.id) }])) as SignedEvent[]) : []
+  return [...suggestions, ...statements, ...undone]
+}
+
+/** What one project already says about each signal: listed, suggested (waiting), declined, or answered before. */
+export function answeredBy(project: Pick<Project, 'id' | 'contentFolder'>, events: readonly SignedEvent[], lists: readonly SignedEvent[]): Map<string, string> {
+  const out = new Map<string, string>()
+  for (const { suggestion, state } of suggestionsFor({ id: project.id, team: project.contentFolder }, { events, heads: new Map() })) {
+    const d = listedBy(suggestion)
+    if (d && !out.has(d)) out.set(d, state.state === 'waiting' || state.state === 'lapsed' ? 'suggested' : state.state)
+  }
+  // The project's list as it stands: the newest entry per signal (§6.14).
+  const newest = new Map<string, SignedEvent>()
+  for (const e of lists) {
+    if (e.tags.find((t) => t[0] === 'O')?.[1] !== project.id) continue
+    const field = e.tags.find((t) => t[0] === 'field')?.[1] ?? ''
+    if (!field.startsWith('lists:')) continue
+    const d = field.slice('lists:'.length)
+    const was = newest.get(d)
+    if (!was || e.created_at > was.created_at || (e.created_at === was.created_at && e.id > was.id)) newest.set(d, e)
+  }
+  for (const [d, e] of newest) if (e.tags.find((t) => t[0] === 'value')?.[1] === 'true') out.set(d, 'listed')
+  return out
+}
+
+export function findSignalsCommand(load: (context: AgentContext) => Promise<{ projects: Project[] }>): AgentCommand {
+  return {
+    name: 'find-signals',
+    summary: 'a page’s signals, which fade, and the open projects they could be suggested to with what each already answered',
+    usage: 'find-signals <kind:pubkey:d | page link>',
+    async run(context, args) {
+      const page = await readPage(context, await pageArg(context, args.positional[0], 'find-signals'))
+      const [marked, roots, { projects }] = await Promise.all([readMarked(context, page), rootsOf(context, page.d), load(context)])
+      const open = openProjects(projects)
+      const ds = marked.map((m) => m.address.split(':')[2])
+      const query = relayQuery(context)
+      const [touches, lists, answers] = await Promise.all([
+        marked.length ? (query([{ kinds: [KIND_CHANGE], '#a': marked.map((m) => m.address) }, { kinds: [KIND_COMMENT], '#A': marked.map((m) => m.address) }]) as Promise<SignedEvent[]>) : [],
+        ds.length ? (query([{ kinds: [KIND_CHANGE], '#o': ds }]) as Promise<SignedEvent[]>) : [],
+        answersAbout(context, open),
+      ])
+      const isPerson = await peopleAmong(context, [...marked.map((m) => m.by), ...touches.map((t) => t.pubkey)])
+      const listedTrue = new Set(
+        lists.filter((e) => e.tags.find((t) => t[0] === 'value')?.[1] === 'true' && isPerson(e.pubkey)).flatMap((e) => e.tags.filter((t) => t[0] === 'o').map((t) => t[1])),
+      )
+      const now = Date.now()
+      const answered = open.map((p) => ({ project: p, said: answeredBy(p, answers, lists) }))
+      return {
+        page: { title: page.title, address: page.address, team: page.team },
+        signals: marked.map((m) => {
+          const d = m.address.split(':')[2]
+          const root = roots.get(m.address)
+          const mine = touches.filter((t) => t.tags.some((x) => (x[0] === 'a' || x[0] === 'A') && x[1] === m.address))
+          const faded = signalFades({ markedBy: m.by, markedAt: (root?.created_at ?? 0) * 1000, touches: mine, added: listedTrue.has(d), isPerson, now })
+          return { address: m.address, word: m.word ?? 'signal', title: m.title, ...(faded ? { faded: true } : {}) }
+        }),
+        projects: answered.map(({ project, said }) => ({
+          addr: project.addr,
+          title: project.title,
+          ...(project.summary ? { summary: project.summary } : {}),
+          team: project.contentFolder,
+          ...(said.size ? { answered: Object.fromEntries([...said].map(([d, s]) => [`${KIND_HIGHLIGHT}:…:${d}`, s])) } : {}),
+        })),
+        note: 'Suggest a signal only to a project it bears on, and never a faded one or one the project already answered. The relay refuses a project some of whose readers cannot read the page.',
+      }
+    },
+  }
+}
+
+export function suggestSignalCommand(load: (context: AgentContext) => Promise<{ projects: Project[] }>, findProject: (projects: Project[], ref: string) => Project): AgentCommand {
+  return {
+    name: 'suggest-signal',
+    signs: [KIND_SUGGESTION],
+    summary: 'suggest a signal to a project, as Ship’s finder: a person adds it there or says no',
+    usage: 'suggest-signal --project <ref|addr> --signal <kind:pubkey:d>',
+    async run(context, args) {
+      const ref = flagValue(args, 'project')
+      const signal = flagValue(args, 'signal')
+      if (!ref) throw new BadRequest('suggest-signal needs --project. Nothing was published.')
+      if (!signal || !/^30852:[0-9a-f]{64}:[^\s:]+$/.test(signal)) throw new BadRequest('suggest-signal needs --signal, the signal’s address 30852:pubkey:d. Nothing was published.')
+      const d = signal.split(':')[2]
+      const { projects } = await load(context)
+      const project = findProject(openProjects(projects), ref)
+      const query = relayQuery(context)
+      const [[root], changes, lists, answers] = await Promise.all([
+        query([{ kinds: [KIND_HIGHLIGHT], authors: [signal.split(':')[1]], '#d': [d] }]) as Promise<SignedEvent[]>,
+        query([{ kinds: [KIND_CHANGE], '#a': [signal] }]) as Promise<SignedEvent[]>,
+        query([{ kinds: [KIND_CHANGE], '#o': [d] }]) as Promise<SignedEvent[]>,
+        answersAbout(context, [project]),
+      ])
+      const deleted = changes
+        .filter((c) => c.tags.find((t) => t[0] === 'field')?.[1] === 'deleted')
+        .sort((a, b) => b.created_at - a.created_at)[0]
+      if (!root || deleted?.tags.find((t) => t[0] === 'value')?.[1] === 'true') throw new BadRequest(`No signal readable at ${signal}. Nothing was published.`)
+      const said = answeredBy(project, answers, lists).get(d)
+      if (said) throw new BadRequest(`${project.title} already answered this signal (${said}). Nothing was published.`)
+      const title = (changes.filter((c) => c.tags.find((t) => t[0] === 'field')?.[1] === 'title').sort((a, b) => b.created_at - a.created_at)[0]?.tags.find((t) => t[0] === 'value')?.[1] ??
+        root.tags.find((t) => t[0] === 'title')?.[1] ??
+        '').trim()
+      // The reason names no more of the signal than its title (§6.16): its words stay where its readers are.
+      const unsigned = buildSuggestion({
+        pubkey: context.signer.pubkey,
+        file: { address: project.addr, id: project.id, type: PROJECT_TYPE, team: project.contentFolder },
+        answer: listAnswer(d),
+        reason: title || 'A signal from a page',
+        createdAtMs: Date.now(),
+      })
+      if (typeof unsigned === 'string') throw new BadRequest(`${unsigned} Nothing was published.`)
+      const signed = (await context.signer.sign(unsigned as never)) as SignedEvent
+      const sent = await context.relay.publish(signed as never)
+      if (!sent.ok) throw new BadRequest(`${suggestionRefusal(sent.reason ?? 'the relay gave no reason')} Nothing was published.`)
+      if (!suggestionOf(signed)) throw new Error('The suggestion was published but does not read back as one.')
+      return { suggested: { project: project.title, signal, title }, eventId: signed.id }
+    },
+  }
+}

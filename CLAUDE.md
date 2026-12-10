@@ -836,6 +836,17 @@ made the page, the mark names them (`p`), which tells them and places them on
 nothing (record
 an-agents-mark-on-a-page-someone-else-made-names-them-and-places-them-on-nothing).
 
+**Ship's finder, `skills/find-signals/SKILL.md`** (HIGH-6; record
+an-app-that-uses-a-signal-lists-it-on-its-own-file-and-the-add-counts-for-that-files-readers):
+`mark-a-page` starts it as its own step once marking is done, and the person
+can start it any time. `ship find-signals <page>` (MCP `ship_find_signals`)
+prints the page's signals (`faded` per §6.1, interop's `signalFades`) and the
+open projects with what each already `answered`; `ship suggest-signal
+--project --signal` (MCP `ship_suggest_signal`) signs one `kind:1853` about
+the project proposing `lists:<d>` = `true` (interop's `listAnswer`), its reason
+only the signal's title. A person answers in Ship; the agent never does.
+Code: `lib/agent/apps/finder.ts`.
+
 **The plugin's first skill, `skills/journal/SKILL.md`** (THE-25): when
 any session records a Decision or an Update on a project's Journal, with no
 process skills of ours. The Desktop extension and Cursor take no skills, so

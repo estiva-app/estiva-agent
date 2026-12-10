@@ -173,6 +173,14 @@
       "description": "Mark passages of a page as one signal, with a word and no project"
     },
     {
+      "name": "ship_find_signals",
+      "description": "Ship's finder: a page's signals and the open projects they could be suggested to"
+    },
+    {
+      "name": "ship_suggest_signal",
+      "description": "Ship's finder: suggest one signal to one project it bears on"
+    },
+    {
       "name": "file_create",
       "description": "Start a file in a team, such as a Leaf page"
     },
