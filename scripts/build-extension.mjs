@@ -48,7 +48,7 @@
  */
 import { build } from 'esbuild'
 import { execFileSync } from 'node:child_process'
-import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 
 const OUT = 'extension/build'
 /*
@@ -59,7 +59,8 @@ const PLUGIN_SERVER = 'plugin/server'
 
 mkdirSync(PLUGIN_SERVER, { recursive: true })
 
-await build({
+const { metafile } = await build({
+  metafile: true,
   entryPoints: ['scripts/mcp-server.ts'],
   bundle: true,
   format: 'esm',
@@ -89,7 +90,40 @@ await build({
   a failure that appears only inside Claude Desktop's logs, in the one setup
   path whose whole purpose is that nobody has to open a terminal.
 */
-writeFileSync(`${PLUGIN_SERVER}/package.json`, `${JSON.stringify({ type: 'module' }, null, 2)}\n`)
+writeFileSync(`${PLUGIN_SERVER}/package.json`, `${JSON.stringify({ type: 'module', license: 'Apache-2.0' }, null, 2)}\n`)
+
+/*
+  The bundle carries other people's code, and their licences ask that the notice
+  travels with every copy. It is read from what esbuild actually put in the file,
+  so a new dependency cannot be forgotten. Our own LICENSE goes beside it, since
+  a plugin or an extension is installed without the rest of the repository.
+*/
+const bundled = new Set()
+for (const input of Object.keys(metafile.inputs)) {
+  const found = input.match(/^(.*node_modules\/(?:@[^/]+\/)?[^/]+)\//)
+  if (found) bundled.add(found[1])
+}
+const notices = new Map()
+for (const dir of bundled) {
+  const pkg = JSON.parse(readFileSync(`${dir}/package.json`, 'utf8'))
+  const files = readdirSync(dir)
+    .filter((name) => /^(licen[cs]e|notice|copying)/i.test(name))
+    .sort()
+  const text = files.map((name) => readFileSync(`${dir}/${name}`, 'utf8').replace(/\r\n/g, '\n').trim())
+  notices.set(
+    `${pkg.name} ${pkg.version}`,
+    [`## ${pkg.name} ${pkg.version} (${pkg.license})`, ...text].join('\n\n'),
+  )
+}
+writeFileSync(
+  `${PLUGIN_SERVER}/THIRD-PARTY-NOTICES.md`,
+  [
+    '# Third-party code in index.js',
+    'Each package below keeps its own licence.',
+    ...[...notices.keys()].sort().map((key) => notices.get(key)),
+  ].join('\n\n') + '\n',
+)
+cpSync('LICENSE', `${PLUGIN_SERVER}/LICENSE`)
 
 /*
   The extension is assembled from the plugin's bundle rather than built again,

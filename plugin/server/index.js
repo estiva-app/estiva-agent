@@ -23396,6 +23396,7 @@ var plugin_default = {
   name: "estiva",
   description: "Read and act on the Estiva workspace \u2014 Ship issues and Peek topics \u2014 as your own service identity.",
   version: "0.60.1",
+  license: "Apache-2.0",
   author: {
     name: "Estiva",
     url: "https://github.com/estiva-app"

@@ -207,7 +207,7 @@
     "issues",
     "ship"
   ],
-  "license": "MIT",
+  "license": "Apache-2.0",
   "user_config": {
     "client_id": {
       "type": "string",
