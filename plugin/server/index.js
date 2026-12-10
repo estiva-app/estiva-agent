@@ -32470,12 +32470,18 @@ var markCommand = {
     }
     const passages = asked.map((p) => passageOf(page.doc, page.pin, p));
     const text2 = new Map(blocksOfDocument(page.doc).map((b) => [b.id, b.text]));
+    if (passages.some((p, i) => passages.slice(0, i).some((q) => samePassage(q, p, text2)))) {
+      throw new BadRequest("Two of these passages mark the same words: a highlight names each passage once. Nothing was published.");
+    }
     const marked = await readMarked(context2, page);
     for (const passage of passages) {
       const held = marked.find((h) => h.passages.some((p) => samePassage(p, passage, text2)));
       if (held) throw new BadRequest(`That passage is already marked: "${held.title ?? held.word}" (${held.address}). A run marks a passage once. Nothing was published.`);
     }
     const me = context2.signer.pubkey;
+    if (!context2.owner?.()) {
+      throw new BadRequest("This key carries no owner from Estiva ID, so whom a mark should tell cannot be known. Sign in again, then mark. Nothing was published.");
+    }
     const [profile] = page.maker === me ? [] : (await context2.relay.queryAll([{ kinds: [0], authors: [page.maker] }])).sort((a, b) => b.created_at - a.created_at);
     const tell = tellOf(page.maker, profile, me, context2.owner?.());
     const d = randomUUID();

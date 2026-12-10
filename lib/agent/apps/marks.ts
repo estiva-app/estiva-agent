@@ -259,6 +259,9 @@ export const markCommand: AgentCommand = {
     }
     const passages = asked.map((p) => passageOf(page.doc, page.pin, p))
     const text = new Map(blocksOfDocument(page.doc).map((b) => [b.id, b.text]))
+    if (passages.some((p, i) => passages.slice(0, i).some((q) => samePassage(q, p, text)))) {
+      throw new BadRequest('Two of these passages mark the same words: a highlight names each passage once. Nothing was published.')
+    }
     const marked = await readMarked(context, page)
     for (const passage of passages) {
       const held = marked.find((h) => h.passages.some((p) => samePassage(p, passage, text)))
@@ -266,6 +269,11 @@ export const markCommand: AgentCommand = {
     }
 
     const me = context.signer.pubkey
+    // Without Estiva ID's word on whom this agent works for, a page they made cannot be told from anyone's: refuse
+    // rather than tell a person about their own run, or tell nobody whose page it is.
+    if (!context.owner?.()) {
+      throw new BadRequest('This key carries no owner from Estiva ID, so whom a mark should tell cannot be known. Sign in again, then mark. Nothing was published.')
+    }
     const [profile] = page.maker === me ? [] : ((await context.relay.queryAll([{ kinds: [0], authors: [page.maker] }] as never)) as SignedEvent[]).sort((a, b) => b.created_at - a.created_at)
     const tell = tellOf(page.maker, profile, me, context.owner?.())
     const d = randomUUID()
