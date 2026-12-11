@@ -267,10 +267,10 @@ const issueId = 'beef0000-0000-4000-8000-000000000001'
   const projectAddr = addressOf(project)
   const projectD = 'c0ffee00-0000-4000-8000-000000000001'
   const issueRoot = events.find((e) => e.kind === 30851 && tag(e, 'd') === 'beef0000-0000-4000-8000-000000000001')!
-  const signal = (d: string, word: string, title: string) => {
+  const signal = (d: string, word: string, title: string, adder = QA1) => {
     const root = signed(QA2, 30852, [['d', d], ['k', 'osnova.highlight'], ['h', FOLDER], ['o', 'page0000-0000-4000-8000-000000000001'], ['set', 'word', word], ['set', 'title', title]])
     // The project's Add: its own entry listing the signal (§6.14).
-    const add = signed(QA1, 1851, [['a', projectAddr], ['O', projectD], ['field', `lists:${d}`], ['value', 'true'], ['h', FOLDER], ['o', d], ['prev', project.id]])
+    const add = signed(adder, 1851, [['a', projectAddr], ['O', projectD], ['field', `lists:${d}`], ['value', 'true'], ['h', FOLDER], ['o', d], ['prev', project.id]])
     events.push(root, add)
     return add
   }
@@ -279,9 +279,14 @@ const issueId = 'beef0000-0000-4000-8000-000000000001'
   const keptAdd = signal('51900000-0000-4000-8000-000000000003', 'todo', 'Hire a designer')
   signal('51900000-0000-4000-8000-000000000004', 'todo', 'Write the onboarding page')
   signal('51900000-0000-4000-8000-000000000005', 'insight', 'People read the Journal first')
+  // A key with no profile (no person) adds a Decision, and answers a To-do: neither counts.
+  signal('51900000-0000-4000-8000-000000000006', 'decision', 'Added by a script', QA2)
   // QA-1 keeps one for Later on the project, beside its add; an issue lists another (made an issue from it).
   events.push(
     signed(QA1, 1851, [['a', projectAddr], ['O', projectD], ['field', 'status:51900000-0000-4000-8000-000000000003'], ['value', 'open'], ['stage', 'status:51900000-0000-4000-8000-000000000003', 'accepted'], ['h', FOLDER], ['o', '51900000-0000-4000-8000-000000000003'], ['prev', keptAdd.id]]),
+    // …nor undoes a person's: a newer No for the one QA-1 kept.
+    signed(QA2, 1851, [['a', projectAddr], ['O', projectD], ['field', 'status:51900000-0000-4000-8000-000000000003'], ['value', 'rejected'], ['stage', 'status:51900000-0000-4000-8000-000000000003', 'rejected'], ['h', FOLDER], ['o', '51900000-0000-4000-8000-000000000003'], ['prev', project.id]]),
+    signed(QA2, 1851, [['a', projectAddr], ['O', projectD], ['field', 'status:51900000-0000-4000-8000-000000000002'], ['value', 'open'], ['stage', 'status:51900000-0000-4000-8000-000000000002', 'accepted'], ['h', FOLDER], ['o', '51900000-0000-4000-8000-000000000002'], ['prev', project.id]]),
     signed(QA1, 1851, [['a', addressOf(issueRoot)], ['O', tag(issueRoot, 'd')!], ['field', 'lists:51900000-0000-4000-8000-000000000004'], ['value', 'true'], ['h', FOLDER], ['o', '51900000-0000-4000-8000-000000000004'], ['prev', issueRoot.id]]),
   )
 
@@ -291,7 +296,7 @@ const issueId = 'beef0000-0000-4000-8000-000000000001'
   const todos = ((shown.ok ? shown.answer.todos : undefined) ?? []) as Line[]
   const decision = journal.find((e) => e.title === 'Calls stay in Leaf')
   check('an added Decision is on the project’s Journal, decided by the add', decision?.added === true && decision.status === 'accepted' && decision.about === 'Launch plan', JSON.stringify(decision))
-  check('of the added signals, the Journal holds the Decision and not the Insight', journal.some((e) => e.title === 'Calls stay in Leaf') && !journal.some((e) => e.title === 'People read the Journal first'), JSON.stringify(journal.map((e) => e.title)))
+  check('of the added signals, the Journal holds the Decision and not the Insight', journal.some((e) => e.title === 'Calls stay in Leaf') && !journal.some((e) => e.title === 'People read the Journal first' || e.title === 'Added by a script'), JSON.stringify(journal.map((e) => e.title)))
   const waiting = todos.find((e) => e.title === 'Ask Katerina about the empty state')
   check('an added To-do nobody answered waits among the To-dos', waiting?.added === true && waiting.status === 'proposed' && !waiting.kept, JSON.stringify(waiting))
   const kept = todos.find((e) => e.title === 'Hire a designer')

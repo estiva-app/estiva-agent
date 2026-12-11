@@ -33972,32 +33972,42 @@ async function addedToProject(context2, project, issues, host) {
   const todos = files.filter((f) => wordOf2(f) === "todo").map((f) => f.address.split(":")[2]);
   const reader2 = relayQuery(context2);
   const uses = todos.length ? (await reader2([{ kinds: [KIND_CHANGE], "#o": todos, "#h": [team], limit: MAX_USES }])).filter((e) => e.kind === KIND_CHANGE) : [];
-  const answers2 = /* @__PURE__ */ new Map();
-  for (const e of uses) {
+  const statusChanges = uses.filter((e) => {
     const field = tagOf5(e, "field") ?? "";
-    if (!field.startsWith("status:")) continue;
+    if (!field.startsWith("status:")) return false;
     const d = field.slice("status:".length);
-    if (tagOf5(e, "a") !== project.addr || tagOf5(e, "O") !== project.id || tagOf5(e, "h") !== team || !e.tags.some((t) => t[0] === "o" && t[1] === d)) continue;
-    const seen = answers2.get(d);
-    if (!seen || byOrder(seen, e) < 0) answers2.set(d, e);
-  }
+    return tagOf5(e, "a") === project.addr && tagOf5(e, "O") === project.id && tagOf5(e, "h") === team && e.tags.some((t) => t[0] === "o" && t[1] === d);
+  });
   const held = (issue2) => issues.some((i) => i.addr === issue2 && i.folder === team && !i.deleted);
   const madeAnIssue = new Set(listEntries(uses, () => team).filter((use) => use.listed && use.list.startsWith("30851:") && held(use.list)).map((use) => use.file));
   const byD = new Map(files.map((f) => [f.address.split(":")[2], f]));
-  const names2 = await profilesOf(reader2, listed.flatMap((l) => [l.entry.event.pubkey, byD.get(l.file)?.root.pubkey, answers2.get(l.file)?.pubkey]));
+  const names2 = await profilesOf(reader2, [...listed.flatMap((l) => [l.entry.event.pubkey, byD.get(l.file)?.root.pubkey]), ...statusChanges.map((e) => e.pubkey)]);
   const name = (key) => names2.get(key)?.name ?? `${key.slice(0, 8)}\u2026`;
+  const isPerson = (key) => {
+    const profile = names2.get(key);
+    return !!profile && profile.bot !== true;
+  };
+  const answers2 = /* @__PURE__ */ new Map();
+  for (const e of statusChanges) {
+    if (!isPerson(e.pubkey)) continue;
+    const d = tagOf5(e, "field").slice("status:".length);
+    const seen = answers2.get(d);
+    if (!seen || byOrder(seen, e) < 0) answers2.set(d, e);
+  }
   const day2 = (seconds) => new Date(seconds * 1e3).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
   return listed.flatMap((l) => {
     const file = byD.get(l.file);
     const word = file && wordOf2(file);
-    if (!file || !word || !WORDS2.includes(word) || file.fields.deleted?.value === "true") return [];
+    if (!file || file.address !== l.address || !word || !WORDS2.includes(word)) return [];
+    if (file.fields.deleted?.value === "true" || file.fields.archived?.value === "true") return [];
     if (word === "todo" && madeAnIssue.has(l.file)) return [];
     const add = l.entry.event;
+    if (!isPerson(add.pubkey)) return [];
     const answer = answers2.get(l.file);
     const current = answer && byOrder(answer, add) >= 0 ? answer : void 0;
     const status2 = word !== "todo" ? "accepted" : current ? tagOf5(current, "value") ?? "proposed" : "proposed";
     const setter = word === "todo" ? current : add;
-    const byPerson = !!current && names2.get(current.pubkey)?.bot !== true;
+    const byPerson = !!current;
     return [
       {
         word,

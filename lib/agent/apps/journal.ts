@@ -531,35 +531,47 @@ export async function addedToProject(
   const todos = files.filter((f) => wordOf(f) === 'todo').map((f) => f.address.split(':')[2]!)
   const reader = relayQuery(context)
   const uses = todos.length ? ((await reader([{ kinds: [KIND_CHANGE], '#o': todos, '#h': [team], limit: MAX_USES }] as never)) as SignedEvent[]).filter((e) => e.kind === KIND_CHANGE) : []
-  // The project's newest answer about each To-do, filed in its team; one older than the add is not its answer.
-  const answers = new Map<string, SignedEvent>()
-  for (const e of uses) {
+  // The project's answers about each To-do, filed in its team.
+  const statusChanges = uses.filter((e) => {
     const field = tagOf(e, 'field') ?? ''
-    if (!field.startsWith('status:')) continue
+    if (!field.startsWith('status:')) return false
     const d = field.slice('status:'.length)
-    if (tagOf(e, 'a') !== project.addr || tagOf(e, 'O') !== project.id || tagOf(e, 'h') !== team || !e.tags.some((t) => t[0] === 'o' && t[1] === d)) continue
-    const seen = answers.get(d)
-    if (!seen || byOrder(seen, e) < 0) answers.set(d, e)
-  }
+    return tagOf(e, 'a') === project.addr && tagOf(e, 'O') === project.id && tagOf(e, 'h') === team && e.tags.some((t) => t[0] === 'o' && t[1] === d)
+  })
   // The issues of the project's team whose newest entry lists each To-do (§6.14, §6.2).
   const held = (issue: string) => issues.some((i) => i.addr === issue && i.folder === team && !i.deleted)
   const madeAnIssue = new Set(listEntries(uses, () => team).filter((use) => use.listed && use.list.startsWith('30851:') && held(use.list)).map((use) => use.file))
   const byD = new Map(files.map((f) => [f.address.split(':')[2]!, f]))
-  const names = await profilesOf(reader, listed.flatMap((l) => [l.entry.event.pubkey, byD.get(l.file)?.root.pubkey, answers.get(l.file)?.pubkey]))
+  const names = await profilesOf(reader, [...listed.flatMap((l) => [l.entry.event.pubkey, byD.get(l.file)?.root.pubkey]), ...statusChanges.map((e) => e.pubkey)])
   const name = (key: string) => names.get(key)?.name ?? `${key.slice(0, 8)}…`
+  // Only a person adds, and only a person answers a To-do (a key whose profile says `bot`, or that has none, does not).
+  const isPerson = (key: string) => {
+    const profile = names.get(key)
+    return !!profile && profile.bot !== true
+  }
+  // The newest answer a person gave about each To-do; one older than the add is not its answer (below).
+  const answers = new Map<string, SignedEvent>()
+  for (const e of statusChanges) {
+    if (!isPerson(e.pubkey)) continue
+    const d = tagOf(e, 'field')!.slice('status:'.length)
+    const seen = answers.get(d)
+    if (!seen || byOrder(seen, e) < 0) answers.set(d, e)
+  }
   const day = (seconds: number) => new Date(seconds * 1000).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' })
   return listed.flatMap((l): JournalLine[] => {
+    // The signal the add resolved to, by its whole address, as Ship reads it: a copy under the same id is not it.
     const file = byD.get(l.file)
     const word = file && wordOf(file)
-    if (!file || !word || !WORDS.includes(word) || file.fields.deleted?.value === 'true') return []
+    if (!file || file.address !== l.address || !word || !WORDS.includes(word)) return []
+    if (file.fields.deleted?.value === 'true' || file.fields.archived?.value === 'true') return []
     if (word === 'todo' && madeAnIssue.has(l.file)) return []
     const add = l.entry.event
+    if (!isPerson(add.pubkey)) return []
     const answer = answers.get(l.file)
     const current = answer && byOrder(answer, add) >= 0 ? answer : undefined
     const status = word !== 'todo' ? 'accepted' : current ? (tagOf(current, 'value') ?? 'proposed') : 'proposed'
     const setter = word === 'todo' ? current : add
-    // A To-do is answered only by a person, as for the project's own (a key whose profile says `bot` answers nothing).
-    const byPerson = !!current && names.get(current.pubkey)?.bot !== true
+    const byPerson = !!current
     return [
       {
         word,
