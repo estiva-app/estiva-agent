@@ -291,12 +291,16 @@ const issueId = 'beef0000-0000-4000-8000-000000000001'
   const todos = ((shown.ok ? shown.answer.todos : undefined) ?? []) as Line[]
   const decision = journal.find((e) => e.title === 'Calls stay in Leaf')
   check('an added Decision is on the project’s Journal, decided by the add', decision?.added === true && decision.status === 'accepted' && decision.about === 'Launch plan', JSON.stringify(decision))
-  check('an added Insight is not on the Journal', !journal.some((e) => e.title === 'People read the Journal first'), JSON.stringify(journal.map((e) => e.title)))
+  check('of the added signals, the Journal holds the Decision and not the Insight', journal.some((e) => e.title === 'Calls stay in Leaf') && !journal.some((e) => e.title === 'People read the Journal first'), JSON.stringify(journal.map((e) => e.title)))
   const waiting = todos.find((e) => e.title === 'Ask Katerina about the empty state')
   check('an added To-do nobody answered waits among the To-dos', waiting?.added === true && waiting.status === 'proposed' && !waiting.kept, JSON.stringify(waiting))
   const kept = todos.find((e) => e.title === 'Hire a designer')
   check('an added To-do the project kept is marked kept for Later', kept?.status === 'open' && kept.kept === 'for Later', JSON.stringify(kept))
-  check('an added To-do an issue of the project lists is no longer a To-do', !todos.some((e) => e.title === 'Write the onboarding page'), JSON.stringify(todos.map((e) => e.title)))
+  check(
+    'of the added To-dos, the one an issue of the project lists is no longer a To-do',
+    todos.filter((e) => e.added).map((e) => e.title).sort().join() === 'Ask Katerina about the empty state,Hire a designer',
+    JSON.stringify(todos.map((e) => e.title)),
+  )
 }
 
 finish('journal')
