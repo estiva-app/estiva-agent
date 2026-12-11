@@ -27764,14 +27764,69 @@ function teamStewardsOf(admins, channel, events, isTeam) {
   const hasOwner = admins.tags.some((tag3) => tag3[0] === "p" && tag3[1] && tag3.slice(2).includes("owner"));
   return hasOwner ? own2 : [.../* @__PURE__ */ new Set([...own2, ...workspaceAdminsOf(events, channel.pubkey)])];
 }
-function folderArchiveOf(changes, folder) {
-  return folder.channel ? archiveOf(changes, folder.channel, ARCHIVE_RULE, void 0, new Set(folder.admins ?? [])) : void 0;
+function workspaceMembersOf(events, relay) {
+  const roster = events.filter((event) => event.kind === KIND_RELAY_MEMBERS && event.pubkey === relay).sort((a, b) => b.created_at - a.created_at || a.id.localeCompare(b.id))[0];
+  return new Set(roster?.tags.filter((tag3) => tag3[0] === "member" && tag3[1]).map((tag3) => tag3[1]) ?? []);
+}
+function teamArchiversOf({ admins, channel, isTeam }, events, profiles) {
+  const agentOwner = (key) => {
+    const profile = profiles.get(key);
+    const owner = profile ? parseProfile(profile).owner : void 0;
+    return owner && owner !== key ? owner : void 0;
+  };
+  const people = folderAdminsOf(admins, channel).filter((key) => !agentOwner(key));
+  const archivers = new Set(people);
+  if (isTeam && admins && channel && admins.pubkey === channel.pubkey && !channel.tags.some((tag3) => tag3[0] === "t" && tag3[1] === "dm")) {
+    const personOwner = admins.tags.some((tag3) => tag3[0] === "p" && tag3[1] && tag3.slice(2).includes("owner") && !agentOwner(tag3[1]));
+    if (!personOwner) {
+      for (const key of workspaceAdminsOf(events, channel.pubkey))
+        if (!agentOwner(key))
+          archivers.add(key);
+    }
+  }
+  if (channel) {
+    const inWorkspace = workspaceMembersOf(events, channel.pubkey);
+    for (const key of profiles.keys()) {
+      const owner = agentOwner(key);
+      if (owner && people.includes(owner) && inWorkspace.has(owner))
+        archivers.add(key);
+    }
+  }
+  return archivers;
+}
+async function readArchiverProfiles(changes, teams, query) {
+  const keys = /* @__PURE__ */ new Set();
+  for (const team of teams) {
+    if (!team.address)
+      continue;
+    const authors = changes.filter((change2) => change2.kind === ARCHIVE_RULE.changeKind && tagValue3(change2, ARCHIVE_RULE.targetTag) === team.address);
+    if (!authors.length)
+      continue;
+    for (const change2 of authors)
+      keys.add(change2.pubkey);
+    for (const key of folderAdminsOf(team.admins, team.channel))
+      keys.add(key);
+  }
+  const profiles = /* @__PURE__ */ new Map();
+  if (!keys.size)
+    return profiles;
+  for (const event of await queryChunked([{ kinds: [0], authors: [...keys], limit: keys.size }], query)) {
+    if (event.kind !== 0)
+      continue;
+    const seen = profiles.get(event.pubkey);
+    if (!seen || event.created_at > seen.created_at || event.created_at === seen.created_at && event.id < seen.id)
+      profiles.set(event.pubkey, event);
+  }
+  return profiles;
+}
+function folderArchiveOf(changes, folder, archivers) {
+  return folder.channel ? archiveOf(changes, folder.channel, ARCHIVE_RULE, void 0, archivers) : void 0;
 }
 function topLevelFolders(folders) {
   return folders.filter((folder) => folder.hasState && !folder.listedIn?.length && !folder.archived);
 }
 async function listFolders(query, options = {}) {
-  const { events, byId: byId2 } = await readFolderRecords(query);
+  const { events, byId: byId2, rowsOf } = await readFolderRecords(query);
   const listedIn4 = /* @__PURE__ */ new Map();
   for (const event of events) {
     if (event.kind !== KIND_FOLDER_STATE2)
@@ -27801,7 +27856,9 @@ async function listFolders(query, options = {}) {
     if (folder)
       folder.listedIn = containers;
   }
-  markArchivedFolders(byId2, recordsOf, archives, rootOf2);
+  const teams = [...byId2.values()].map((folder) => ({ ...rowsOf.get(folder.id), address: folder.channel }));
+  const profiles = await readArchiverProfiles(archives, teams, query);
+  markArchivedFolders(byId2, recordsOf, archives, rootOf2, (folder) => teamArchiversOf(rowsOf.get(folder.id), events, profiles));
   return [...byId2.values()].sort(byFolderName);
 }
 async function listFolderRecords(query) {
@@ -27872,11 +27929,14 @@ async function readFolderRecords(query) {
       folder.admins = admins;
     folder.channel = pointerToAddress({ kind: KIND_CHANNEL, pubkey: channel.pubkey, identifier: id, relays: [] });
   }
-  return { events, byId: byId2 };
+  const rowsOf = /* @__PURE__ */ new Map();
+  for (const [id, folder] of byId2)
+    rowsOf.set(id, { admins: adminsOf.get(id), channel: channelOf.get(id), isTeam: folder.hasState });
+  return { events, byId: byId2, rowsOf };
 }
-function markArchivedFolders(byId2, recordsOf, changes, rootOf2) {
+function markArchivedFolders(byId2, recordsOf, changes, rootOf2, archiversOf) {
   for (const folder of byId2.values()) {
-    const own2 = folderArchiveOf(changes, folder);
+    const own2 = folderArchiveOf(changes, folder, archiversOf(folder));
     if (own2) {
       folder.archived = own2;
       continue;
@@ -27991,7 +28051,12 @@ async function resolveFolderContents(folder, query, lookupPeople, cache, options
   const frontState = hasFront ? (await query([{ kinds: [KIND_FOLDER_STATE2], "#d": [front], limit: 1 }])).find((e) => e.kind === KIND_FOLDER_STATE2 && tagValue3(e, "d") === front) : void 0;
   const state = ownState ?? frontState;
   const roster = identity.filter((e) => e.kind === KIND_RELAY_MEMBERS);
-  const admins = teamStewardsOf(identity.find((e) => e.kind === KIND_CHANNEL_ADMINS && tagValue3(e, "d") === folder), channel, roster, state !== void 0);
+  const ownRows = {
+    admins: identity.find((e) => e.kind === KIND_CHANNEL_ADMINS && tagValue3(e, "d") === folder),
+    channel,
+    isTeam: state !== void 0
+  };
+  const admins = teamStewardsOf(ownRows.admins, channel, roster, ownRows.isTeam);
   const channelAddress = channel ? pointerToAddress({ kind: KIND_CHANNEL, pubkey: channel.pubkey, identifier: folder, relays: [] }) : void 0;
   const summary = {
     id: folder,
@@ -28023,7 +28088,9 @@ async function resolveFolderContents(folder, query, lookupPeople, cache, options
   const listable = kinds?.includes(KIND_NAMED_FILE) ? everyAddress : everyAddress.filter((address) => addressPointerOf(address)?.kind !== KIND_NAMED_FILE);
   const addresses = kinds ? listable.filter((address) => kinds.includes(addressPointerOf(address)?.kind ?? NaN)) : listable;
   if (addresses.length === 0) {
-    const archived = channelAddress ? folderArchiveOf(await readArchiveChanges([channelAddress], query), summary) : void 0;
+    const changes = channelAddress ? await readArchiveChanges([channelAddress], query) : [];
+    const profiles2 = await readArchiverProfiles(changes, [{ ...ownRows, address: channelAddress }], query);
+    const archived = folderArchiveOf(changes, summary, teamArchiversOf(ownRows, roster, profiles2));
     return { ...summary, ...archived ? { archived } : {}, files: [], source: state ? "state" : "channel" };
   }
   const pointers = addresses.flatMap((address) => {
@@ -28082,7 +28149,18 @@ async function resolveFolderContents(folder, query, lookupPeople, cache, options
     queryChunked(rootFilters.filter((filter) => "fields" in filter), query)
   ]);
   const events = [...plainEvents, ...listedEvents];
-  const ownArchive = folderArchiveOf(events, summary);
+  const nestedRows = /* @__PURE__ */ new Map();
+  for (const { address, pointer } of pointers) {
+    if (pointer.kind !== KIND_CHANNEL)
+      continue;
+    nestedRows.set(address, {
+      admins: events.find((e) => e.kind === KIND_CHANNEL_ADMINS && tagValue3(e, "d") === pointer.identifier),
+      channel: events.find((e) => e.kind === KIND_CHANNEL && e.pubkey === pointer.pubkey && tagValue3(e, "d") === pointer.identifier),
+      isTeam: true
+    });
+  }
+  const profiles = await readArchiverProfiles(events, [{ ...ownRows, address: channelAddress }, ...[...nestedRows].map(([address, rows]) => ({ ...rows, address }))], query);
+  const ownArchive = folderArchiveOf(events, summary, teamArchiversOf(ownRows, roster, profiles));
   if (ownArchive)
     summary.archived = ownArchive;
   const listed = [];
@@ -28104,13 +28182,8 @@ async function resolveFolderContents(folder, query, lookupPeople, cache, options
     if (byFields(pointer.kind)) {
       folded.description = { value: "", by: root.pubkey, at: root.created_at, format: "marker", id: "" };
     }
-    const nestedAdmins = pointer.kind === KIND_CHANNEL ? new Set(teamStewardsOf(
-      events.find((e) => e.kind === KIND_CHANNEL_ADMINS && tagValue3(e, "d") === pointer.identifier),
-      root,
-      roster,
-      // A team listed in this one; a DM listed here is still never looked after.
-      true
-    )) : void 0;
+    const nestedRowsHere = nestedRows.get(address);
+    const nestedAdmins = nestedRowsHere ? teamArchiversOf({ ...nestedRowsHere, channel: root }, roster, profiles) : void 0;
     const archive = archiveOf(events, address, archiveRuleOf(resolved.manifest), root, nestedAdmins);
     archiveByAddress.set(address, archive);
     const parent = parentRefOf(resolved.manifest, pointer.kind, root, folded);
@@ -34725,8 +34798,15 @@ async function archiveFile(context2, args2, command2) {
   if (target.kind === "team") {
     const folder = target.file;
     if (!folder.channel) throw new BadRequest(`The team \u201C${name}\u201D has no channel address on the relay, so there is nothing to set archived on.`);
-    if (folder.admins && !folder.admins.includes(context2.signer.pubkey)) {
-      throw new BadRequest(`Only the owners and admins of \u201C${name}\u201D can archive it \u2014 readers ignore an archive from anybody else, and this identity is neither. Nothing was published.`);
+    const [profile] = (await context2.relay.queryAll([{ kinds: [0], authors: [context2.signer.pubkey] }])).sort(
+      (a, b) => b.created_at - a.created_at
+    );
+    const owner = profile ? parseProfile(profile).owner : void 0;
+    const person = owner && owner !== context2.signer.pubkey ? owner : void 0;
+    if (folder.admins && !folder.admins.includes(person ?? context2.signer.pubkey)) {
+      throw new BadRequest(
+        person ? `Only owners and admins of \u201C${name}\u201D, or their own agents, can archive it. Nothing was published.` : `Only owners and admins of \u201C${name}\u201D can archive it. Nothing was published.`
+      );
     }
     const [change2] = planArchiveFolder(context2.signer.pubkey, Date.now(), {
       folder: folder.id,

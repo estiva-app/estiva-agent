@@ -263,8 +263,10 @@ note, shown first when the file is opened; `--unarchive` brings it back.
 Nothing is written to what is beneath it — an issue is archived with its
 project, and a project with its Folder, when read. `issues` and `projects` hide
 archived files and say how many; `--archived` includes them. A Folder's
-archive counts only from its owners and admins, so it is refused for anyone
-else. `archive-project` is the older name, projects only.
+archive counts only from its owners and admins, and from a person's own agent
+whose person is one (85a28cac, SPEC §3.2): the agent archives for the person
+it works for, and its own row on the list counts for nothing. It is refused
+for anyone else. `archive-project` is the older name, projects only.
 
 `file archive <kind:pubkey:d> --resolution "…"` (MCP `file_archive`) archives
 any file by its address the way its own app's Archive does (AGE-21): the

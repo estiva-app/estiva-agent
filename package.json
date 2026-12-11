@@ -27,7 +27,7 @@
   "dependencies": {
     "@estiva-app/conversation": "^0.61.0",
     "@estiva-app/identity": "^0.3.0",
-    "@estiva-app/interop": "^0.142.0",
+    "@estiva-app/interop": "^0.143.0",
     "@estiva-app/protocol": "^0.80.0",
     "@modelcontextprotocol/sdk": "^1.30.0",
     "@noble/curves": "1.9.2",
@@ -40,6 +40,6 @@
     "tsx": "^4.19.0",
     "typescript": "~5.9.3"
   },
-  "version": "0.61.0",
+  "version": "0.62.0",
   "license": "Apache-2.0"
 }
