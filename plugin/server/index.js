@@ -29262,6 +29262,15 @@ async function topicsOfFile(query, file) {
   };
   return listEntries(events, folderOfList).filter((entry2) => entry2.listed && isTopic(entry2)).map((entry2) => ({ address: entry2.list, root: roots.get(entry2.list), entry: entry2 }));
 }
+async function topicList(query, topic, options = {}) {
+  return (await topicLists(query, [topic], options)).get(topic) ?? [];
+}
+async function topicLists(query, topics, options = {}) {
+  const asked = [...new Set(topics)];
+  if (asked.length === 0)
+    return /* @__PURE__ */ new Map();
+  return listsOf(query, asked, rootsOf2(query, asked), options);
+}
 async function listsOf(query, asked, rootsRead, options) {
   const [roots, events] = await Promise.all([rootsRead, newestChanges(query, asked)]);
   const folderOfList = listFolderCheck(asked, roots);
@@ -33951,6 +33960,73 @@ async function journalOf(context2, abouts, host, projectTitle) {
     };
   });
 }
+var MAX_USES = 500;
+async function addedToProject(context2, project, issues, host) {
+  const query = loadQuery(context2);
+  const listed = (await topicList(query, project.addr, { fileKinds: [KIND_HIGHLIGHT4] })).filter((l) => l.address?.startsWith(`${KIND_HIGHLIGHT4}:`));
+  if (!listed.length) return [];
+  const team = listed[0].entry.folder;
+  const files = (await listFiles(query, { kinds: [KIND_HIGHLIGHT4], "#d": listed.map((l) => l.file) })).filter((f) => f.address.startsWith(`${KIND_HIGHLIGHT4}:`));
+  const onRoot = (file, field) => file.root.tags.find((t) => t[0] === "set" && t[1] === field)?.[2];
+  const wordOf2 = (file) => (file.fields.word?.value ?? onRoot(file, "word") ?? "").toLowerCase();
+  const todos = files.filter((f) => wordOf2(f) === "todo").map((f) => f.address.split(":")[2]);
+  const reader2 = relayQuery(context2);
+  const uses = todos.length ? (await reader2([{ kinds: [KIND_CHANGE], "#o": todos, "#h": [team], limit: MAX_USES }])).filter((e) => e.kind === KIND_CHANGE) : [];
+  const statusChanges = uses.filter((e) => {
+    const field = tagOf5(e, "field") ?? "";
+    if (!field.startsWith("status:")) return false;
+    const d = field.slice("status:".length);
+    return tagOf5(e, "a") === project.addr && tagOf5(e, "O") === project.id && tagOf5(e, "h") === team && e.tags.some((t) => t[0] === "o" && t[1] === d);
+  });
+  const held = (issue2) => issues.some((i) => i.addr === issue2 && i.folder === team && !i.deleted);
+  const madeAnIssue = new Set(listEntries(uses, () => team).filter((use) => use.listed && use.list.startsWith("30851:") && held(use.list)).map((use) => use.file));
+  const byD = new Map(files.map((f) => [f.address.split(":")[2], f]));
+  const names2 = await profilesOf(reader2, [...listed.flatMap((l) => [l.entry.event.pubkey, byD.get(l.file)?.root.pubkey]), ...statusChanges.map((e) => e.pubkey)]);
+  const name = (key) => names2.get(key)?.name ?? `${key.slice(0, 8)}\u2026`;
+  const isPerson = (key) => {
+    const profile = names2.get(key);
+    return !!profile && profile.bot !== true;
+  };
+  const answers2 = /* @__PURE__ */ new Map();
+  for (const e of statusChanges) {
+    if (!isPerson(e.pubkey)) continue;
+    const d = tagOf5(e, "field").slice("status:".length);
+    const seen = answers2.get(d);
+    if (!seen || byOrder(seen, e) < 0) answers2.set(d, e);
+  }
+  const day2 = (seconds) => new Date(seconds * 1e3).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+  return listed.flatMap((l) => {
+    const file = byD.get(l.file);
+    const word = file && wordOf2(file);
+    if (!file || file.address !== l.address || !word || !WORDS2.includes(word)) return [];
+    if (file.fields.deleted?.value === "true" || file.fields.archived?.value === "true") return [];
+    if (word === "todo" && madeAnIssue.has(l.file)) return [];
+    const add = l.entry.event;
+    if (!isPerson(add.pubkey)) return [];
+    const answer = answers2.get(l.file);
+    const current = answer && byOrder(answer, add) >= 0 ? answer : void 0;
+    const status2 = word !== "todo" ? "accepted" : current ? tagOf5(current, "value") ?? "proposed" : "proposed";
+    const setter = word === "todo" ? current : add;
+    const byPerson = !!current;
+    return [
+      {
+        word,
+        title: file.fields.title?.value ?? onRoot(file, "title") ?? "",
+        status: status2,
+        reads: `marked by ${name(file.root.pubkey)} on a page \xB7 added by ${name(add.pubkey)}`,
+        ...setter && status2 !== "proposed" ? { statusBy: `${status2} by ${name(setter.pubkey)}, ${day2(setter.created_at)}` } : {},
+        about: project.title,
+        why: "added to the project from the page it was marked in",
+        at: new Date(add.created_at * 1e3).toISOString(),
+        ...host ? { url: `${new URL(host).origin}/o/${addrToNaddr(file.address)}` } : {},
+        address: file.address,
+        added: true,
+        ...byPerson && status2 === "open" ? { kept: "for Later" } : {},
+        ...byPerson && status2 === "resolved" ? { done: true } : {}
+      }
+    ];
+  });
+}
 function journalAndTodos(entries) {
   return {
     journal: entries.filter((entry2) => entry2.word !== "todo"),
@@ -34904,14 +34980,16 @@ async function showProject(context2, state, project, { historyText, every }, rea
     { historyText, threads, every }
   );
   const url = await fileLinkOf(context2, project.addr, project.title);
-  const { journal, todos } = journalAndTodos(
-    await journalOf(
+  const [own2, added] = await Promise.all([
+    journalOf(
       context2,
       new Map([[project.id, project.title], ...issues.map((issue2) => [issue2.id, refOf(issue2)])]),
       url,
       (address) => state.projects.find((other) => other.addr === address && !other.archived && other.contentFolder === project.contentFolder)
-    )
-  );
+    ),
+    addedToProject(context2, project, state.issues, url)
+  ]);
+  const { journal, todos } = journalAndTodos([...own2, ...added].sort((a, b) => b.at.localeCompare(a.at) || a.address.localeCompare(b.address)));
   const plan = planOf2(project, issues, (issue2) => {
     const { project: _project, milestone: _milestone, ...rest } = issueSummary(issue2, directory, state.vocab.issue);
     return rest;

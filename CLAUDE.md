@@ -254,7 +254,11 @@ read as Ship's Journal tab reads them (`journalOf`; estiva-ship
 `useJournal.ts`): the `kind:1851` changes whose `o` is the file and whose `K`
 is the type, then the entries they name by their fields. Each prints its word,
 title, status (`proposed` while none is set), "Decided by X · written by Y",
-what it is about, why, and its link. `status` reads its `pullRequest` from
+what it is about, why, and its link. A project's `show` also lists the
+signals it added from a page (HIGH-7, `addedToProject`), marked `added`: a
+Decision or an Update in `journal`, decided by the add; a To-do in `todos`,
+answered by the project's own `status:<d>` beside its add, and gone once an
+issue of the project's team lists it. `status` reads its `pullRequest` from
 the issue's Updates first, then the comments and the text.
 
 `ship archive <ref> --resolution "…"` archives one project, issue or Folder the
