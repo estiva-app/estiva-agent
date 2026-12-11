@@ -9,6 +9,9 @@
  *
  *   npx tsx scripts/agent-cli.test.ts
  */
+import { schnorr } from '@noble/curves/secp256k1'
+import { sha256 } from '@noble/hashes/sha256'
+import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils'
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -1413,15 +1416,28 @@ console.log('— move-project: what the relay is sent, and what the agent says (
       for is one of the team's owners or admins, and never for the agent's own row (SPEC §3.2, §3.3), so the command
       publishes in the first case and refuses, with nothing sent, in the second.
     */
-    const [person, stranger] = ['b'.repeat(64), 'c'.repeat(64)]
-    const agent = 'a'.repeat(64)
+    const personSecret = schnorr.utils.randomPrivateKey()
+    const person = bytesToHex(schnorr.getPublicKey(personSecret))
+    const stranger = 'c'.repeat(64)
+    const agent = bytesToHex(schnorr.getPublicKey(schnorr.utils.randomPrivateKey()))
+    // The agent's profile: marked bot (or not), naming its person by a NIP-OA line the person signed (SPEC §6.5).
+    const profileOf = (bot: boolean) =>
+      ({
+        id: 'f'.repeat(64),
+        pubkey: agent,
+        kind: 0,
+        created_at: 1,
+        sig: '',
+        content: JSON.stringify({ name: 'Claude', bot }),
+        tags: [['auth', person, '', bytesToHex(schnorr.sign(sha256(utf8ToBytes(`nostr:agent-auth:${agent}:`)), personSecret))]],
+      }) as SignedEvent
     const owned = (id: string, name: string, owners: string[]) => [
       relayEvent(39000, [['d', id], ['name', name]]),
       relayEvent(39001, [['d', id], ...owners.map((key) => ['p', key, 'owner'])]),
       relayEvent(30890, [['d', id]]),
     ]
-    const archive = async (folders: SignedEvent[], owner: string | undefined) => {
-      const events = [...fixture.events, manifest.event, ...folders]
+    const archive = async (folders: SignedEvent[], owner: string | undefined, profile = profileOf(true)) => {
+      const events = [...fixture.events, manifest.event, ...folders, profile]
       const sent: SignedEvent[] = []
       const values = (e: SignedEvent, name: string) => e.tags.filter((t) => t[0] === name).map((t) => t[1])
       const matches = (e: SignedEvent, filter: Record<string, unknown>) =>
@@ -1455,7 +1471,16 @@ console.log('— move-project: what the relay is sent, and what the agent says (
       const { said, sent } = await archive(owned(alpha, 'Alpha', [agent, stranger]), person)
       check(
         'an agent listed as an owner itself, whose person is not, is refused with nothing published: its own row counts for nothing',
-        sent.length === 0 && said instanceof BadRequest && said.message.includes('the person this agent works for is neither'),
+        sent.length === 0 && said instanceof BadRequest && said.message.includes('or their own agents, can archive it'),
+        String(said instanceof Error ? said.message : JSON.stringify(sent.map((e) => e.tags))),
+      )
+    }
+    {
+      // The profile decides, not the sign-in: a profile no longer marked bot names nobody, as every reader reads it.
+      const { said, sent } = await archive(owned(alpha, 'Alpha', [person]), person, profileOf(false))
+      check(
+        'an agent whose profile no longer names its person is refused on that person’s team, whatever the sign-in says',
+        sent.length === 0 && said instanceof BadRequest,
         String(said instanceof Error ? said.message : JSON.stringify(sent.map((e) => e.tags))),
       )
     }

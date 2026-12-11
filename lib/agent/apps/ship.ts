@@ -54,7 +54,7 @@ import { journalAndTodos, journalCommand, journalOf } from './journal'
 import { milestoneBeside, milestoneCommands, milestoneIdFor, milestoneLabel, NO_MILESTONE, openIssue, planOf, writeIssueMilestone } from './milestones'
 import { addressOfReference, convertLine, everyChange, fileIdOfReference, hasConvert, openByAddress, openById, showOtherForm, typeNameOf } from './converted'
 import { randomUUID } from 'node:crypto'
-import { BLOCK_DOCUMENT_FORMAT, KIND as PROTOCOL_KIND, RELAY_BUSY_MESSAGE, imetaTag, type Imeta, type SignedEvent } from '@estiva-app/protocol'
+import { BLOCK_DOCUMENT_FORMAT, KIND as PROTOCOL_KIND, RELAY_BUSY_MESSAGE, imetaTag, parseProfile, type Imeta, type SignedEvent } from '@estiva-app/protocol'
 import { KIND_CHANGE, KIND_COMMENT, KIND_EDIT } from '@estiva-app/conversation'
 import {
   BODY_SLOT,
@@ -1733,12 +1733,18 @@ async function archiveFile(context: AgentContext, args: ParsedArgs, command: 'ar
     // whose person is one (SPEC §3.2, §3.3), so from anybody else it would be accepted and ignored. An agent's own row
     // on the list counts for nothing: it archives for its person.
     // why: https://github.com/estiva-app/estiva-docs/blob/main/decisions/the-relay-reads-whose-agent-a-key-is-from-its-current-profile.md
-    const person = context.owner?.()
+    // Whose agent this key is comes from its own newest profile, as every reader reads it (SPEC §6.5); the owner on the
+    // sign-in is not a second source.
+    const [profile] = ((await context.relay.queryAll([{ kinds: [0], authors: [context.signer.pubkey] }] as never)) as SignedEvent[]).sort(
+      (a, b) => b.created_at - a.created_at,
+    )
+    const owner = profile ? parseProfile(profile).owner : undefined
+    const person = owner && owner !== context.signer.pubkey ? owner : undefined
     if (folder.admins && !folder.admins.includes(person ?? context.signer.pubkey)) {
       throw new BadRequest(
         person
-          ? `Only the owners and admins of “${name}”, and their own agents, can archive it — the person this agent works for is neither, so readers would ignore it. Nothing was published.`
-          : `Only the owners and admins of “${name}” can archive it — readers ignore an archive from anybody else, and this identity is neither. Nothing was published.`,
+          ? `Only owners and admins of “${name}”, or their own agents, can archive it. Nothing was published.`
+          : `Only owners and admins of “${name}” can archive it. Nothing was published.`,
       )
     }
     const [change] = planArchiveFolder(context.signer.pubkey, Date.now(), {
