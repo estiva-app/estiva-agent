@@ -25,7 +25,7 @@
     "plugin:validate": "node scripts/build-extension.mjs && tsx scripts/plugin.test.ts"
   },
   "dependencies": {
-    "@estiva-app/conversation": "^0.61.0",
+    "@estiva-app/conversation": "^0.63.0",
     "@estiva-app/identity": "^0.3.0",
     "@estiva-app/interop": "^0.143.0",
     "@estiva-app/protocol": "^0.80.0",
@@ -40,6 +40,6 @@
     "tsx": "^4.19.0",
     "typescript": "~5.9.3"
   },
-  "version": "0.62.0",
+  "version": "0.62.1",
   "license": "Apache-2.0"
 }

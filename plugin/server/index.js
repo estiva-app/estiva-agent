@@ -23877,6 +23877,24 @@ function isCommentOn(event, address, declaredKinds = [KIND_COMMENT]) {
 }
 var MAX_MENTIONED_PEOPLE = 50;
 function peopleNamedInBody(body) {
+  return namedIn(body);
+}
+var AGENT_ACTS_COUNT_FROM = 1797033600;
+var AGENT_REACHES_FOR_SECONDS = 30 * 24 * 60 * 60;
+function namesMe(message, me, mine) {
+  const named = namedIn(message.content);
+  if (named.has(me))
+    return true;
+  if (!mine?.size || message.pubkey !== void 0 && mine.has(message.pubkey))
+    return false;
+  if (message.created_at !== void 0 && message.created_at < AGENT_ACTS_COUNT_FROM)
+    return false;
+  for (const agent of mine)
+    if (named.has(agent))
+      return true;
+  return false;
+}
+function namedIn(body) {
   const pubkeys = /* @__PURE__ */ new Set();
   for (const uri of findNostrUris(body)) {
     if (!/^nostr:npub1/i.test(uri))
@@ -24191,26 +24209,29 @@ function streamOf(file, events) {
   return out.sort(byOrder);
 }
 var NOT_A_MEMBER = { member: false };
-function stepsOf(file, events, ownerOf2) {
+function stepsOf(file, events, standsFor) {
   const steps = /* @__PURE__ */ new Map();
-  const add = (person, event, join4, creation = false) => {
-    if (!PUBKEY.test(person))
+  const personOf3 = (key) => {
+    const stands = standsFor?.(key);
+    return stands === void 0 ? key : stands;
+  };
+  const add = (key, event, join4, how = {}) => {
+    const person = personOf3(key);
+    if (!person || !PUBKEY.test(person))
       return;
+    const viaAgent = person !== key && !how.creation;
     const list = steps.get(person) ?? [];
-    list.push({ event, join: join4, creation });
+    list.push({ event, join: join4, creation: how.creation, weak: how.weak && person !== key, viaAgent });
     steps.set(person, list);
   };
   const versions = events.filter((e) => addressOf(e) === file).sort(byOrder);
-  if (versions[0]) {
-    add(versions[0].pubkey, versions[0], true, true);
-    const owner = ownerOf2?.(versions[0].pubkey);
-    if (owner && owner !== versions[0].pubkey)
-      add(owner, versions[0], true, true);
-  }
+  if (versions[0])
+    add(versions[0].pubkey, versions[0], true, { creation: true });
   for (const message of streamOf(file, events)) {
-    add(message.pubkey, message, true);
-    for (const person of peopleNamedInBody(message.content))
-      add(person, message, true);
+    add(message.pubkey, message, true, { weak: true });
+    const writer = personOf3(message.pubkey);
+    for (const named of peopleNamedInBody(message.content))
+      add(named, message, true, { weak: named !== writer && personOf3(named) === writer });
   }
   const id = file.split(":").slice(2).join(":");
   for (const change2 of events) {
@@ -24227,8 +24248,8 @@ function stepsOf(file, events, ownerOf2) {
     const member = memberOfField(field);
     if (member !== void 0) {
       if (value === "true")
-        add(member, change2, true);
-      else if (value === "false" && change2.pubkey === member)
+        add(member, change2, true, { weak: change2.pubkey === member });
+      else if (value === "false" && change2.pubkey === member && personOf3(member) === member)
         add(member, change2, false);
       continue;
     }
@@ -24255,19 +24276,38 @@ function fold(steps) {
   if (!steps || steps.length === 0)
     return NOT_A_MEMBER;
   const ordered = [...steps].sort((a, b) => Number(b.creation ?? false) - Number(a.creation ?? false) || byOrder(a.event, b.event) || Number(a.join) - Number(b.join));
-  if (!ordered[ordered.length - 1].join)
-    return NOT_A_MEMBER;
+  let member = false;
+  let stepped = false;
   let since;
+  let weakOnly = false;
+  let lastWeak = 0;
   for (const step of ordered) {
-    if (!step.join)
+    const first = !stepped;
+    stepped = true;
+    if (!step.join) {
+      member = false;
       since = void 0;
-    else
-      since = since === void 0 ? step.event.created_at : Math.min(since, step.event.created_at);
+      weakOnly = false;
+      continue;
+    }
+    if (step.weak && !first) {
+      if (member && weakOnly)
+        lastWeak = Math.max(lastWeak, step.event.created_at);
+      continue;
+    }
+    const at = step.viaAgent ? Math.max(step.event.created_at, AGENT_ACTS_COUNT_FROM) : step.event.created_at;
+    since = member && since !== void 0 ? Math.min(since, at) : at;
+    member = true;
+    weakOnly = !!step.weak;
+    if (step.weak)
+      lastWeak = step.event.created_at;
   }
-  return { member: true, since };
+  if (!member)
+    return NOT_A_MEMBER;
+  return weakOnly ? { member: true, since, until: lastWeak + AGENT_REACHES_FOR_SECONDS } : { member: true, since };
 }
-function membershipOf(file, person, events, ownerOf2) {
-  return fold(stepsOf(file, events, ownerOf2).get(person));
+function membershipOf(file, person, events, standsFor) {
+  return fold(stepsOf(file, events, standsFor).get(person));
 }
 function candidateFilesOf(event) {
   if (event.kind === KIND_CHANGE) {
@@ -24343,12 +24383,16 @@ var PUBKEY2 = /^[0-9a-f]{64}$/;
 var tag2 = (event, name) => event.tags.find((t) => t[0] === name)?.[1];
 var dOf = (address) => address.split(":").slice(2).join(":");
 var listIdOf = (place) => place.front ?? place.team;
+function personOf(key, standsFor) {
+  const stands = standsFor?.(key);
+  return stands === void 0 ? key : stands;
+}
 function actsOf(place, person, events, ownerOf2) {
   const id = fileIdOf(place.address) ?? dOf(place.address);
   const acts = [];
   const versions = place.address.startsWith(`${KIND_TEAM}:`) ? [] : events.filter((e) => addressOf2(e) === place.address).sort(byOrder);
   const creator = versions[0]?.pubkey;
-  if (creator !== void 0 && (creator === person || ownerOf2?.(creator) === person))
+  if (creator !== void 0 && personOf(creator, ownerOf2) === person)
     acts.push({ event: { ...versions[0], created_at: Math.min(...versions.map((v) => v.created_at)) }, act: "creation" });
   const folder = versions.length ? tag2(versions[versions.length - 1], "h") ?? listIdOf(place) : listIdOf(place);
   for (const change2 of events) {
@@ -24373,10 +24417,16 @@ function actsOf(place, person, events, ownerOf2) {
         acts.push({ event: change2, act: "join" });
       else if (value === "false" && change2.pubkey === person)
         acts.push({ event: change2, act: "leave" });
+    } else {
+      const member = memberOfField(field);
+      if (member !== void 0 && member !== person && value === "true" && personOf(member, ownerOf2) === person) {
+        acts.push({ event: change2, act: "join", from: Math.max(change2.created_at, AGENT_ACTS_COUNT_FROM), weak: change2.pubkey === member });
+      }
     }
   }
   const rank = (a) => a.act === "creation" ? 0 : 1;
-  return acts.sort((a, b) => rank(a) - rank(b) || byOrder(a.event, b.event) || Number(a.act !== "leave") - Number(b.act !== "leave"));
+  const ordered = acts.sort((a, b) => rank(a) - rank(b) || byOrder(a.event, b.event) || Number(a.act !== "leave") - Number(b.act !== "leave"));
+  return ordered.filter((a, i) => !a.weak || i === 0);
 }
 function addressOf2(event) {
   if (event.kind < 3e4 || event.kind > 39999)
@@ -24483,7 +24533,7 @@ function followingOf(place, person, facts) {
   const joined = after.find((a) => a.act === "join");
   if (joined) {
     out.ways.push("added");
-    starts.push(joined.event.created_at);
+    starts.push(joined.from ?? joined.event.created_at);
     if (joined.event.pubkey !== person)
       out.addedBy = joined.event.pubkey;
   }
@@ -24521,7 +24571,6 @@ function ownerOfAgents(me, agents) {
 
 // node_modules/@estiva-app/conversation/dist/streamUnread.js
 var HORIZON_SECONDS = READ_STATE_HORIZON_DAYS * 24 * 60 * 60;
-var AGENT_FILES_HORIZON_SECONDS = 30 * 24 * 60 * 60;
 function authorOfAddress(address) {
   if (fileContext(address) === void 0)
     return void 0;
@@ -24531,9 +24580,19 @@ function foldMemberships(pubkey, events, nowSeconds, agents) {
   const floor = nowSeconds - HORIZON_SECONDS;
   const byFile = /* @__PURE__ */ new Map();
   const mentioned = /* @__PURE__ */ new Set();
+  const before = /* @__PURE__ */ new Map();
   for (const event of events) {
-    if (mentions(event, pubkey))
+    if (namesMe(event, pubkey, agents))
       mentioned.add(event.id);
+    if (event.kind === KIND_CHANGE && event.pubkey === pubkey && event.created_at < floor) {
+      if (event.tags.some((t) => t[0] === "field" && t[1] === MEMBER_FIELD_PREFIX + pubkey))
+        for (const file of candidateFilesOf(event)) {
+          const last = before.get(file);
+          if (!last || last.created_at < event.created_at)
+            before.set(file, event);
+        }
+      continue;
+    }
     for (const file of candidateFilesOf(event)) {
       const list = byFile.get(file);
       if (list)
@@ -24541,6 +24600,15 @@ function foldMemberships(pubkey, events, nowSeconds, agents) {
       else
         byFile.set(file, [event]);
     }
+  }
+  for (const [file, change2] of before) {
+    if (!change2.tags.some((t) => t[0] === "value" && t[1] === "false"))
+      continue;
+    const list = byFile.get(file);
+    if (list)
+      list.push(change2);
+    else if (isOwn(authorOfAddress(file), pubkey, agents))
+      byFile.set(file, [change2]);
   }
   const files = /* @__PURE__ */ new Map();
   for (const [file, held] of byFile) {
@@ -24601,11 +24669,11 @@ function peopleNamedInText(text2) {
     namedInRuns(markersToInlineNodes(text2.content), out);
   return out;
 }
-function newlyNamedPeople(saved, editedFrom, personOf2 = (key) => key) {
+function newlyNamedPeople(saved, editedFrom, personOf3 = (key) => key) {
   const persons = (text2) => {
     const out = /* @__PURE__ */ new Set();
     for (const key of peopleNamedInText(text2)) {
-      const person = personOf2(key);
+      const person = personOf3(key);
       if (person)
         out.add(person);
     }
@@ -30711,7 +30779,7 @@ function drawnLinks(read, names2, titleOf2 = () => void 0) {
           for (const run of line) {
             if (run.marks.includes("code")) continue;
             const url = run.reference && run.text !== run.reference ? run.text : void 0;
-            if (run.reference) add({ in: where, draws: "chip", to: valueOfReference(run.reference) ?? personOf(run.reference), ...url ? { url } : {} });
+            if (run.reference) add({ in: where, draws: "chip", to: valueOfReference(run.reference) ?? personOf2(run.reference), ...url ? { url } : {} });
             else if (run.href !== void 0) add({ in: where, draws: "link", to: run.href, ...run.text !== run.href ? { words: run.text } : {} });
             else for (const { url: bare } of urlRunsIn(run.text)) add({ in: where, draws: "link", to: bare });
           }
@@ -30723,7 +30791,7 @@ function drawnLinks(read, names2, titleOf2 = () => void 0) {
   walk(tree);
   return out;
 }
-var personOf = (reference) => reference.replace(/^nostr:/i, "");
+var personOf2 = (reference) => reference.replace(/^nostr:/i, "");
 
 // lib/agent/act-on-file.ts
 function pointerOf(address) {
@@ -31408,8 +31476,8 @@ async function mentionedKeys(value, workspace) {
   }
   const members2 = await workspace.members();
   const outside = [...keys.keys()].filter((key) => members2.length > 0 && !members2.includes(key));
-  const personOf2 = outside.length && workspace.personOf ? await workspace.personOf(outside) : null;
-  const outsider = [...keys].find(([key]) => outside.includes(key) && !members2.includes(personOf2?.(key) ?? ""));
+  const personOf3 = outside.length && workspace.personOf ? await workspace.personOf(outside) : null;
+  const outsider = [...keys].find(([key]) => outside.includes(key) && !members2.includes(personOf3?.(key) ?? ""));
   if (outsider) throw new BadRequest(`${outsider[1]} is not a member of this workspace. Nothing was published.`);
   return [...keys.keys()];
 }
@@ -31445,7 +31513,7 @@ function withMentions(body, keys) {
 }
 var fileText = (content, format) => format === "blocks" || format === BLOCK_DOCUMENT_FORMAT ? { content, format: BLOCK_DOCUMENT_FORMAT } : { content };
 function mentionAdds(writer, args2) {
-  const personOf2 = args2.personOf ?? ((key) => key);
+  const personOf3 = args2.personOf ?? ((key) => key);
   const named = peopleNamedInText(args2.saved);
   const anew = newlyNamedPeople(args2.saved, args2.editedFrom).filter((person) => person !== writer);
   const unasked = anew.find((person) => !args2.asked.includes(person));
@@ -31459,21 +31527,21 @@ function mentionAdds(writer, args2) {
   if (absent) {
     throw new BadRequest(`--mention names nostr:${encodeNpub(absent)}, whom the text does not mention. Nothing was published.`);
   }
-  const people = newlyNamedPeople(args2.saved, args2.editedFrom, personOf2).filter((person) => person !== writer);
+  const people = newlyNamedPeople(args2.saved, args2.editedFrom, personOf3).filter((person) => person !== writer);
   if (people.length > MAX_MENTIONED_PEOPLE) {
     throw new BadRequest(`The text mentions ${people.length} people it did not before; one save adds at most ${MAX_MENTIONED_PEOPLE}. Nothing was published.`);
   }
-  const adds = mentionAddsFor(writer, Date.now(), { file: args2.file, folder: args2.folder, saved: args2.saved, editedFrom: args2.editedFrom, personOf: personOf2 });
+  const adds = mentionAddsFor(writer, Date.now(), { file: args2.file, folder: args2.folder, saved: args2.saved, editedFrom: args2.editedFrom, personOf: personOf3 });
   const added = new Set(adds.map((add) => add.tags.find((tag3) => tag3[0] === "p")?.[1]));
   const npub = (key) => `nostr:${encodeNpub(key)}`;
-  const agents = args2.asked.filter((key) => anew.includes(key) && personOf2(key) !== key);
+  const agents = args2.asked.filter((key) => anew.includes(key) && personOf3(key) !== key);
   return {
     adds,
     // Asked, but already named by this text before (themselves or through their agent): nobody is added for them, so a person who left stays out. Said back, so the agent does not report them as told.
-    already: args2.asked.filter((key) => personOf2(key) === key && !added.has(key) && key !== writer).map(npub),
+    already: args2.asked.filter((key) => personOf3(key) === key && !added.has(key) && key !== writer).map(npub),
     // An agent named anew: said back with whom it stood for, so nobody reads the agent as added.
     agents: agents.map((agent) => {
-      const person = personOf2(agent);
+      const person = personOf3(agent);
       if (!person) return `${npub(agent)} is an agent nobody owns: nobody was added for it.`;
       if (added.has(person)) return `${npub(agent)} is the agent of ${npub(person)}, who was added in its place; an agent is never added to a file.`;
       if (person === writer) return `${npub(agent)} is your own agent: nobody was added for it.`;
@@ -31500,8 +31568,8 @@ async function personOfKeys(context2, named) {
 }
 async function planMentionAdds(context2, args2) {
   const anew = newlyNamedPeople(args2.saved, args2.editedFrom);
-  const personOf2 = anew.length ? await personOfNamed(context2, [args2.saved, args2.editedFrom]) : void 0;
-  return mentionAdds(context2.signer.pubkey, { ...args2, personOf: personOf2 });
+  const personOf3 = anew.length ? await personOfNamed(context2, [args2.saved, args2.editedFrom]) : void 0;
+  return mentionAdds(context2.signer.pubkey, { ...args2, personOf: personOf3 });
 }
 var NO_MENTIONS = { adds: [], already: [] };
 async function publishMentionAdds(context2, plan, saved) {
