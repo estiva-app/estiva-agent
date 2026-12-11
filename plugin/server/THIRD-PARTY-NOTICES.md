@@ -50,7 +50,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-## @estiva-app/interop 0.142.0 (Apache-2.0)
+## @estiva-app/interop 0.143.0 (Apache-2.0)
 
 Apache License
                            Version 2.0, January 2004
