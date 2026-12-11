@@ -20,15 +20,17 @@
  * why: https://github.com/estiva-app/estiva-docs/blob/main/decisions/an-agents-change-says-why-in-its-note.md
  */
 import { randomUUID } from 'node:crypto'
-import { KIND_CHANGE } from '@estiva-app/conversation'
-import { addrToNaddr } from '@estiva-app/protocol'
+import { byOrder, KIND_CHANGE } from '@estiva-app/conversation'
+import { addrToNaddr, type SignedEvent } from '@estiva-app/protocol'
 import {
   buildSuggestion,
   folderOf,
   KIND_SUGGESTION,
+  listEntries,
   listFiles,
   listFolderRecords,
   suggestionRefusal,
+  topicList,
   todoAnswer,
   writeChange,
   writeChanges,
@@ -407,6 +409,8 @@ export interface JournalLine {
   kept?: string
   /** On a To-do a person kept and then marked done (`resolved`): it leaves `todos`. An agent's Resolved does not. */
   done?: true
+  /** A signal the project added from the page it was marked in (HIGH-7), read as the project's own entry. */
+  added?: true
 }
 
 const tagOf = (event: { tags: string[][] }, name: string) => event.tags.find((t) => t[0] === name)?.[1]
@@ -499,6 +503,81 @@ export async function journalOf(
         ...(answered && status?.value === 'resolved' ? { done: true as const } : {}),
       }
     })
+}
+
+/** Most changes one read of an added To-do's uses takes: its answers and the issues that list it (as Ship's tab). */
+const MAX_USES = 500
+
+/**
+ * The signals a project added from a page (HIGH-7), read as the project's own entries, as Ship's tabs show them:
+ * a Decision or an Update is decided by whoever pressed Add; a To-do waits until the project answers it beside its
+ * add (`status:<d>` on the project, in its team, newer than the add), and leaves the To-dos while an issue of the
+ * project's team, not deleted, lists it. The signal itself is never read for a status: it carries none (TYPES).
+ * why: https://github.com/estiva-app/estiva-docs/blob/main/decisions/a-file-made-from-a-signal-lists-it-and-the-using-file-keeps-its-answer-beside-its-add.md
+ */
+export async function addedToProject(
+  context: AgentContext,
+  project: { addr: string; id: string; title: string; contentFolder: string },
+  issues: readonly { addr: string; folder: string; deleted?: unknown }[],
+  host?: string,
+): Promise<JournalLine[]> {
+  const query = loadQuery(context)
+  const listed = (await topicList(query, project.addr, { fileKinds: [KIND_HIGHLIGHT] })).filter((l) => l.address?.startsWith(`${KIND_HIGHLIGHT}:`))
+  if (!listed.length) return []
+  const team = listed[0]!.entry.folder
+  const files = (await listFiles(query, { kinds: [KIND_HIGHLIGHT], '#d': listed.map((l) => l.file) })).filter((f) => f.address.startsWith(`${KIND_HIGHLIGHT}:`))
+  const onRoot = (file: (typeof files)[number], field: string) => file.root.tags.find((t) => t[0] === 'set' && t[1] === field)?.[2]
+  const wordOf = (file: (typeof files)[number]) => (file.fields.word?.value ?? onRoot(file, 'word') ?? '').toLowerCase() as Word
+  const todos = files.filter((f) => wordOf(f) === 'todo').map((f) => f.address.split(':')[2]!)
+  const reader = relayQuery(context)
+  const uses = todos.length ? ((await reader([{ kinds: [KIND_CHANGE], '#o': todos, '#h': [team], limit: MAX_USES }] as never)) as SignedEvent[]).filter((e) => e.kind === KIND_CHANGE) : []
+  // The project's newest answer about each To-do, filed in its team; one older than the add is not its answer.
+  const answers = new Map<string, SignedEvent>()
+  for (const e of uses) {
+    const field = tagOf(e, 'field') ?? ''
+    if (!field.startsWith('status:')) continue
+    const d = field.slice('status:'.length)
+    if (tagOf(e, 'a') !== project.addr || tagOf(e, 'O') !== project.id || tagOf(e, 'h') !== team || !e.tags.some((t) => t[0] === 'o' && t[1] === d)) continue
+    const seen = answers.get(d)
+    if (!seen || byOrder(seen, e) < 0) answers.set(d, e)
+  }
+  // The issues of the project's team whose newest entry lists each To-do (§6.14, §6.2).
+  const held = (issue: string) => issues.some((i) => i.addr === issue && i.folder === team && !i.deleted)
+  const madeAnIssue = new Set(listEntries(uses, () => team).filter((use) => use.listed && use.list.startsWith('30851:') && held(use.list)).map((use) => use.file))
+  const byD = new Map(files.map((f) => [f.address.split(':')[2]!, f]))
+  const names = await profilesOf(reader, listed.flatMap((l) => [l.entry.event.pubkey, byD.get(l.file)?.root.pubkey, answers.get(l.file)?.pubkey]))
+  const name = (key: string) => names.get(key)?.name ?? `${key.slice(0, 8)}…`
+  const day = (seconds: number) => new Date(seconds * 1000).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' })
+  return listed.flatMap((l): JournalLine[] => {
+    const file = byD.get(l.file)
+    const word = file && wordOf(file)
+    if (!file || !word || !WORDS.includes(word) || file.fields.deleted?.value === 'true') return []
+    if (word === 'todo' && madeAnIssue.has(l.file)) return []
+    const add = l.entry.event
+    const answer = answers.get(l.file)
+    const current = answer && byOrder(answer, add) >= 0 ? answer : undefined
+    const status = word !== 'todo' ? 'accepted' : current ? (tagOf(current, 'value') ?? 'proposed') : 'proposed'
+    const setter = word === 'todo' ? current : add
+    // A To-do is answered only by a person, as for the project's own (a key whose profile says `bot` answers nothing).
+    const byPerson = !!current && names.get(current.pubkey)?.bot !== true
+    return [
+      {
+        word,
+        title: file.fields.title?.value ?? onRoot(file, 'title') ?? '',
+        status,
+        reads: `marked by ${name(file.root.pubkey)} on a page · added by ${name(add.pubkey)}`,
+        ...(setter && status !== 'proposed' ? { statusBy: `${status} by ${name(setter.pubkey)}, ${day(setter.created_at)}` } : {}),
+        about: project.title,
+        why: 'added to the project from the page it was marked in',
+        at: new Date(add.created_at * 1000).toISOString(),
+        ...(host ? { url: `${new URL(host).origin}/o/${addrToNaddr(file.address)}` } : {}),
+        address: file.address,
+        added: true as const,
+        ...(byPerson && status === 'open' ? { kept: 'for Later' } : {}),
+        ...(byPerson && status === 'resolved' ? { done: true as const } : {}),
+      },
+    ]
+  })
 }
 
 /**

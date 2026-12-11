@@ -50,7 +50,7 @@ import { headsOf, suggestionsAbout, suggestionsOfOne } from './suggestions'
 import { findSignalsCommand, suggestSignalCommand } from './finder'
 import { printedInitiatives } from './initiatives'
 import { commentOnFile } from './file'
-import { journalAndTodos, journalCommand, journalOf } from './journal'
+import { addedToProject, journalAndTodos, journalCommand, journalOf } from './journal'
 import { milestoneBeside, milestoneCommands, milestoneIdFor, milestoneLabel, NO_MILESTONE, openIssue, planOf, writeIssueMilestone } from './milestones'
 import { addressOfReference, convertLine, everyChange, fileIdOfReference, hasConvert, openByAddress, openById, showOtherForm, typeNameOf } from './converted'
 import { randomUUID } from 'node:crypto'
@@ -1900,11 +1900,14 @@ async function showProject(
   const url = await fileLinkOf(context, project.addr, project.title)
   // Its Journal, as the project's tab lists it: entries about it and about each of its issues (THE-24).
   // Its open To-dos beside it, about it and about each of its issues (ATO-5).
-  const { journal, todos } = journalAndTodos(
-    await journalOf(context, new Map([[project.id, project.title], ...issues.map((issue) => [issue.id, refOf(issue)] as [string, string])]), url, (address) =>
+  // With them, the signals it added from a page (HIGH-7): a Decision or an Update as an entry, a To-do among the To-dos.
+  const [own, added] = await Promise.all([
+    journalOf(context, new Map([[project.id, project.title], ...issues.map((issue) => [issue.id, refOf(issue)] as [string, string])]), url, (address) =>
       state.projects.find((other) => other.addr === address && !other.archived && other.contentFolder === project.contentFolder),
     ),
-  )
+    addedToProject(context, project, state.issues, url),
+  ])
+  const { journal, todos } = journalAndTodos([...own, ...added].sort((a, b) => b.at.localeCompare(a.at) || a.address.localeCompare(b.address)))
   // Each issue in the plan without its project and milestone, which the group already says.
   const plan = planOf(project, issues, (issue) => {
     const { project: _project, milestone: _milestone, ...rest } = issueSummary(issue, directory, state.vocab.issue)

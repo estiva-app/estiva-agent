@@ -261,4 +261,42 @@ const issueId = 'beef0000-0000-4000-8000-000000000001'
   check('status names the pull request an Update on the issue names', where.ok && where.answer.pullRequest === PR, where.ok ? String(where.answer.pullRequest) : where.message)
 }
 
+// HIGH-7: the signals a project added from a page are read with its own entries, as Ship's tabs show them.
+{
+  const { context, events } = workspace()
+  const projectAddr = addressOf(project)
+  const projectD = 'c0ffee00-0000-4000-8000-000000000001'
+  const issueRoot = events.find((e) => e.kind === 30851 && tag(e, 'd') === 'beef0000-0000-4000-8000-000000000001')!
+  const signal = (d: string, word: string, title: string) => {
+    const root = signed(QA2, 30852, [['d', d], ['k', 'osnova.highlight'], ['h', FOLDER], ['o', 'page0000-0000-4000-8000-000000000001'], ['set', 'word', word], ['set', 'title', title]])
+    // The project's Add: its own entry listing the signal (§6.14).
+    const add = signed(QA1, 1851, [['a', projectAddr], ['O', projectD], ['field', `lists:${d}`], ['value', 'true'], ['h', FOLDER], ['o', d], ['prev', project.id]])
+    events.push(root, add)
+    return add
+  }
+  signal('51900000-0000-4000-8000-000000000001', 'decision', 'Calls stay in Leaf')
+  signal('51900000-0000-4000-8000-000000000002', 'todo', 'Ask Katerina about the empty state')
+  const keptAdd = signal('51900000-0000-4000-8000-000000000003', 'todo', 'Hire a designer')
+  signal('51900000-0000-4000-8000-000000000004', 'todo', 'Write the onboarding page')
+  signal('51900000-0000-4000-8000-000000000005', 'insight', 'People read the Journal first')
+  // QA-1 keeps one for Later on the project, beside its add; an issue lists another (made an issue from it).
+  events.push(
+    signed(QA1, 1851, [['a', projectAddr], ['O', projectD], ['field', 'status:51900000-0000-4000-8000-000000000003'], ['value', 'open'], ['stage', 'status:51900000-0000-4000-8000-000000000003', 'accepted'], ['h', FOLDER], ['o', '51900000-0000-4000-8000-000000000003'], ['prev', keptAdd.id]]),
+    signed(QA1, 1851, [['a', addressOf(issueRoot)], ['O', tag(issueRoot, 'd')!], ['field', 'lists:51900000-0000-4000-8000-000000000004'], ['value', 'true'], ['h', FOLDER], ['o', '51900000-0000-4000-8000-000000000004'], ['prev', issueRoot.id]]),
+  )
+
+  const shown = await run(context, 'show', ['Launch plan'])
+  type Line = { word: string; title: string; status: string; about: string; added?: true; kept?: string }
+  const journal = ((shown.ok ? shown.answer.journal : undefined) ?? []) as Line[]
+  const todos = ((shown.ok ? shown.answer.todos : undefined) ?? []) as Line[]
+  const decision = journal.find((e) => e.title === 'Calls stay in Leaf')
+  check('an added Decision is on the project’s Journal, decided by the add', decision?.added === true && decision.status === 'accepted' && decision.about === 'Launch plan', JSON.stringify(decision))
+  check('an added Insight is not on the Journal', !journal.some((e) => e.title === 'People read the Journal first'), JSON.stringify(journal.map((e) => e.title)))
+  const waiting = todos.find((e) => e.title === 'Ask Katerina about the empty state')
+  check('an added To-do nobody answered waits among the To-dos', waiting?.added === true && waiting.status === 'proposed' && !waiting.kept, JSON.stringify(waiting))
+  const kept = todos.find((e) => e.title === 'Hire a designer')
+  check('an added To-do the project kept is marked kept for Later', kept?.status === 'open' && kept.kept === 'for Later', JSON.stringify(kept))
+  check('an added To-do an issue of the project lists is no longer a To-do', !todos.some((e) => e.title === 'Write the onboarding page'), JSON.stringify(todos.map((e) => e.title)))
+}
+
 finish('journal')
