@@ -2,7 +2,7 @@
 
 Each package below keeps its own licence.
 
-## @estiva-app/conversation 0.62.0 (Apache-2.0)
+## @estiva-app/conversation 0.63.0 (Apache-2.0)
 
 Apache License
                            Version 2.0, January 2004

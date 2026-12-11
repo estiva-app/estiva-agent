@@ -24580,9 +24580,19 @@ function foldMemberships(pubkey, events, nowSeconds, agents) {
   const floor = nowSeconds - HORIZON_SECONDS;
   const byFile = /* @__PURE__ */ new Map();
   const mentioned = /* @__PURE__ */ new Set();
+  const before = /* @__PURE__ */ new Map();
   for (const event of events) {
     if (namesMe(event, pubkey, agents))
       mentioned.add(event.id);
+    if (event.kind === KIND_CHANGE && event.pubkey === pubkey && event.created_at < floor) {
+      if (event.tags.some((t) => t[0] === "field" && t[1] === MEMBER_FIELD_PREFIX + pubkey))
+        for (const file of candidateFilesOf(event)) {
+          const last = before.get(file);
+          if (!last || last.created_at < event.created_at)
+            before.set(file, event);
+        }
+      continue;
+    }
     for (const file of candidateFilesOf(event)) {
       const list = byFile.get(file);
       if (list)
@@ -24590,6 +24600,15 @@ function foldMemberships(pubkey, events, nowSeconds, agents) {
       else
         byFile.set(file, [event]);
     }
+  }
+  for (const [file, change2] of before) {
+    if (!change2.tags.some((t) => t[0] === "value" && t[1] === "false"))
+      continue;
+    const list = byFile.get(file);
+    if (list)
+      list.push(change2);
+    else if (isOwn(authorOfAddress(file), pubkey, agents))
+      byFile.set(file, [change2]);
   }
   const files = /* @__PURE__ */ new Map();
   for (const [file, held] of byFile) {
