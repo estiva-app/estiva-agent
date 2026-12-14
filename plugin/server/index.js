@@ -31617,7 +31617,14 @@ function parseProfile2(event) {
     const value = meta2[key];
     return typeof value === "string" && value.trim() ? value.trim() : void 0;
   };
-  return { pubkey: event.pubkey, name: text2("display_name") ?? text2("name"), nip05: text2("nip05"), ...meta2.bot === true ? { bot: true } : {} };
+  const owner = parseProfile(event).owner;
+  return {
+    pubkey: event.pubkey,
+    name: text2("display_name") ?? text2("name"),
+    nip05: text2("nip05"),
+    ...meta2.bot === true ? { bot: true } : {},
+    ...owner ? { owner } : {}
+  };
 }
 function directoryFrom(events) {
   const newest = /* @__PURE__ */ new Map();
@@ -33754,6 +33761,9 @@ var journalCommand = {
     const byFlag = flagValue(args2, "by");
     if (byFlag !== void 0 && word !== "decision") throw new BadRequest("--by names who decided, so it goes with --word decision. Nothing was recorded.");
     if (answerId !== void 0 && word !== "decision") throw new BadRequest("--answer is a person's answer to a question, so it goes with --word decision. Nothing was recorded.");
+    if (typeof byFlag === "string" && byFlag.trim().toLowerCase() === "me") {
+      throw new BadRequest('--by names the person who decided, by their handle or key, never "me". A call you made yourself is recorded without --by and stays Proposed. Nothing was recorded.');
+    }
     if (answerId !== void 0 && byFlag !== void 0) throw new BadRequest("--answer names who decided by the comment's own signer: pass it without --by. Nothing was recorded.");
     const text2 = flagValue(args2, "text");
     const suggest = flagValue(args2, "suggest")?.trim();
@@ -34347,7 +34357,7 @@ function appliedEdit(edit, eventId) {
     ...edit.warning ? { note: edit.warning } : {}
   };
 }
-function projectEdits(project, args2, self, vocab, files) {
+function projectEdits(project, args2, person, vocab, files) {
   const edits = [];
   const title = flagValue(args2, "title");
   if (title !== void 0) {
@@ -34371,7 +34381,10 @@ function projectEdits(project, args2, self, vocab, files) {
   const lead = flagValue(args2, "lead");
   if (lead !== void 0) {
     const cleared = lead === "none" || lead === "";
-    const wanted = cleared ? "" : lead === "me" ? self : lead;
+    if (lead === "me" && !person) {
+      throw new BadRequest("--lead me names the person you work for, and Estiva ID sent no owner with its token. Name the lead by their key. Nothing was changed.");
+    }
+    const wanted = cleared ? "" : lead === "me" ? person : lead;
     if (!cleared && !/^[0-9a-f]{64}$/i.test(wanted)) {
       throw new BadRequest('--lead takes a 64-character hex pubkey, "me", or "none". Names are not unique.');
     }
@@ -35249,6 +35262,10 @@ async function oneFile(context2, query, reference) {
   }
   return { state, issue: issue2, readMore: read, threadsOf: threadsOf2 };
 }
+function agentOfRow(profile, directory) {
+  if (profile?.owner) return { agentOf: { pubkey: profile.owner, name: directory.get(profile.owner)?.name } };
+  return profile?.bot ? { agentOf: "nobody" } : {};
+}
 function participants(state, members2 = []) {
   const seen = /* @__PURE__ */ new Map();
   const touch = (key, field) => {
@@ -35628,6 +35645,8 @@ Pass a ref, a title, or the first 8 characters of an id.`);
         const [talk, members2] = await Promise.all([conversationsFor(context2, state, [...state.objects.keys()]), relayMembers(context2)]);
         const found = participants({ ...state, conversations: [...talk.byObject.values()].flat() }, members2);
         const directory = await directoryFor(context2, found.map((person) => person.pubkey));
+        const owners = [...directory.values()].map((profile) => profile.owner).filter((key) => Boolean(key) && !directory.has(key));
+        for (const [key, profile] of await directoryFor(context2, owners)) directory.set(key, profile);
         const listed = found.map((person) => {
           const profile = directory.get(person.pubkey);
           return {
@@ -35645,6 +35664,7 @@ Pass a ref, a title, or the first 8 characters of an id.`);
             pubkey: person.pubkey,
             name: profile?.name,
             nip05: profile?.nip05,
+            ...agentOfRow(profile, directory),
             filed: person.filed || void 0,
             assigned: person.assigned || void 0,
             leads: person.leads || void 0,
@@ -35659,7 +35679,7 @@ Pass a ref, a title, or the first 8 characters of an id.`);
             of profiles (PEEK-48), so an unnamed participant is un-named rather
             than un-real — still a valid target for `assign`.
           */
-          note: "Everyone who has touched a Ship object, busiest first, then every other relay member. " + (members2.length === 0 ? "The relay published no member list, so somebody who has done nothing here yet is missing. " : "") + (anonymous > 0 ? `${anonymous} of these publish no profile and stay a key; they can still be assigned.` : "Every one of them publishes a profile.")
+          note: "Everyone who has touched a Ship object, busiest first, then every other relay member. A key with `agentOf` is an agent: it works for that person, and a lead or a decider is the person, never the agent. " + (members2.length === 0 ? "The relay published no member list, so somebody who has done nothing here yet is missing. " : "") + (anonymous > 0 ? `${anonymous} of these publish no profile and stay a key; they can still be assigned.` : "Every one of them publishes a profile.")
         };
       }
     },
@@ -35919,7 +35939,7 @@ Pass an address to say which.`
         const description = flagValue(args2, "description");
         const project = description === void 0 ? await findProjectIn(context2, state.projects, reference, { writes: true }) : await withText(query, state.cache, await findProjectIn(context2, state.projects, reference, { writes: true }));
         const { subject, made } = await textBase(context2, project, description, flagValue(args2, "version"), "edit-project");
-        const edits = projectEdits(subject, args2, context2.signer.pubkey, state.vocab.project, await filesIn(context2, args2, subject));
+        const edits = projectEdits(subject, args2, context2.owner?.(), state.vocab.project, await filesIn(context2, args2, subject));
         const folder = project.contentFolder;
         if (!folder) {
           throw new BadRequest(
@@ -36926,7 +36946,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
     },
     {
       name: "ship_people",
-      description: "List everyone the Estiva workspace has seen, with the public key each one is identified by and the display name they publish. Use it to find the key for `ship_assign` or the `lead` of `ship_edit_project`, both of which take a key and refuse a name \u2014 names are chosen by their owner and are not unique, so assigning by one would let somebody redirect work by renaming themselves. This read is what makes that refusal survivable; it is not a way around it. Pass the `pubkey` from here verbatim, never the `name`. The list is everyone who has filed, been assigned, led or commented on something readable \u2014 not a roster. Relay membership lives in Estiva ID and cannot be read here, so somebody absent from this list may still be on the team.",
+      description: 'List everyone the Estiva workspace has seen, with the public key each one is identified by and the display name they publish. An agent\'s row carries `agentOf`: the person it works for (key and name), or "nobody" for a bot no person owns. Use it to find the key for `ship_assign` or the `lead` of `ship_edit_project`, both of which take a key and refuse a name \u2014 names are chosen by their owner and are not unique, so assigning by one would let somebody redirect work by renaming themselves. This read is what makes that refusal survivable; it is not a way around it. Pass the `pubkey` from here verbatim, never the `name`. The list is everyone who has filed, been assigned, led or commented on something readable \u2014 not a roster. Relay membership lives in Estiva ID and cannot be read here, so somebody absent from this list may still be on the team.',
       inputSchema: {
         type: "object",
         properties: {
@@ -37157,7 +37177,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
           },
           lead: {
             type: "string",
-            description: 'Optional. 64-character hex public key, "me" for this agent, or "none" to clear. Names are not accepted: they are self-set and not unique.'
+            description: 'Optional. 64-character hex public key, "me" for the person you work for (a lead is a person, never an agent), or "none" to clear. Names are not accepted: they are self-set and not unique.'
           }
         },
         required: ["ref"],

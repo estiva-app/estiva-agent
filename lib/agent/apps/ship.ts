@@ -20,7 +20,7 @@ import { edited, findMessage, publishEdit } from '../conversation'
 import { describe, descriptionText, formatName } from '../descriptions'
 import { addressesOfUrl, commentLinkTags, fileLinkOf, fileOfLink, isLink, printedLinks } from '../links'
 import { askedToMentionInText, fileText, mentionedKeys, NO_MENTIONS, planMentionAdds, publishMentionAdds, relayMembers, withMentions } from '../mentions'
-import { profilesOf, type Directory } from '../profiles'
+import { profilesOf, type Directory, type Profile } from '../profiles'
 import { resolveMaybe, resolveOne, short } from '../resolve'
 import { SUMMARY_LENGTH, summaryRoute, summaryText, summaryWarning } from '../summary'
 import { mergedLine, textAsks } from '../text-merge'
@@ -551,7 +551,8 @@ function appliedEdit(edit: FieldEdit, eventId?: string) {
  * change stream itself, so an edit made here and one made in the app have to
  * read as the same act rather than as two dialects.
  */
-export function projectEdits(project: Project, args: ParsedArgs, self: string, vocab: Vocabulary, files?: PlacedFiles): FieldEdit[] {
+/** `person` is whom `--lead me` names: the person this agent works for (`context.owner`), undefined when unknown. */
+export function projectEdits(project: Project, args: ParsedArgs, person: string | undefined, vocab: Vocabulary, files?: PlacedFiles): FieldEdit[] {
   const edits: FieldEdit[] = []
 
   const title = flagValue(args, 'title')
@@ -589,7 +590,11 @@ export function projectEdits(project: Project, args: ParsedArgs, self: string, v
   const lead = flagValue(args, 'lead')
   if (lead !== undefined) {
     /*
-      `me` is the signing identity. Anybody else is named by pubkey rather than
+      `me` is the person this agent works for, never the agent: a project's lead
+      is a person (NOA-8; Ship's lead picker offers people only since NOA-6, and
+      record a-persons-agent-is-with-them-wherever-they-are-and-is-never-a-member-beside-them).
+      Not known, it is refused rather than written as the agent's own key.
+      Anybody else is named by pubkey rather than
       by display name, for the reason `assign` gives: names are self-set
       (docs/untrusted-content.md), so leading by one would let a person redirect
       who work lands on by renaming themselves.
@@ -599,7 +604,10 @@ export function projectEdits(project: Project, args: ParsedArgs, self: string, v
       fact like any other. It is the shape `archived` already uses to unarchive.
     */
     const cleared = lead === 'none' || lead === ''
-    const wanted = cleared ? '' : lead === 'me' ? self : lead
+    if (lead === 'me' && !person) {
+      throw new BadRequest('--lead me names the person you work for, and Estiva ID sent no owner with its token. Name the lead by their key. Nothing was changed.')
+    }
+    const wanted = cleared ? '' : lead === 'me' ? person! : lead
     if (!cleared && !/^[0-9a-f]{64}$/i.test(wanted)) {
       throw new BadRequest('--lead takes a 64-character hex pubkey, "me", or "none". Names are not unique.')
     }
@@ -2159,6 +2167,17 @@ async function oneFile(context: AgentContext, query: QueryFn, reference: string)
   return { state, issue, readMore: read, threadsOf }
 }
 
+/**
+ * Whose agent a key is, as `ship people` prints it (NOA-8): the person its profile's NIP-OA tag names,
+ * by key and name, or `nobody` for a bot whose profile names no person; absent for a person.
+ *
+ * why: https://github.com/estiva-app/estiva-docs/blob/main/decisions/a-persons-agent-is-with-them-wherever-they-are-and-is-never-a-member-beside-them.md
+ */
+export function agentOfRow(profile: Profile | undefined, directory: Directory): { agentOf?: { pubkey: string; name?: string } | 'nobody' } {
+  if (profile?.owner) return { agentOf: { pubkey: profile.owner, name: directory.get(profile.owner)?.name } }
+  return profile?.bot ? { agentOf: 'nobody' } : {}
+}
+
 /** What one key has been seen doing, which is the only evidence this list has. */
 export interface Participant {
   pubkey: string
@@ -2680,6 +2699,9 @@ export const shipApp: AgentApp = {
         const [talk, members] = await Promise.all([conversationsFor(context, state, [...state.objects.keys()]), relayMembers(context)])
         const found = participants({ ...state, conversations: [...talk.byObject.values()].flat() }, members)
         const directory = await directoryFor(context, found.map((person) => person.pubkey))
+        // The people the agents work for, named too: an owner nobody here has seen acting is read beside them.
+        const owners = [...directory.values()].map((profile) => profile.owner).filter((key): key is string => Boolean(key) && !directory.has(key!))
+        for (const [key, profile] of await directoryFor(context, owners)) directory.set(key, profile)
 
         const listed = found
           .map((person) => {
@@ -2699,6 +2721,7 @@ export const shipApp: AgentApp = {
               pubkey: person.pubkey,
               name: profile?.name,
               nip05: profile?.nip05,
+              ...agentOfRow(profile, directory),
               filed: person.filed || undefined,
               assigned: person.assigned || undefined,
               leads: person.leads || undefined,
@@ -2718,6 +2741,7 @@ export const shipApp: AgentApp = {
           */
           note:
             'Everyone who has touched a Ship object, busiest first, then every other relay member. ' +
+            'A key with `agentOf` is an agent: it works for that person, and a lead or a decider is the person, never the agent. ' +
             (members.length === 0 ? 'The relay published no member list, so somebody who has done nothing here yet is missing. ' : '') +
             (anonymous > 0
               ? `${anonymous} of these publish no profile and stay a key; they can still be assigned.`
@@ -3113,7 +3137,7 @@ export const shipApp: AgentApp = {
           : await withText(query, state.cache, await findProjectIn(context, state.projects, reference, { writes: true }))
         // The text the change was made on (ALO-7): never the current text taken on trust.
         const { subject, made } = await textBase(context, project, description, flagValue(args, 'version'), 'edit-project')
-        const edits = projectEdits(subject, args, context.signer.pubkey, state.vocab.project, await filesIn(context, args, subject))
+        const edits = projectEdits(subject, args, context.owner?.(), state.vocab.project, await filesIn(context, args, subject))
 
         /*
           A change to the project *record* carries the Folder that record

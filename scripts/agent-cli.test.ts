@@ -602,7 +602,7 @@ console.log('— editing a project —')
   refuses('and the refusal lists the real vocabulary', () => plan({ status: 'done' }), 'completed')
 
   const lead = plan({ lead: 'me' })
-  check('“me” resolves to the signing identity', lead[0].value === self)
+  check('“me” resolves to the person this agent works for', lead[0].value === self)
   check('and reads as an assignment', lead[0].note === 'Assign project')
   check('another person is taken by pubkey', plan({ lead: other })[0].value === other)
   check('a pubkey is lowercased', plan({ lead: other.toUpperCase() })[0].value === other)

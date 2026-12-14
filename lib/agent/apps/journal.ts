@@ -135,6 +135,11 @@ export const journalCommand: AgentCommand = {
     const byFlag = flagValue(args, 'by')
     if (byFlag !== undefined && word !== 'decision') throw new BadRequest('--by names who decided, so it goes with --word decision. Nothing was recorded.')
     if (answerId !== undefined && word !== 'decision') throw new BadRequest('--answer is a person\'s answer to a question, so it goes with --word decision. Nothing was recorded.')
+    // `me` would be the agent elsewhere and its person under `--lead`: here it names nobody, so a call the agent made
+    // never lands accepted under its person's name by a slip of that word (Miky, NOA-8 kickoff, 14 Dec 2026).
+    if (typeof byFlag === 'string' && byFlag.trim().toLowerCase() === 'me') {
+      throw new BadRequest('--by names the person who decided, by their handle or key, never "me". A call you made yourself is recorded without --by and stays Proposed. Nothing was recorded.')
+    }
     if (answerId !== undefined && byFlag !== undefined) throw new BadRequest('--answer names who decided by the comment\'s own signer: pass it without --by. Nothing was recorded.')
     const text = flagValue(args, 'text')
     const suggest = flagValue(args, 'suggest')?.trim() as SuggestWord | undefined

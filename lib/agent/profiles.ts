@@ -10,7 +10,7 @@
  * the same: a profile's `display_name`, else its `name`; the newest `kind:0`
  * per key, a tie going to the lower id (NIP-01's rule for replaceable events).
  */
-import type { SignedEvent } from '@estiva-app/protocol'
+import { parseProfile as protocolProfile, type SignedEvent } from '@estiva-app/protocol'
 import type { QueryFn } from '@estiva-app/interop'
 
 export interface Profile {
@@ -19,6 +19,11 @@ export interface Profile {
   nip05?: string
   /** The profile says it is an agent's (`bot`, NIP-24; SPEC §6.5). */
   bot?: boolean
+  /**
+   * The person this agent works for: the NIP-OA tag its owner signed over the agent's key, as protocol's
+   * `parseProfile` verifies it (PEE-79). Absent for a person, and for a bot nobody owns.
+   */
+  owner?: string
 }
 
 export type Directory = Map<string, Profile>
@@ -38,7 +43,15 @@ export function parseProfile(event: SignedEvent): Profile | null {
     const value = meta[key]
     return typeof value === 'string' && value.trim() ? value.trim() : undefined
   }
-  return { pubkey: event.pubkey, name: text('display_name') ?? text('name'), nip05: text('nip05'), ...(meta.bot === true ? { bot: true } : {}) }
+  // The owner is the protocol's to verify (a signature over the agent's key), never a field read here.
+  const owner = protocolProfile(event).owner
+  return {
+    pubkey: event.pubkey,
+    name: text('display_name') ?? text('name'),
+    nip05: text('nip05'),
+    ...(meta.bot === true ? { bot: true } : {}),
+    ...(owner ? { owner } : {}),
+  }
 }
 
 /**
