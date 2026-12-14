@@ -325,6 +325,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
       name: 'ship_people',
       description:
         'List everyone the Estiva workspace has seen, with the public key each one is identified by and the display name they publish. ' +
+        'An agent\'s row carries `agentOf`: the person it works for (key and name), or "nobody" for a bot no person owns. ' +
         'Use it to find the key for `ship_assign` or the `lead` of `ship_edit_project`, both of which take a key and refuse a name — names are chosen by their owner and are not unique, so assigning by one would let somebody redirect work by renaming themselves. This read is what makes that refusal survivable; it is not a way around it. Pass the `pubkey` from here verbatim, never the `name`. ' +
         'The list is everyone who has filed, been assigned, led or commented on something readable — not a roster. Relay membership lives in Estiva ID and cannot be read here, so somebody absent from this list may still be on the team.',
       inputSchema: {
@@ -594,7 +595,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
           lead: {
             type: 'string',
             description:
-              'Optional. 64-character hex public key, "me" for this agent, or "none" to clear. Names are not accepted: they are self-set and not unique.',
+              'Optional. 64-character hex public key, "me" for the person you work for (a lead is a person, never an agent), or "none" to clear. Names are not accepted: they are self-set and not unique.',
           },
         },
         required: ['ref'],

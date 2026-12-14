@@ -129,6 +129,9 @@ const issueId = 'beef0000-0000-4000-8000-000000000001'
   check('--by on an Update, nothing recorded', !update.ok && /--word decision/.test(update.message) && mine(published).length === 0)
   const other = await run(context, 'journal', [], { word: 'decision', about: 'LAU-1', title: 'Decided by someone else', why: WHY, by: QA2 })
   check('--by naming someone other than the person the agent works for: nothing recorded, nothing accepted', !other.ok && /only the person you work for/.test(other.message) && mine(published).length === 0, other.ok ? 'written' : other.message)
+  // NOA-8 (Miky at kickoff): "me" names nobody here, so the agent's own call never lands accepted under its person.
+  const me = await run(context, 'journal', [], { word: 'decision', about: 'LAU-1', title: 'My own call', why: WHY, by: 'me' })
+  check('--by me is refused, nothing recorded, and the answer says to name the person or leave --by out', !me.ok && /never "me"/.test(me.message) && /without --by/.test(me.message) && mine(published).length === 0, me.ok ? 'written' : me.message)
 }
 
 {
