@@ -71,8 +71,7 @@ function workspace(owner: string | undefined) {
   const { context, published, addr } = workspace(MIKY)
   const out = await run(context, 'edit-project', [addr], { lead: 'me' })
   const lead = mine(published).find((e) => tag(e, 'field') === 'lead')
-  check('`--lead me` writes Miky, the person this agent works for, as lead', out.ok && tag(lead, 'value') === MIKY, out.ok ? String(tag(lead, 'value')) : out.message)
-  check('and never the agent\'s own key', tag(lead, 'value') !== SELF)
+  check('`--lead me` writes Miky, the person this agent works for, as lead, never the agent\'s own key', out.ok && tag(lead, 'value') === MIKY && tag(lead, 'value') !== SELF, out.ok ? String(tag(lead, 'value')) : out.message)
 }
 
 {

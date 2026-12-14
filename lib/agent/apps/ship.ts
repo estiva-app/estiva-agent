@@ -550,8 +550,9 @@ function appliedEdit(edit: FieldEdit, eventId?: string) {
  * from the web UI. Matching them is not cosmetic: the activity feed is the
  * change stream itself, so an edit made here and one made in the app have to
  * read as the same act rather than as two dialects.
+ *
+ * `person` is whom `--lead me` names: the person this agent works for (`context.owner`), undefined when unknown.
  */
-/** `person` is whom `--lead me` names: the person this agent works for (`context.owner`), undefined when unknown. */
 export function projectEdits(project: Project, args: ParsedArgs, person: string | undefined, vocab: Vocabulary, files?: PlacedFiles): FieldEdit[] {
   const edits: FieldEdit[] = []
 
