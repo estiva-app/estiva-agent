@@ -468,14 +468,15 @@ issue status is refused rather than written. `--lead` takes a hex pubkey, `me`,
 or `none` to clear it; a display name is refused for the reason `assign` refuses
 one. `me` is the person this agent works for (Estiva ID's owner attestation),
 never the agent: a lead is a person (NOA-8). With no owner known it is refused,
-nothing written. `assign … me` is still the agent itself.
+nothing written. `assign … me` is still the agent itself. Each field is a
+separate change event, so a refusal part-way leaves the earlier fields standing
+and the answer says which those were.
 
 **`ship people` says whose each agent is** (NOA-8): an agent's row carries
 `agentOf`, the person whose NIP-OA tag on its profile verifies (protocol's
 `parseProfile`), by key and name, or `"nobody"` for a bot no person owns.
 `journal --by me` is refused: `--by` names the person who decided by handle
-or key, and your own call has no `--by` (Miky, NOA-8 kickoff). Each field is a separate change event, so a refusal part-way leaves the
-earlier fields standing and the answer says which those were.
+or key, and your own call has no `--by` (Miky, NOA-8 kickoff).
 
 **A project's plan is its milestones** (ISSU-2; record
 a-milestone-is-a-property-of-its-project-and-an-issue-names-the-one-it-is-in).
