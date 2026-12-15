@@ -88,9 +88,11 @@ export async function readArtifact(context: AgentContext, address: string): Prom
   if (!opened.root.tags.some((t) => t[0] === 'k' && t[1] === ARTIFACT_TYPE)) throw new BadRequest(`${address} is not an Artifact. Nothing was published.`)
   const field = opened.fields[TEXT_FIELD]
   if (field && field.format !== HTML_FORMAT) throw new BadRequest(`${address} holds text that is not a page (${field.format ?? 'marker text'}). Nothing was published.`)
+  // Only what was made in the Artifact's own team is a review of it: a signal or comment filed elsewhere names it, nothing more.
+  const inTeam = (e: SignedEvent) => tag(e, 'h') === team
   const [highlights, comments] = await Promise.all([
-    query([{ kinds: [KIND_NAMED_FILE], '#k': [HIGHLIGHT], '#o': [pointer.identifier] }]) as Promise<SignedEvent[]>,
-    query([{ kinds: [KIND_COMMENT], '#A': [address] }]) as Promise<SignedEvent[]>,
+    (query([{ kinds: [KIND_NAMED_FILE], '#k': [HIGHLIGHT], '#o': [pointer.identifier], '#h': [team] }]) as Promise<SignedEvent[]>).then((all) => all.filter(inTeam)),
+    (query([{ kinds: [KIND_COMMENT], '#A': [address], '#h': [team] }]) as Promise<SignedEvent[]>).then((all) => all.filter(inTeam)),
   ])
   const sourceChanges = highlights.length
     ? ((await query([{ kinds: [KIND_CHANGE], '#a': highlights.map((h) => `${KIND_NAMED_FILE}:${h.pubkey}:${tag(h, 'd')}`) }])) as SignedEvent[])
@@ -101,7 +103,9 @@ export async function readArtifact(context: AgentContext, address: string): Prom
     maker: pointer.pubkey,
     team,
     title: opened.fields.title?.value ?? opened.root.tags.find((t) => t[0] === 'set' && t[1] === 'title')?.[2],
-    body: field?.value ?? '',
+    // The save rule never stores a hint, so one here was written around it by someone else: never let it reach
+    // Claude's next save, where it would be signed as Claude's own signal or comment.
+    body: withoutHints(field?.value ?? ''),
     pin: field?.id ?? opened.root.id,
     signals: highlights.map((h) => priorSignal(h, sourceChanges)),
     // Top-level comments on a passage, resolved ones included (§13.7): a reply carries `e`.
@@ -113,6 +117,9 @@ export async function readArtifact(context: AgentContext, address: string): Prom
 }
 
 const tag = (event: { tags: string[][] }, name: string) => event.tags.find((t) => t[0] === name)?.[1]
+
+/** A stored page with every `data-signal` and `data-comment` taken out, however it is quoted. */
+export const withoutHints = (html: string) => html.replace(/\s+data-(?:signal|comment)\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '')
 
 /**
  * A signal as a review left it: the word on its **first record** (a word someone changed since is a review too) and
@@ -139,12 +146,20 @@ export function leftOut(removed: ArtifactSavePlan['removed']): string[] {
   if (removed.scripts > 0) out.push('scripts')
   count(removed.pictures, 'outside picture', 'outside pictures')
   count(removed.fonts, 'outside font', 'outside fonts')
-  // A part that needed a script to draw is left as a placeholder on the page: say which.
-  const lost = [...new Set(removed.lost)]
-  if (lost.length) out.push(`${removed.lost.length === 1 ? 'a part' : `${removed.lost.length} parts`} that needed a script to draw (${lost.join(', ')})`)
-  count(removed.marks, 'mark on words the page does not hold', 'marks on words the page does not hold')
+  // A part the page cannot keep is left as a placeholder: said in the words a person uses for it, never its tag.
+  const parts = new Map<string, number>()
+  for (const element of removed.lost) {
+    const word = LOST_WORDS[element] ?? 'other embedded part'
+    parts.set(word, (parts.get(word) ?? 0) + 1)
+  }
+  for (const [word, n] of parts) out.push(`${n} ${n === 1 ? word : `${word}s`}`)
+  count(removed.marks, 'signal whose words were not saved', 'signals whose words were not saved')
   return out
 }
+
+const LOST_WORDS: Record<string, string> = { canvas: 'drawing', iframe: 'embedded page', embed: 'embedded page', object: 'embedded page', video: 'video', audio: 'sound clip' }
+
+const TOO_LARGE = 'the page is too large to save. Split it into smaller pages, or leave out long code or data.'
 
 /** Sign everything first; send only when all of it fits (§6.10), so a refusal leaves nothing behind. */
 async function signAll(context: AgentContext, events: Unsigned[]): Promise<SignedEvent[]> {
@@ -203,8 +218,9 @@ export function passageComment(stored: { address: string; d: string; team: strin
 
 async function tellFor(context: AgentContext, maker: string): Promise<string | undefined> {
   const me = context.signer.pubkey
+  if (maker === me) return undefined
   if (!context.owner?.()) throw new BadRequest('This key carries no owner from Estiva ID, so whom a mark should tell cannot be known. Sign in again, then save. Nothing was published.')
-  const [profile] = maker === me ? [] : ((await context.relay.queryAll([{ kinds: [0], authors: [maker] }] as never)) as SignedEvent[]).sort((a, b) => b.created_at - a.created_at)
+  const [profile] = ((await context.relay.queryAll([{ kinds: [0], authors: [maker] }] as never)) as SignedEvent[]).sort((a, b) => b.created_at - a.created_at)
   return tellOf(maker, profile, me, context.owner?.())
 }
 
@@ -219,55 +235,74 @@ export const saveArtifactCommand: AgentCommand = {
     const to = flagValue(args, 'to')
     const folderRef = flagValue(args, 'folder')
     if (!to && !folderRef) throw new BadRequest('save-artifact needs --folder, the team to save the page in (ask which when none was named), or --to, the Artifact to save a new version of. Nothing was published.')
-    const why = flagValue(args, 'why')?.trim()
-    const me = context.signer.pubkey
-    const now = Date.now()
+    const why = flagValue(args, 'why')?.trim() || undefined
+    const folders = await listFolderRecords(relayQuery(context))
 
     if (to) {
+      // A new version changes the page only; its title and summary are changed where every file's are.
+      if (flagValue(args, 'title') !== undefined || flagValue(args, 'summary') !== undefined) {
+        throw new BadRequest('A new version saves the page only: leave out --title and --summary (change them with `file summarize`, or Leaf). Nothing was published.')
+      }
       const version = flagValue(args, 'version')
       if (!version) throw new BadRequest('A new version needs --version, the `version` `file artifact` printed when you read the page. Nothing was published.')
       const stored = await readArtifact(context, to)
-      if (stored.pin !== version) {
-        throw new BadRequest(`The page was saved since you read it (now ${stored.pin}). Read it again with \`file artifact\`, keep their changes, and save from that. Nothing was published.`)
-      }
-      const plan = planArtifactSaveFromHtml(html, { body: stored.body, signals: stored.signals, comments: stored.comments })
-      if (!plan.ok) refusal(plan)
-      const tell = plan.signals.length ? await tellFor(context, stored.maker) : undefined
-      const [change] = await signAll(context, [textChange(stored, plan.body, stored.pin, why ?? 'Claude saved a new version of the page.', now)])
-      if (!eventFits(change)) refusal({ ok: false, reason: 'the page is too large to save as one event', bytes: plan.bytes, removed: plan.removed })
-      const rest = await signAll(context, after(stored, plan, change.id, tell, now))
-      published(await context.relay.publish(change), `the new version of "${stored.title ?? to}"`)
-      await sendAll(context, rest, stored.title ?? to)
-      // Said by its name, as a new save says it.
-      const name = (await listFolderRecords(relayQuery(context))).find((f) => f.id === stored.team)?.name
-      return answer(stored.title, to, name ?? stored.team, plan, false)
+      return saveVersion(context, stored, html, version, why, nameOf(folders, stored.team), Date.now())
     }
 
-    const folders = await listFolderRecords(relayQuery(context))
     const team = teamOf(folders, folderRef!)
     if (!team.hasState) throw new BadRequest(`${team.name ?? team.id} is not a team that lists files, so nothing can be saved in it. Nothing was published.`)
-    const plan = planArtifactSaveFromHtml(html)
-    if (!plan.ok) refusal(plan)
-    const title = flagValue(args, 'title')?.trim() || plan.title?.trim()
-    if (!title) throw new BadRequest('The page has no <title> or <h1>: give it one with --title. Nothing was published.')
-    const summary = flagValue(args, 'summary')?.trim()
-    const d = randomUUID()
-    const address = `${KIND_NAMED_FILE}:${me}:${d}`
-    const stored = { address, d, maker: me, team: team.id }
-    const [root] = await signAll(context, [artifactRootEvent({ d, team: team.id, title, ...(summary ? { summary } : {}) }, now)])
-    const [add, change] = await signAll(context, [
-      buildFolderCommand(me, now, { folder: team.id, op: 'add', addresses: [address] }) as Unsigned,
-      textChange(stored, plan.body, root.id, why ?? 'Claude saved this page from a conversation.', now + 1),
-    ])
-    if (!eventFits(change)) refusal({ ok: false, reason: 'the page is too large to save as one event', bytes: plan.bytes, removed: plan.removed })
-    const rest = await signAll(context, after(stored, plan, change.id, undefined, now + 2))
-    published(await context.relay.publish(root), `the Artifact "${title}"`)
-    const listed = await context.relay.publish(add)
-    if (!listed.ok) throw new BadRequest(`Saved "${title}" (${address}) but ${team.name ?? team.id} refused to list it: ${listed.reason ?? 'no reason given'}. Its text was not written.`)
-    published(await context.relay.publish(change), `the text of "${title}" — the Artifact itself was saved, ${address}, without it`)
-    await sendAll(context, rest, title)
-    return answer(title, address, team.name ?? team.id, plan, true)
+    return saveNew(context, { id: team.id, name: nameOf(folders, team.id) }, html, { title: flagValue(args, 'title'), summary: flagValue(args, 'summary'), why }, Date.now())
   },
+}
+
+const nameOf = (folders: FolderRecord[], id: string) => folders.find((f) => f.id === id)?.name ?? id
+
+/** A new Artifact in `team`: everything signed and sized first, then sent root → add → text → signals and comments. */
+export async function saveNew(
+  context: AgentContext,
+  team: { id: string; name: string },
+  html: string,
+  given: { title?: string; summary?: string; why?: string },
+  now: number,
+) {
+  const me = context.signer.pubkey
+  const plan = planArtifactSaveFromHtml(html)
+  if (!plan.ok) refusal(plan)
+  const title = given.title?.trim() || plan.title?.trim()
+  if (!title) throw new BadRequest('The page has no <title> or <h1>: give it one with --title. Nothing was published.')
+  const summary = given.summary?.trim()
+  const d = randomUUID()
+  const address = `${KIND_NAMED_FILE}:${me}:${d}`
+  const stored = { address, d, maker: me, team: team.id }
+  const [root] = await signAll(context, [artifactRootEvent({ d, team: team.id, title, ...(summary ? { summary } : {}) }, now)])
+  const [add, change] = await signAll(context, [
+    buildFolderCommand(me, now, { folder: team.id, op: 'add', addresses: [address] }) as Unsigned,
+    textChange(stored, plan.body, root.id, given.why ?? 'Claude saved this page from a conversation.', now + 1),
+  ])
+  if (!eventFits(change)) refusal({ ok: false, reason: TOO_LARGE, bytes: plan.bytes, removed: plan.removed })
+  const rest = await signAll(context, after(stored, plan, change.id, undefined, now + 2))
+  published(await context.relay.publish(root), `the Artifact "${title}"`)
+  const listed = await context.relay.publish(add)
+  if (!listed.ok) throw new BadRequest(`Saved "${title}" (${address}) but ${team.name} refused to list it: ${listed.reason ?? 'no reason given'}. Its text was not written.`)
+  published(await context.relay.publish(change), `the text of "${title}" — the Artifact itself was saved, ${address}, without it`)
+  await sendAll(context, rest, title)
+  return answer(title, address, team.name, plan, true)
+}
+
+/** A new version of `stored`, only on the save it was read at; its signals and comments never undo a review. */
+export async function saveVersion(context: AgentContext, stored: Stored, html: string, version: string, why: string | undefined, teamName: string, now: number) {
+  if (stored.pin !== version) {
+    throw new BadRequest(`The page was saved since you read it (now ${stored.pin}). Read it again with \`file artifact\`, keep their changes, and save from that. Nothing was published.`)
+  }
+  const plan = planArtifactSaveFromHtml(html, { body: stored.body, signals: stored.signals, comments: stored.comments })
+  if (!plan.ok) refusal(plan)
+  const tell = plan.signals.length ? await tellFor(context, stored.maker) : undefined
+  const [change] = await signAll(context, [textChange(stored, plan.body, stored.pin, why ?? 'Claude saved a new version of the page.', now)])
+  if (!eventFits(change)) refusal({ ok: false, reason: TOO_LARGE, bytes: plan.bytes, removed: plan.removed })
+  const rest = await signAll(context, after(stored, plan, change.id, tell, now))
+  published(await context.relay.publish(change), `the new version of "${stored.title ?? stored.address}"`)
+  await sendAll(context, rest, stored.title ?? stored.address)
+  return answer(stored.title, stored.address, teamName, plan, false)
 }
 
 /** The signals and comments a save makes, after its text change. */
@@ -298,9 +333,9 @@ function answer(title: string | undefined, address: string, team: string, plan: 
     leftOut: out,
     kb: Math.ceil(plan.bytes / 1000),
     say:
-      `Saved "${title ?? 'the page'}" to ${team} in Leaf.` +
+      (created ? `Saved "${title ?? 'the page'}" to ${team} in Leaf.` : `Saved a new version of "${title ?? 'the page'}" in ${team}.`) +
       (out.length ? ` Left out: ${out.join(', ')}.` : '') +
-      ' Leaf will open it once it can show Claude’s pages; until then no app lists it, so give no link.',
+      ' Leaf can’t open it yet.',
   }
 }
 
@@ -311,7 +346,7 @@ export const readArtifactCommand: AgentCommand = {
   async run(context, args) {
     const address = args.positional[0]
     if (!address) throw new BadRequest('artifact needs the Artifact’s address, 30852:pubkey:d.')
-    const stored = await readArtifact(context, address)
-    return { title: stored.title, address, team: stored.team, version: stored.pin, html: stored.body, marks: stored.signals.length, comments: stored.comments.length }
+    const [stored, folders] = await Promise.all([readArtifact(context, address), listFolderRecords(relayQuery(context))])
+    return { title: stored.title, address, team: nameOf(folders, stored.team), version: stored.pin, html: stored.body, marks: stored.signals.length, comments: stored.comments.length }
   },
 }

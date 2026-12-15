@@ -935,7 +935,8 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
           version: { type: 'string', description: 'For a new version: `version` from `file_artifact`.' },
           html: { type: 'string', description: 'The whole page, HTML.' },
           title: { type: 'string', description: 'Optional; else the page’s <title> or first <h1>.' },
-          summary: { type: 'string', description: SUMMARY_NOTE },
+          summary: { type: 'string', description: `For a new page only. ${SUMMARY_NOTE}` },
+          why: { type: 'string', description: 'Optional: one line on what this save is or changed, kept in the page’s history.' },
         },
         required: ['html'],
         additionalProperties: false,
@@ -1201,7 +1202,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
       case 'file_save_artifact':
         return await dispatch(
           command('save-artifact', fileApp),
-          args({ ...flagsFrom(input, ['folder', 'to', 'version', 'title', 'summary']), ...(typeof input.html === 'string' ? { 'html-text': input.html } : {}) }),
+          args({ ...flagsFrom(input, ['folder', 'to', 'version', 'title', 'summary', 'why']), ...(typeof input.html === 'string' ? { 'html-text': input.html } : {}) }),
         )
       case 'file_artifact':
         return await dispatch(command('artifact', fileApp), args({}, [str(input.address)]))

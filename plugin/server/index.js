@@ -43070,9 +43070,10 @@ async function readArtifact(context2, address) {
   if (!opened.root.tags.some((t) => t[0] === "k" && t[1] === ARTIFACT_TYPE)) throw new BadRequest(`${address} is not an Artifact. Nothing was published.`);
   const field = opened.fields[TEXT_FIELD];
   if (field && field.format !== HTML_FORMAT) throw new BadRequest(`${address} holds text that is not a page (${field.format ?? "marker text"}). Nothing was published.`);
+  const inTeam = (e) => tag3(e, "h") === team;
   const [highlights, comments] = await Promise.all([
-    query([{ kinds: [KIND_NAMED_FILE3], "#k": [HIGHLIGHT2], "#o": [pointer.identifier] }]),
-    query([{ kinds: [KIND_COMMENT], "#A": [address] }])
+    query([{ kinds: [KIND_NAMED_FILE3], "#k": [HIGHLIGHT2], "#o": [pointer.identifier], "#h": [team] }]).then((all) => all.filter(inTeam)),
+    query([{ kinds: [KIND_COMMENT], "#A": [address], "#h": [team] }]).then((all) => all.filter(inTeam))
   ]);
   const sourceChanges = highlights.length ? await query([{ kinds: [KIND_CHANGE], "#a": highlights.map((h) => `${KIND_NAMED_FILE3}:${h.pubkey}:${tag3(h, "d")}`) }]) : [];
   return {
@@ -43081,7 +43082,9 @@ async function readArtifact(context2, address) {
     maker: pointer.pubkey,
     team,
     title: opened.fields.title?.value ?? opened.root.tags.find((t) => t[0] === "set" && t[1] === "title")?.[2],
-    body: field?.value ?? "",
+    // The save rule never stores a hint, so one here was written around it by someone else: never let it reach
+    // Claude's next save, where it would be signed as Claude's own signal or comment.
+    body: withoutHints(field?.value ?? ""),
     pin: field?.id ?? opened.root.id,
     signals: highlights.map((h) => priorSignal(h, sourceChanges)),
     // Top-level comments on a passage, resolved ones included (§13.7): a reply carries `e`.
@@ -43089,6 +43092,7 @@ async function readArtifact(context2, address) {
   };
 }
 var tag3 = (event, name) => event.tags.find((t) => t[0] === name)?.[1];
+var withoutHints = (html) => html.replace(/\s+data-(?:signal|comment)\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "");
 function priorSignal(root, changes) {
   const address = `${KIND_NAMED_FILE3}:${root.pubkey}:${tag3(root, "d")}`;
   const first = (field) => root.tags.find((t) => t[0] === "set" && t[1] === field)?.[2];
@@ -43107,11 +43111,17 @@ function leftOut(removed) {
   if (removed.scripts > 0) out.push("scripts");
   count2(removed.pictures, "outside picture", "outside pictures");
   count2(removed.fonts, "outside font", "outside fonts");
-  const lost = [...new Set(removed.lost)];
-  if (lost.length) out.push(`${removed.lost.length === 1 ? "a part" : `${removed.lost.length} parts`} that needed a script to draw (${lost.join(", ")})`);
-  count2(removed.marks, "mark on words the page does not hold", "marks on words the page does not hold");
+  const parts = /* @__PURE__ */ new Map();
+  for (const element of removed.lost) {
+    const word = LOST_WORDS[element] ?? "other embedded part";
+    parts.set(word, (parts.get(word) ?? 0) + 1);
+  }
+  for (const [word, n] of parts) out.push(`${n} ${n === 1 ? word : `${word}s`}`);
+  count2(removed.marks, "signal whose words were not saved", "signals whose words were not saved");
   return out;
 }
+var LOST_WORDS = { canvas: "drawing", iframe: "embedded page", embed: "embedded page", object: "embedded page", video: "video", audio: "sound clip" };
+var TOO_LARGE = "the page is too large to save. Split it into smaller pages, or leave out long code or data.";
 async function signAll(context2, events) {
   const signed = [];
   for (const event of events) signed.push(await context2.signer.sign({ ...event, pubkey: context2.signer.pubkey }));
@@ -43162,8 +43172,9 @@ function passageComment(stored, text2, place, at) {
 }
 async function tellFor(context2, maker) {
   const me = context2.signer.pubkey;
+  if (maker === me) return void 0;
   if (!context2.owner?.()) throw new BadRequest("This key carries no owner from Estiva ID, so whom a mark should tell cannot be known. Sign in again, then save. Nothing was published.");
-  const [profile] = maker === me ? [] : (await context2.relay.queryAll([{ kinds: [0], authors: [maker] }])).sort((a, b) => b.created_at - a.created_at);
+  const [profile] = (await context2.relay.queryAll([{ kinds: [0], authors: [maker] }])).sort((a, b) => b.created_at - a.created_at);
   return tellOf(maker, profile, me, context2.owner?.());
 }
 var saveArtifactCommand = {
@@ -43176,53 +43187,61 @@ var saveArtifactCommand = {
     const to = flagValue(args2, "to");
     const folderRef = flagValue(args2, "folder");
     if (!to && !folderRef) throw new BadRequest("save-artifact needs --folder, the team to save the page in (ask which when none was named), or --to, the Artifact to save a new version of. Nothing was published.");
-    const why = flagValue(args2, "why")?.trim();
-    const me = context2.signer.pubkey;
-    const now = Date.now();
+    const why = flagValue(args2, "why")?.trim() || void 0;
+    const folders = await listFolderRecords(relayQuery(context2));
     if (to) {
+      if (flagValue(args2, "title") !== void 0 || flagValue(args2, "summary") !== void 0) {
+        throw new BadRequest("A new version saves the page only: leave out --title and --summary (change them with `file summarize`, or Leaf). Nothing was published.");
+      }
       const version2 = flagValue(args2, "version");
       if (!version2) throw new BadRequest("A new version needs --version, the `version` `file artifact` printed when you read the page. Nothing was published.");
-      const stored2 = await readArtifact(context2, to);
-      if (stored2.pin !== version2) {
-        throw new BadRequest(`The page was saved since you read it (now ${stored2.pin}). Read it again with \`file artifact\`, keep their changes, and save from that. Nothing was published.`);
-      }
-      const plan2 = planArtifactSaveFromHtml(html, { body: stored2.body, signals: stored2.signals, comments: stored2.comments });
-      if (!plan2.ok) refusal(plan2);
-      const tell = plan2.signals.length ? await tellFor(context2, stored2.maker) : void 0;
-      const [change3] = await signAll(context2, [textChange(stored2, plan2.body, stored2.pin, why ?? "Claude saved a new version of the page.", now)]);
-      if (!eventFits(change3)) refusal({ ok: false, reason: "the page is too large to save as one event", bytes: plan2.bytes, removed: plan2.removed });
-      const rest2 = await signAll(context2, after(stored2, plan2, change3.id, tell, now));
-      published(await context2.relay.publish(change3), `the new version of "${stored2.title ?? to}"`);
-      await sendAll(context2, rest2, stored2.title ?? to);
-      const name = (await listFolderRecords(relayQuery(context2))).find((f) => f.id === stored2.team)?.name;
-      return answer(stored2.title, to, name ?? stored2.team, plan2, false);
+      const stored = await readArtifact(context2, to);
+      return saveVersion(context2, stored, html, version2, why, nameOf2(folders, stored.team), Date.now());
     }
-    const folders = await listFolderRecords(relayQuery(context2));
     const team = teamOf(folders, folderRef);
     if (!team.hasState) throw new BadRequest(`${team.name ?? team.id} is not a team that lists files, so nothing can be saved in it. Nothing was published.`);
-    const plan = planArtifactSaveFromHtml(html);
-    if (!plan.ok) refusal(plan);
-    const title = flagValue(args2, "title")?.trim() || plan.title?.trim();
-    if (!title) throw new BadRequest("The page has no <title> or <h1>: give it one with --title. Nothing was published.");
-    const summary = flagValue(args2, "summary")?.trim();
-    const d = randomUUID2();
-    const address = `${KIND_NAMED_FILE3}:${me}:${d}`;
-    const stored = { address, d, maker: me, team: team.id };
-    const [root] = await signAll(context2, [artifactRootEvent({ d, team: team.id, title, ...summary ? { summary } : {} }, now)]);
-    const [add, change2] = await signAll(context2, [
-      buildFolderCommand(me, now, { folder: team.id, op: "add", addresses: [address] }),
-      textChange(stored, plan.body, root.id, why ?? "Claude saved this page from a conversation.", now + 1)
-    ]);
-    if (!eventFits(change2)) refusal({ ok: false, reason: "the page is too large to save as one event", bytes: plan.bytes, removed: plan.removed });
-    const rest = await signAll(context2, after(stored, plan, change2.id, void 0, now + 2));
-    published(await context2.relay.publish(root), `the Artifact "${title}"`);
-    const listed = await context2.relay.publish(add);
-    if (!listed.ok) throw new BadRequest(`Saved "${title}" (${address}) but ${team.name ?? team.id} refused to list it: ${listed.reason ?? "no reason given"}. Its text was not written.`);
-    published(await context2.relay.publish(change2), `the text of "${title}" \u2014 the Artifact itself was saved, ${address}, without it`);
-    await sendAll(context2, rest, title);
-    return answer(title, address, team.name ?? team.id, plan, true);
+    return saveNew(context2, { id: team.id, name: nameOf2(folders, team.id) }, html, { title: flagValue(args2, "title"), summary: flagValue(args2, "summary"), why }, Date.now());
   }
 };
+var nameOf2 = (folders, id) => folders.find((f) => f.id === id)?.name ?? id;
+async function saveNew(context2, team, html, given, now) {
+  const me = context2.signer.pubkey;
+  const plan = planArtifactSaveFromHtml(html);
+  if (!plan.ok) refusal(plan);
+  const title = given.title?.trim() || plan.title?.trim();
+  if (!title) throw new BadRequest("The page has no <title> or <h1>: give it one with --title. Nothing was published.");
+  const summary = given.summary?.trim();
+  const d = randomUUID2();
+  const address = `${KIND_NAMED_FILE3}:${me}:${d}`;
+  const stored = { address, d, maker: me, team: team.id };
+  const [root] = await signAll(context2, [artifactRootEvent({ d, team: team.id, title, ...summary ? { summary } : {} }, now)]);
+  const [add, change2] = await signAll(context2, [
+    buildFolderCommand(me, now, { folder: team.id, op: "add", addresses: [address] }),
+    textChange(stored, plan.body, root.id, given.why ?? "Claude saved this page from a conversation.", now + 1)
+  ]);
+  if (!eventFits(change2)) refusal({ ok: false, reason: TOO_LARGE, bytes: plan.bytes, removed: plan.removed });
+  const rest = await signAll(context2, after(stored, plan, change2.id, void 0, now + 2));
+  published(await context2.relay.publish(root), `the Artifact "${title}"`);
+  const listed = await context2.relay.publish(add);
+  if (!listed.ok) throw new BadRequest(`Saved "${title}" (${address}) but ${team.name} refused to list it: ${listed.reason ?? "no reason given"}. Its text was not written.`);
+  published(await context2.relay.publish(change2), `the text of "${title}" \u2014 the Artifact itself was saved, ${address}, without it`);
+  await sendAll(context2, rest, title);
+  return answer(title, address, team.name, plan, true);
+}
+async function saveVersion(context2, stored, html, version2, why, teamName2, now) {
+  if (stored.pin !== version2) {
+    throw new BadRequest(`The page was saved since you read it (now ${stored.pin}). Read it again with \`file artifact\`, keep their changes, and save from that. Nothing was published.`);
+  }
+  const plan = planArtifactSaveFromHtml(html, { body: stored.body, signals: stored.signals, comments: stored.comments });
+  if (!plan.ok) refusal(plan);
+  const tell = plan.signals.length ? await tellFor(context2, stored.maker) : void 0;
+  const [change2] = await signAll(context2, [textChange(stored, plan.body, stored.pin, why ?? "Claude saved a new version of the page.", now)]);
+  if (!eventFits(change2)) refusal({ ok: false, reason: TOO_LARGE, bytes: plan.bytes, removed: plan.removed });
+  const rest = await signAll(context2, after(stored, plan, change2.id, tell, now));
+  published(await context2.relay.publish(change2), `the new version of "${stored.title ?? stored.address}"`);
+  await sendAll(context2, rest, stored.title ?? stored.address);
+  return answer(stored.title, stored.address, teamName2, plan, false);
+}
 function after(stored, plan, pin, tell, at) {
   const marks = plan.signals.map((signal) => {
     const mark = artifactSignalMark(signal, { d: randomUUID2(), artifact: stored.d, team: stored.team, pin, ...tell ? { tell } : {} });
@@ -43247,7 +43266,7 @@ function answer(title, address, team, plan, created) {
     comments: plan.comments.length,
     leftOut: out,
     kb: Math.ceil(plan.bytes / 1e3),
-    say: `Saved "${title ?? "the page"}" to ${team} in Leaf.` + (out.length ? ` Left out: ${out.join(", ")}.` : "") + " Leaf will open it once it can show Claude\u2019s pages; until then no app lists it, so give no link."
+    say: (created ? `Saved "${title ?? "the page"}" to ${team} in Leaf.` : `Saved a new version of "${title ?? "the page"}" in ${team}.`) + (out.length ? ` Left out: ${out.join(", ")}.` : "") + " Leaf can\u2019t open it yet."
   };
 }
 var readArtifactCommand = {
@@ -43257,8 +43276,8 @@ var readArtifactCommand = {
   async run(context2, args2) {
     const address = args2.positional[0];
     if (!address) throw new BadRequest("artifact needs the Artifact\u2019s address, 30852:pubkey:d.");
-    const stored = await readArtifact(context2, address);
-    return { title: stored.title, address, team: stored.team, version: stored.pin, html: stored.body, marks: stored.signals.length, comments: stored.comments.length };
+    const [stored, folders] = await Promise.all([readArtifact(context2, address), listFolderRecords(relayQuery(context2))]);
+    return { title: stored.title, address, team: nameOf2(folders, stored.team), version: stored.pin, html: stored.body, marks: stored.signals.length, comments: stored.comments.length };
   }
 };
 
@@ -43269,7 +43288,7 @@ var appliesTo2 = (action, kind) => (Array.isArray(action.appliesTo) ? action.app
 var describeAction = (manifest, kind) => manifest.actions?.find((action) => action.emits?.field === "description" && appliesTo2(action, kind))?.id;
 var commentAction = (manifest, kind) => manifest.actions?.find((action) => action.emits?.kind === KIND.COMMENT && appliesTo2(action, kind))?.id;
 var archiveAction = (manifest, kind) => manifest.actions?.find((action) => action.emits?.field === "archived" && appliesTo2(action, kind))?.id;
-async function nameOf2(context2, address, cache) {
+async function nameOf3(context2, address, cache) {
   if (!ADDRESS8.test(address)) return "its team";
   const above = await resolveForeignObject(addrToNaddr(address), relayQuery(context2), async () => ({}), void 0, cache).catch(() => void 0);
   const title = above?.slots.title?.value;
@@ -43731,7 +43750,7 @@ var fileApp = {
           const above = (await archiveOfFile(context2, address, cache))?.with;
           return {
             unchanged,
-            note: above ? `That file is not archived itself; it is hidden with ${await nameOf2(context2, above, cache)}, and is listed again only when that is unarchived. Nothing was published.` : "That file is not archived, so there is nothing to bring back."
+            note: above ? `That file is not archived itself; it is hidden with ${await nameOf3(context2, above, cache)}, and is listed again only when that is unarchived. Nothing was published.` : "That file is not archived, so there is nothing to bring back."
           };
         }
         const value = archived ? "true" : "";
@@ -43764,7 +43783,7 @@ var fileApp = {
         const title = file.slots.title?.value ?? address;
         const archive = await archiveOfFile(context2, address, cache);
         if (archive) {
-          const above = archive.with ? `, with ${await nameOf2(context2, archive.with, cache)},` : "";
+          const above = archive.with ? `, with ${await nameOf3(context2, archive.with, cache)},` : "";
           throw new BadRequest(`${title} is archived${above} so its threads can be neither resolved nor reopened. Nothing was published.`);
         }
         const { conversations, edits, states } = await readConversation(context2, { address }, cache);
@@ -45128,7 +45147,7 @@ async function textAtVersion2(context2, file, version2) {
 }
 var homeOf = (file) => "contentFolder" in file ? file.contentFolder : file.folder;
 var nounOf3 = (file) => "contentFolder" in file ? "project" : "issue";
-var nameOf3 = (file) => "contentFolder" in file ? `\u201C${file.title}\u201D` : file.ref ?? file.addr;
+var nameOf4 = (file) => "contentFolder" in file ? `\u201C${file.title}\u201D` : file.ref ?? file.addr;
 async function writeAfter(context2, state, file, target, field, value, note, contentFormat) {
   if (!file.heads) return setField(context2, state, target, field, value, note, contentFormat);
   const written = await writeField(context2, state, target, field, value, note, file.heads[field] ?? file.rootId, contentFormat);
@@ -45139,7 +45158,7 @@ async function textBase(context2, file, description, version2, command2) {
   if (description === void 0 || file.version === void 0) return { subject: file };
   if (!version2) {
     throw new BadRequest(
-      `${command2} --description needs --version, as \`ship show\` printed it for ${nameOf3(file)}: a change made on an older text is merged onto what was saved since, never written over it. Nothing was published.`
+      `${command2} --description needs --version, as \`ship show\` printed it for ${nameOf4(file)}: a change made on an older text is merged onto what was saved since, never written over it. Nothing was published.`
     );
   }
   if (version2 === file.version) return { subject: file };
@@ -45179,14 +45198,14 @@ async function writeEdits(context2, state, file, target, edits, made, plan) {
       if (!result.ok && "asks" in result) {
         throw await textAsks(context2, file.title, result.asks, result.theirs, ordered.slice(1).map((other) => other.field), nounOf3(file));
       }
-      if (!result.ok) throw refused(`${edit.field} on ${nameOf3(file)}`, result.refused, standing);
+      if (!result.ok) throw refused(`${edit.field} on ${nameOf4(file)}`, result.refused, standing);
       applied.push({ ...appliedEdit(edit, result.id), merged: await mergedLine(context2, result) });
     } else {
       const result = await writeAfter(context2, state, file, target, edit.field, edit.value, edit.note, edit.contentFormat);
-      if (!result.ok) throw refused(`${edit.field} on ${nameOf3(file)}`, result.reason, standing);
+      if (!result.ok) throw refused(`${edit.field} on ${nameOf4(file)}`, result.reason, standing);
       applied.push(appliedEdit(edit, result.eventId));
     }
-    if (edit.field === "description") mentioned = await publishMentionAdds(context2, plan, `The description of ${nameOf3(file)}`);
+    if (edit.field === "description") mentioned = await publishMentionAdds(context2, plan, `The description of ${nameOf4(file)}`);
   }
   return { applied, mentioned };
 }
@@ -45391,11 +45410,11 @@ async function archiveFile(context2, args2, command2) {
 }
 async function setDeleted2(context2, state, file, deleted, reason) {
   const folder = homeOf(file);
-  if (!folder) throw new BadRequest(`${nameOf3(file)} names no team, so there is nowhere to write its ${deleted ? "delete" : "restore"}. Nothing was published.`);
+  if (!folder) throw new BadRequest(`${nameOf4(file)} names no team, so there is nowhere to write its ${deleted ? "delete" : "restore"}. Nothing was published.`);
   const target = { addr: file.addr, author: file.author, folder };
   const prev = file.heads?.[DELETED_FIELD3] ?? file.rootId;
   const result = await writeField(context2, state, target, DELETED_FIELD3, deleted ? "true" : "", reason ?? (deleted ? "Delete" : "Restore"), prev);
-  if (!result.ok) throw refused(`${deleted ? "deleting" : "restoring"} ${nameOf3(file)}`, "refused" in result ? result.refused : void 0);
+  if (!result.ok) throw refused(`${deleted ? "deleting" : "restoring"} ${nameOf4(file)}`, "refused" in result ? result.refused : void 0);
   const changed = { ..."ref" in file && file.ref ? { ref: file.ref } : {}, title: file.title, addr: file.addr };
   const keeps = nounOf3(file) === "project" ? "its record, its issues and every change" : "its record, its number, its conversation and every change";
   return deleted ? {
@@ -46284,7 +46303,7 @@ Pass an address to say which.`
             signed = await context2.signer.sign(combined);
             answer2 = await context2.relay.publish(signed);
           }
-          if (!answer2.ok || !signed) throw refused(`project on ${nameOf3(issue2)}`, answer2.reason, standing());
+          if (!answer2.ok || !signed) throw refused(`project on ${nameOf4(issue2)}`, answer2.reason, standing());
           applied.push(appliedEdit(move, signed.id), { field: "milestone", from, to: label(beside), eventId: signed.id });
         } else if (milestoneId !== void 0 && !destination) {
           applied.push({ field: "milestone", from, to: "", note: "It is in no project, so in no milestone: nothing was sent." });
@@ -47852,7 +47871,8 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
           version: { type: "string", description: "For a new version: `version` from `file_artifact`." },
           html: { type: "string", description: "The whole page, HTML." },
           title: { type: "string", description: "Optional; else the page\u2019s <title> or first <h1>." },
-          summary: { type: "string", description: SUMMARY_NOTE }
+          summary: { type: "string", description: `For a new page only. ${SUMMARY_NOTE}` },
+          why: { type: "string", description: "Optional: one line on what this save is or changed, kept in the page\u2019s history." }
         },
         required: ["html"],
         additionalProperties: false
@@ -48063,7 +48083,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
       case "file_save_artifact":
         return await dispatch(
           command("save-artifact", fileApp),
-          args({ ...flagsFrom(input, ["folder", "to", "version", "title", "summary"]), ...typeof input.html === "string" ? { "html-text": input.html } : {} })
+          args({ ...flagsFrom(input, ["folder", "to", "version", "title", "summary", "why"]), ...typeof input.html === "string" ? { "html-text": input.html } : {} })
         );
       case "file_artifact":
         return await dispatch(command("artifact", fileApp), args({}, [str(input.address)]));
