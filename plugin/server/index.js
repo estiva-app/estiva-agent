@@ -24006,6 +24006,19 @@ function assignIds(nodes, prior) {
     block.attrs = { [BLOCK_ATTRIBUTE]: id, ...rest };
   }
 }
+var HEADINGS = /* @__PURE__ */ new Set(["h1", "h2", "h3", "h4", "h5", "h6"]);
+var BOLD = /* @__PURE__ */ new Set(["strong", "b"]);
+function blockTitleOf(block) {
+  const parts = block.children.filter((n) => n.type === "element" || n.text.trim() !== "");
+  const first = parts[0];
+  if (parts.length > 1 && first?.type === "element") {
+    const lead = htmlBlockText(first).replace(/\s+/g, " ").trim();
+    const bold = BOLD.has(first.name) && lead.split(" ").length >= 2 && !lead.endsWith(":");
+    if (lead && (HEADINGS.has(first.name) || bold))
+      return lead;
+  }
+  return htmlBlockText(block);
+}
 function titleOf(text2) {
   const line = text2.replace(/\s+/g, " ").trim();
   if (line.length <= 80)
@@ -24023,7 +24036,6 @@ function planArtifactSave(input, prior = {}) {
   assignIds(clean2.nodes, prior.nodes);
   const hints = [];
   const blocks = htmlBlockDocument(clean2.nodes, hints);
-  const texts = blockTexts(clean2.nodes);
   const signals = [];
   const comments = [];
   for (const hint of hints) {
@@ -24036,7 +24048,7 @@ function planArtifactSave(input, prior = {}) {
       const reviewed = (prior.signals ?? []).some((s) => (s.word ?? "").toLowerCase() === word && s.blocks.includes(id));
       const twice = signals.some((s) => s.word === word && s.blocks.includes(id));
       if (!reviewed && !twice) {
-        const text2 = quote ? quote.start + (quote.end ? ` \u2026 ${quote.end}` : "") : texts.get(hint.block) ?? "";
+        const text2 = quote ? quote.start + (quote.end ? ` \u2026 ${quote.end}` : "") : blockTitleOf(hint.block);
         signals.push({ word, title: titleOf(text2) || word, blocks: [id], ...quote ? { quote } : {} });
       }
     }
@@ -28161,8 +28173,12 @@ async function resolveForeignRoots(references, query, cache, options = {}) {
   const held = new Set(answered.flatMap((e) => childAddressOf(e) ?? []));
   const movedIn = lists.flatMap(({ childFilter, resolved }) => movedInAddressesOf(named, childFilter, resolved.manifest.records).filter((address) => !held.has(address)));
   const moved = movedIn.flatMap((address) => addressPointerOf(address) ?? []);
-  const childEvents = [...answered, ...moved.length ? await queryChunked(listReadFilters(moved), query) : []];
-  const all = projectEvents(events, (pointer) => manifests.get(manifestKeyOf(pointer)));
+  const [childEvents, byType] = await Promise.all([
+    moved.length ? queryChunked(listReadFilters(moved), query).then((more) => [...answered, ...more]) : answered,
+    // A 30852 is asked for by its kind alone; its type is in the first record just read (an Artifact is not a signal).
+    namedTypeReadings(answered, query, cache)
+  ]);
+  const all = projectEvents(events, (pointer) => readingOf(pointer, byType, manifests));
   const projected = lists.length ? all.filter((object3) => !!object3.address && pointers.has(object3.address)) : all;
   for (const { childFilter, resolved, address } of lists) {
     const parent = projected.find((object3) => object3.address === address);
@@ -28188,7 +28204,7 @@ async function resolveForeignRoots(references, query, cache, options = {}) {
   if (options.archivedWith) {
     const manifestOf = (object3) => {
       const pointer = object3.address ? addressPointerOf(object3.address) : void 0;
-      return pointer ? manifests.get(manifestKeyOf(pointer))?.manifest : void 0;
+      return pointer ? readingOf(pointer, byType, manifests)?.manifest : void 0;
     };
     await markArchivedParents(objects.map((object3) => ({ object: object3, manifest: manifestOf(object3) })), query, cache, FILE_KINDS);
   }
@@ -28260,6 +28276,28 @@ async function manifestsOf(pointers, query, cache) {
       manifests.set(key, resolved);
   }));
   return manifests;
+}
+function readingOf(pointer, byType, manifests) {
+  const typed = byType(pointer);
+  return typed === void 0 ? manifests.get(manifestKeyOf(pointer)) : typed ?? void 0;
+}
+async function namedTypeReadings(events, query, cache) {
+  const typeOfFile = /* @__PURE__ */ new Map();
+  for (const event of events) {
+    const type = event.kind === KIND_NAMED_FILE ? namedTypeOf(event) : void 0;
+    if (type && type !== HIGHLIGHT_TYPE)
+      typeOfFile.set(`${event.pubkey}:${tagValue3(event, "d") ?? ""}`, type);
+  }
+  const claimed = /* @__PURE__ */ new Map();
+  await Promise.all([...new Set([...typeOfFile].map(([file, type]) => typeKey(type, file.split(":")[0])))].map(async (key) => {
+    const [type, pubkey] = typeOfKey(key);
+    const resolved = await resolveManifest({ kind: KIND_NAMED_FILE, pubkey, identifier: "", relays: [] }, query, cache, type).catch(() => null);
+    claimed.set(key, resolved);
+  }));
+  return (pointer) => {
+    const type = pointer.kind === KIND_NAMED_FILE ? typeOfFile.get(`${pointer.pubkey}:${pointer.identifier}`) : void 0;
+    return type ? claimed.get(typeKey(type, pointer.pubkey)) ?? null : void 0;
+  };
 }
 function textUnread(objects) {
   return objects.map((object3) => FILE_KINDS.includes(object3.kind) ? { ...object3, prevs: { ...object3.prevs, description: "" } } : object3);

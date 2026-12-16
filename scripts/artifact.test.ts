@@ -35,6 +35,12 @@ if (!plan.ok) process.exit(1)
 check('the save takes the title from the page', plan.title === 'UX review, week 50', String(plan.title))
 check('the stored body keeps no script and no outside picture', !/<script|cdn\.example|data-signal|data-comment/.test(plan.body))
 
+// A signal on a block that opens with a bold lead-in is titled by the lead-in alone (CLAUD-7, Miky 16 Dec), not the
+// lead-in run into the text after it ("…warn after?We saw both").
+const leadIn = planArtifactSaveFromHtml(`<html><body><p data-signal="question"><strong>Should sharing outside the team ask first, or warn after?</strong>We saw both in the sessions.</p></body></html>`)
+const asked = leadIn.ok ? leadIn.signals[0]?.title : undefined
+check('a signal with a bold lead-in is titled by the lead-in alone', asked === 'Should sharing outside the team ask first, or warn after?', String(asked))
+
 const said = leftOut(plan.removed)
 check('Claude says the scripts and the outside picture were left out', said.includes('scripts') && said.includes('1 outside picture'), said.join(' | '))
 
