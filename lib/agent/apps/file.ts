@@ -62,6 +62,7 @@ import { profilesOf } from '../profiles'
 import { resolveOne } from '../resolve'
 import { addToInitiativeCommand, initiativesCommand, printedInitiatives } from './initiatives'
 import { blocksCommand, markCommand } from './marks'
+import { readArtifactCommand, saveArtifactCommand } from './artifact'
 import { summaryAction, summaryRoute, summaryText, summaryWarning } from '../summary'
 import { mergedLine, textAsks } from '../text-merge'
 
@@ -529,6 +530,8 @@ export const fileApp: AgentApp = {
     },
     blocksCommand,
     markCommand,
+    saveArtifactCommand,
+    readArtifactCommand,
     {
       name: 'describe',
       signs: [KIND_CHANGE],

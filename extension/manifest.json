@@ -169,6 +169,14 @@
       "description": "Read a page's blocks by id and the signals already marked from it"
     },
     {
+      "name": "file_save_artifact",
+      "description": "Save a page you made to a Leaf team as an Artifact"
+    },
+    {
+      "name": "file_artifact",
+      "description": "Read an Artifact's page with its block ids, for a new version"
+    },
+    {
       "name": "file_mark",
       "description": "Mark passages of a page as one signal, with a word and no project"
     },
