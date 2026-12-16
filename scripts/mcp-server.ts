@@ -925,7 +925,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
         'Save a page you made (HTML) to a Leaf team as an Artifact, when the person asks to save it to Leaf; if they named no team, ask which first. Its scripts, outside pictures and fonts are left out. ' +
         'Before saving, mark only real signals in the HTML: a passage worth keeping gets `data-signal="<word>"` (decision, update, insight, concern, question, blocker or todo, nothing else; its words become the signal’s title), as many as the page truly has and no more; a note for the readers on one passage gets `data-comment="<text>"`. ' +
         'For a new version, read it first with `file_artifact`, edit that HTML keeping every `data-block` id, and pass `to` and its `version`. ' +
-        'Answer with the `say` line: where it was saved and what was left out. Give no link: Leaf cannot open these pages yet. A page over 512 KB is refused, nothing published. ' +
+        'Answer with the `say` line: where it was saved, what was left out, and the link that opens it in Leaf. A page over 512 KB is refused, nothing published. ' +
         WRITE_NOTE,
       inputSchema: {
         type: 'object',
