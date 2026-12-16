@@ -25528,6 +25528,10 @@ var FOLLOW_FIELD_PREFIX = "follow:";
 function isMembershipField(field) {
   return !!field && (field.startsWith(MEMBER_FIELD_PREFIX) || field.startsWith(FOLLOW_FIELD_PREFIX));
 }
+function isListField(field) {
+  return !!field && (field.startsWith("lists:") || field.startsWith("status:"));
+}
+var isTold = (change2) => change2.tags.some((t) => t[0] === "t" && t[1] === "told");
 var PUBKEY = /^[0-9a-f]{64}$/;
 var tag = (event, name) => event.tags.find((t) => t[0] === name)?.[1];
 function memberField(pubkey) {
@@ -25597,7 +25601,7 @@ function stepsOf(file, events, standsFor) {
       continue;
     const sets = change2.tags.filter((t) => t[0] === "set" && typeof t[1] === "string");
     if (sets.length) {
-      if (sets.some((t) => !isMembershipField(t[1]) && t[2]))
+      if (!isTold(change2) && sets.some((t) => !isMembershipField(t[1]) && !isListField(t[1]) && t[2]))
         addNamed(change2);
       continue;
     }
@@ -25614,6 +25618,8 @@ function stepsOf(file, events, standsFor) {
     if (isMembershipField(field) || !value)
       continue;
     if (field === "deleted")
+      continue;
+    if (isListField(field))
       continue;
     addNamed(change2);
   }
@@ -26977,6 +26983,7 @@ var KIND_NAMED_FILE = 30852;
 var HIGHLIGHT_TYPE = "osnova.highlight";
 var HIGHLIGHT_MANIFEST_ADDRESS = "spec:6.1/osnova.highlight";
 var HIGHLIGHT_FIRST_VALUES = ["title", "word", "sources"];
+var NAMED_TYPE_FIRST_VALUES = ["title", "summary"];
 var markedFromAFile = (folded) => !!folded.sources?.value && folded.sources.value !== "[]";
 var HIGHLIGHT_WORDS = ["decision", "update", "insight", "concern", "question", "blocker", "todo"];
 var HIGHLIGHT_NOUNS = { todo: "to-do" };
@@ -27061,6 +27068,72 @@ function highlightOpenedBy(opener2) {
     ...opener2?.webTemplate ? { webTemplate: opener2.webTemplate } : {}
   };
 }
+var ARTIFACT_TYPE2 = "osnova.artifact";
+var ARTIFACT_MANIFEST_ADDRESS = "spec:6.1/osnova.artifact";
+var ARTIFACT_MANIFEST = {
+  name: "Artifact",
+  about: "A page an AI made and saved to a team, kept with its own look.",
+  records: BARE_FILE_MANIFEST.records,
+  projections: {
+    [String(KIND_NAMED_FILE)]: {
+      widget: "card",
+      noun: "artifact",
+      slots: {
+        title: { fold: "title" },
+        subtitle: { fold: "summary" },
+        body: { fold: "description" }
+      }
+    }
+  }
+};
+function artifactOpenedBy(opener2) {
+  return {
+    manifest: { ...ARTIFACT_MANIFEST, ...opener2 ? { name: opener2.manifest.name } : {} },
+    address: ARTIFACT_MANIFEST_ADDRESS,
+    viaRecommendation: false,
+    namedType: ARTIFACT_TYPE2,
+    ...opener2?.webTemplate ? { webTemplate: opener2.webTemplate } : {}
+  };
+}
+async function resolveClaimedType(type, pointer, query, cache) {
+  const narrowed = (event, viaRecommendation) => {
+    const manifest = parseManifest(event);
+    const projection = manifest?.projections?.[type];
+    if (!manifest || !projection)
+      return null;
+    return {
+      // The protocol's change rule, never the claimant's: claiming a type never redefines how it folds (SPEC §6.1).
+      manifest: { ...manifest, records: BARE_FILE_MANIFEST.records, projections: { ...manifest.projections, [String(KIND_NAMED_FILE)]: projection } },
+      address: `${event.kind}:${event.pubkey}:${tagValue3(event, "d") ?? ""}`,
+      viaRecommendation,
+      webTemplate: webTemplate(event, "naddr"),
+      namedType: type
+    };
+  };
+  const [claims2, recommended] = await Promise.all([claimsFor(type, query, cache), recommendationFor(pointer, query, cache, type)]);
+  const recommendedAddress = recommended[0]?.tags.find((t) => t[0] === "a")?.[1];
+  const recommendedClaim = recommendedAddress && claims2.find((e) => `${e.kind}:${e.pubkey}:${tagValue3(e, "d") ?? ""}` === recommendedAddress);
+  if (recommendedClaim) {
+    const resolved = narrowed(recommendedClaim, true);
+    if (resolved)
+      return resolved;
+  }
+  for (const candidate of [...claims2].sort(newestFirst)) {
+    const resolved = narrowed(candidate, false);
+    if (resolved)
+      return resolved;
+  }
+  return null;
+}
+function isHighlight(root) {
+  return root?.kind === KIND_NAMED_FILE && tagValue3(root, "k") === HIGHLIGHT_TYPE;
+}
+function namedTypeOf(root) {
+  const type = root?.kind === KIND_NAMED_FILE ? tagValue3(root, "k") : void 0;
+  return type && !/^\d+$/.test(type) ? type : void 0;
+}
+var typeKey = (type, pubkey) => JSON.stringify([type, pubkey]);
+var typeOfKey = (key) => JSON.parse(key);
 function highlightNoun(slots) {
   const word = slots.word?.value;
   return typeof word === "string" && HIGHLIGHT_WORDS.includes(word) ? HIGHLIGHT_NOUNS[word] ?? word : "signal";
@@ -27122,8 +27195,7 @@ async function claimsFor(kind, query, cache) {
   }
   return query([{ kinds: [KIND_HANDLER_INFORMATION], "#k": [kind], limit: 20 }]);
 }
-async function recommendationFor(pointer, query, cache) {
-  const kind = String(pointer.kind);
+async function recommendationFor(pointer, query, cache, kind = String(pointer.kind)) {
   if (cache) {
     const all = await handlerSweepOf(KIND_HANDLER_RECOMMENDATION, RECOMMENDATION_SWEEP_LIMIT, query, cache);
     if (all.complete)
@@ -27212,7 +27284,13 @@ function createProjectionCache(ttlMs = MANIFEST_TTL_MS) {
 function manifestKeyOf(pointer) {
   return pointer.kind === KIND_BARE_FILE || pointer.kind === KIND_NAMED_FILE ? String(pointer.kind) : `${pointer.kind}:${pointer.pubkey}`;
 }
-async function resolveManifest(pointer, query, cache) {
+async function resolveManifest(pointer, query, cache, namedType) {
+  if (pointer.kind === KIND_NAMED_FILE && namedType === ARTIFACT_TYPE2) {
+    return artifactOpenedBy(await resolveAspectApp("document", query, cache, "naddr").catch(() => null));
+  }
+  if (pointer.kind === KIND_NAMED_FILE && namedType && namedType !== HIGHLIGHT_TYPE) {
+    return throughCache(cache, `type:${namedType}:${pointer.pubkey}`, () => resolveClaimedType(namedType, pointer, query, cache));
+  }
   if (pointer.kind === KIND_BARE_FILE || pointer.kind === KIND_COMMENT2 || pointer.kind === KIND_MESSAGE2) {
     const opener2 = await resolveAspectApp("conversation", query, cache, pointer.kind === KIND_BARE_FILE ? "naddr" : "nevent");
     return opener2?.webTemplate ? bareFileOpenedBy(opener2.manifest, opener2.webTemplate) : bareFileManifest();
@@ -27539,8 +27617,9 @@ function foldSaid(said, root, also) {
     fields[field] = held;
   }
   if (root?.kind === KIND_NAMED_FILE) {
+    const firstValues = isHighlight(root) ? HIGHLIGHT_FIRST_VALUES : NAMED_TYPE_FIRST_VALUES;
     for (const t of root.tags) {
-      if (t[0] !== "set" || !HIGHLIGHT_FIRST_VALUES.includes(t[1]) || typeof t[2] !== "string" || t[1] in fields)
+      if (t[0] !== "set" || !firstValues.includes(t[1]) || typeof t[2] !== "string" || t[1] in fields)
         continue;
       fields[t[1]] = { value: t[2], by: root.pubkey, at: root.created_at, format: formatOf(void 0), id: root.id };
     }
@@ -27815,7 +27894,10 @@ function buildObject(args2) {
     object3.naddr = naddr;
     object3.openUrl = args2.webTemplate?.replace("<bech32>", naddr);
   }
-  if (pointer.kind === KIND_NAMED_FILE) {
+  const namedType = namedTypeOf(root);
+  if (namedType)
+    object3.namedType = namedType;
+  if (isHighlight(root)) {
     object3.noun = highlightNoun(slots);
     object3.meta = highlightMeta(meta2, object3.noun, root);
   } else if (shape.noun.noun !== void 0)
@@ -27853,7 +27935,7 @@ async function resolveForeignObject(naddr, query, lookupPeople, depth = 0, cache
   const pointer = addressPointerOf(naddr);
   if (!pointer)
     return null;
-  const resolved = await resolveManifest(pointer, query, cache);
+  const resolved = await resolveManifest(pointer, query, cache, options.namedType);
   if (!resolved)
     return null;
   const plan = planObject(naddr, pointer, resolved, depth, forms);
@@ -27876,8 +27958,12 @@ async function resolveForeignObject(naddr, query, lookupPeople, depth = 0, cache
   const childChanges = followUp.length ? await readChildChanges(followUp, query) : [];
   const childOwners = await childOwnersOf(plan, answered, childChanges, query, cache);
   const assembled = assembleObject(plan, answered, childChanges, childOwners, options.archivedChildren);
-  if (assembled.otherType)
-    return null;
+  if (assembled.otherType) {
+    const type = assembled.namedType;
+    if (!type || options.namedType || !await resolveManifest(pointer, query, cache, type))
+      return null;
+    return resolveForeignObject(naddr, query, lookupPeople, depth, cache, { ...options, namedType: type }, forms);
+  }
   if (assembled.object.unreachable)
     return assembled.object;
   if (options.archivedWith) {
@@ -28406,8 +28492,11 @@ async function openedEvents(plans, query, text2 = true) {
   const unanswered = [...opened.values()].filter(({ pointer }) => !listedIn(answered, pointer));
   return [...answered, ...await readUnlisted(unanswered.map(({ pointer }) => pointer), query, text2)];
 }
-function readsAsItsType(root) {
-  return root.kind !== KIND_NAMED_FILE || tagValue3(root, "k") === HIGHLIGHT_TYPE;
+function readsAsItsType(root, namedType) {
+  if (root.kind !== KIND_NAMED_FILE)
+    return true;
+  const type = tagValue3(root, "k");
+  return namedType ? type === namedType : type === HIGHLIGHT_TYPE;
 }
 function unreadType(address, naddr, pointer) {
   return {
@@ -28457,8 +28546,8 @@ function assembleObject(plan, answered, childChanges = [], childOwners = /* @__P
       }
     };
   }
-  if (!readsAsItsType(root))
-    return { object: { ...unreadType(address, naddr, pointer), openUrl }, otherType: true };
+  if (!readsAsItsType(root, plan.resolved.namedType))
+    return { object: { ...unreadType(address, naddr, pointer), openUrl }, otherType: true, namedType: namedTypeOf(root) };
   const folded = foldOf(events, address, manifest, root, plan.forms);
   const comments = events.filter((e) => commentKinds.includes(e.kind) && isCommentOn(e, plan.forms ?? address, commentKinds)).sort(byOrder).map((e) => ({ id: e.id, author: e.pubkey, body: e.content, createdAt: e.created_at }));
   const object3 = buildObject({
@@ -28743,11 +28832,12 @@ function buildChildObject(args2) {
     naddr,
     eventId: root.id,
     kind: root.kind,
+    ...namedTypeOf(root) ? { namedType: namedTypeOf(root) } : {},
     widget: projection.widget,
     appName: manifest.name,
-    ...root.kind === KIND_NAMED_FILE ? { noun: highlightNoun(slots) } : nounOf(projection),
+    ...isHighlight(root) ? { noun: highlightNoun(slots) } : nounOf(projection),
     slots,
-    meta: root.kind === KIND_NAMED_FILE ? highlightMeta(meta2, highlightNoun(slots), root) : meta2,
+    meta: isHighlight(root) ? highlightMeta(meta2, highlightNoun(slots), root) : meta2,
     comments: [],
     listsChildren: listsChildrenOf(projection, manifest),
     // Same field in both builders: a consumer must not get it on a file read one
@@ -29511,7 +29601,8 @@ async function resolveFolderContents(folder, query, lookupPeople, cache, options
     }
   ) : options.listedOnly ? { addresses: [], placed: /* @__PURE__ */ new Map() } : await addressesByContainment(folder, query, cache);
   const { kinds } = options;
-  const listable = kinds?.includes(KIND_NAMED_FILE) ? everyAddress : everyAddress.filter((address) => addressPointerOf(address)?.kind !== KIND_NAMED_FILE);
+  const listable = everyAddress;
+  const listsHighlights = !!kinds?.includes(KIND_NAMED_FILE);
   const addresses = kinds ? listable.filter((address) => kinds.includes(addressPointerOf(address)?.kind ?? NaN)) : listable;
   if (addresses.length === 0) {
     const changes = channelAddress ? await readArchiveChanges([channelAddress], query) : [];
@@ -29575,6 +29666,16 @@ async function resolveFolderContents(folder, query, lookupPeople, cache, options
     queryChunked(rootFilters.filter((filter) => "fields" in filter), query)
   ]);
   const events = [...plainEvents, ...listedEvents];
+  const claimedTypes = /* @__PURE__ */ new Map();
+  await Promise.all([
+    ...new Set(events.flatMap((e) => {
+      const type = namedTypeOf(e);
+      return type && type !== HIGHLIGHT_TYPE ? [typeKey(type, e.pubkey)] : [];
+    }))
+  ].map(async (key) => {
+    const [type, pubkey] = typeOfKey(key);
+    claimedTypes.set(key, await resolveManifest({ kind: KIND_NAMED_FILE, pubkey, identifier: "", relays: [] }, query, cache, type));
+  }));
   const nestedRows = /* @__PURE__ */ new Map();
   for (const { address, pointer } of pointers) {
     if (pointer.kind !== KIND_CHANNEL)
@@ -29594,13 +29695,14 @@ async function resolveFolderContents(folder, query, lookupPeople, cache, options
   const parentByAddress = /* @__PURE__ */ new Map();
   const manifestByAddress = /* @__PURE__ */ new Map();
   for (const { address, pointer } of pointers) {
-    const resolved = manifests.get(manifestKeyOf(pointer));
+    const root = events.find((e) => e.kind === pointer.kind && e.pubkey === pointer.pubkey && tagValue3(e, "d") === pointer.identifier);
+    const type = namedTypeOf(root);
+    const resolved = pointer.kind !== KIND_NAMED_FILE ? manifests.get(manifestKeyOf(pointer)) : type === HIGHLIGHT_TYPE ? listsHighlights ? manifests.get(manifestKeyOf(pointer)) : void 0 : type ? claimedTypes.get(typeKey(type, pointer.pubkey)) ?? void 0 : void 0;
     if (!resolved)
       continue;
     const projection = resolved.manifest.projections?.[String(pointer.kind)];
     if (!projection)
       continue;
-    const root = events.find((e) => e.kind === pointer.kind && e.pubkey === pointer.pubkey && tagValue3(e, "d") === pointer.identifier);
     if (!root)
       continue;
     const records = foldRuleOf(resolved.manifest);
@@ -30665,9 +30767,12 @@ async function rootsOf2(query, addresses) {
   }
   if (byKindAuthor.size === 0)
     return /* @__PURE__ */ new Map();
-  const filters = [...byKindAuthor.values()].map(({ kind, pubkey, ds }) => ({ kinds: [kind], authors: [pubkey], "#d": ds, limit: ds.length }));
+  const filters = [...byKindAuthor.values()].map(({ kind, pubkey, ds }) => ({ kinds: [kind], authors: [pubkey], "#d": ds, limit: ds.length, fields: "newest" }));
+  const kinds = new Set([...byKindAuthor.values()].map(({ kind }) => kind));
   const roots = /* @__PURE__ */ new Map();
   for (const root of await query(filters)) {
+    if (!kinds.has(root.kind))
+      continue;
     const address = `${root.kind}:${root.pubkey}:${tagOf2(root, "d") ?? ""}`;
     const held = roots.get(address);
     if (!held || root.created_at > held.created_at || root.created_at === held.created_at && root.id < held.id)
@@ -30676,9 +30781,12 @@ async function rootsOf2(query, addresses) {
   return roots;
 }
 async function topicsOfFile(query, file) {
-  const isTopic = (entry2) => entry2.file === file && entry2.list.startsWith(`${KIND_TOPIC}:`);
+  return listingsOfFile(query, file, [KIND_TOPIC]);
+}
+async function listingsOfFile(query, file, kinds) {
+  const isListing = (entry2) => entry2.file === file && kinds.some((kind) => entry2.list.startsWith(`${kind}:`));
   const events = await readAll(query, [topicsOfFileFilter(file)]);
-  const lists = [...new Set(listEntries(events).filter(isTopic).map((entry2) => entry2.list))];
+  const lists = [...new Set(listEntries(events).filter(isListing).map((entry2) => entry2.list))];
   if (lists.length === 0)
     return [];
   const roots = await rootsOf2(query, lists);
@@ -30686,7 +30794,7 @@ async function topicsOfFile(query, file) {
     const root = roots.get(list);
     return root ? folderOf(root) : null;
   };
-  return listEntries(events, folderOfList).filter((entry2) => entry2.listed && isTopic(entry2)).map((entry2) => ({ address: entry2.list, root: roots.get(entry2.list), entry: entry2 }));
+  return listEntries(events, folderOfList).filter((entry2) => entry2.listed && isListing(entry2)).map((entry2) => ({ address: entry2.list, root: roots.get(entry2.list), entry: entry2 }));
 }
 async function topicList(query, topic, options = {}) {
   return (await topicLists(query, [topic], options)).get(topic) ?? [];
@@ -43191,7 +43299,7 @@ var saveArtifactCommand = {
     const folders = await listFolderRecords(relayQuery(context2));
     if (to) {
       if (flagValue(args2, "title") !== void 0 || flagValue(args2, "summary") !== void 0) {
-        throw new BadRequest("A new version saves the page only: leave out --title and --summary (change them with `file summarize`, or Leaf). Nothing was published.");
+        throw new BadRequest("A new version saves the page only: leave out --title and --summary (change them with `file summarize`). Nothing was published.");
       }
       const version2 = flagValue(args2, "version");
       if (!version2) throw new BadRequest("A new version needs --version, the `version` `file artifact` printed when you read the page. Nothing was published.");
@@ -43226,7 +43334,7 @@ async function saveNew(context2, team, html, given, now) {
   if (!listed.ok) throw new BadRequest(`Saved "${title}" (${address}) but ${team.name} refused to list it: ${listed.reason ?? "no reason given"}. Its text was not written.`);
   published(await context2.relay.publish(change2), `the text of "${title}" \u2014 the Artifact itself was saved, ${address}, without it`);
   await sendAll(context2, rest, title);
-  return answer(title, address, team.name, plan, true);
+  return answer(context2, title, address, team.name, plan, true);
 }
 async function saveVersion(context2, stored, html, version2, why, teamName2, now) {
   if (stored.pin !== version2) {
@@ -43240,7 +43348,7 @@ async function saveVersion(context2, stored, html, version2, why, teamName2, now
   const rest = await signAll(context2, after(stored, plan, change2.id, tell, now));
   published(await context2.relay.publish(change2), `the new version of "${stored.title ?? stored.address}"`);
   await sendAll(context2, rest, stored.title ?? stored.address);
-  return answer(stored.title, stored.address, teamName2, plan, false);
+  return answer(context2, stored.title, stored.address, teamName2, plan, false);
 }
 function after(stored, plan, pin, tell, at) {
   const marks = plan.signals.map((signal) => {
@@ -43258,15 +43366,21 @@ async function sendAll(context2, events, title) {
   }
   if (refused2.length) throw new BadRequest(`Saved "${title}", but the relay refused ${refused2.length} of its marks and comments \u2014 ${refused2.join("; ")}`);
 }
-function answer(title, address, team, plan, created) {
+async function artifactLink(context2, address, title) {
+  const file = await resolveForeignObject(addrToNaddr(address), relayQuery(context2), async () => ({})).catch(() => null);
+  if (!file?.openUrl) return void 0;
+  return fileLinkOf(context2, address, title, file.openUrl, file);
+}
+async function answer(context2, title, address, team, plan, created) {
   const out = leftOut(plan.removed);
+  const url = await artifactLink(context2, address, title);
   return {
-    saved: { title, address, team, ...created ? { new: true } : { version: true } },
+    saved: { title, address, team, ...url ? { url } : {}, ...created ? { new: true } : { version: true } },
     marks: plan.signals.length,
     comments: plan.comments.length,
     leftOut: out,
     kb: Math.ceil(plan.bytes / 1e3),
-    say: (created ? `Saved "${title ?? "the page"}" to ${team} in Leaf.` : `Saved a new version of "${title ?? "the page"}" in ${team}.`) + (out.length ? ` Left out: ${out.join(", ")}.` : "") + " Leaf can\u2019t open it yet."
+    say: (created ? `Saved "${title ?? "the page"}" to ${team} in Leaf.` : `Saved a new version of "${title ?? "the page"}" in ${team}.`) + (out.length ? ` Left out: ${out.join(", ")}.` : "") + (url ? ` Open it: ${url}` : "")
   };
 }
 var readArtifactCommand = {
@@ -47862,7 +47976,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => ({
     },
     {
       name: "file_save_artifact",
-      description: 'Save a page you made (HTML) to a Leaf team as an Artifact, when the person asks to save it to Leaf; if they named no team, ask which first. Its scripts, outside pictures and fonts are left out. Before saving, mark only real signals in the HTML: a passage worth keeping gets `data-signal="<word>"` (decision, update, insight, concern, question, blocker or todo, nothing else; its words become the signal\u2019s title), as many as the page truly has and no more; a note for the readers on one passage gets `data-comment="<text>"`. For a new version, read it first with `file_artifact`, edit that HTML keeping every `data-block` id, and pass `to` and its `version`. Answer with the `say` line: where it was saved and what was left out. Give no link: Leaf cannot open these pages yet. A page over 512 KB is refused, nothing published. ' + WRITE_NOTE,
+      description: 'Save a page you made (HTML) to a Leaf team as an Artifact, when the person asks to save it to Leaf; if they named no team, ask which first. Its scripts, outside pictures and fonts are left out. Before saving, mark only real signals in the HTML: a passage worth keeping gets `data-signal="<word>"` (decision, update, insight, concern, question, blocker or todo, nothing else; its words become the signal\u2019s title), as many as the page truly has and no more; a note for the readers on one passage gets `data-comment="<text>"`. For a new version, read it first with `file_artifact`, edit that HTML keeping every `data-block` id, and pass `to` and its `version`. Answer with the `say` line: where it was saved, what was left out, and the link that opens it in Leaf. A page over 512 KB is refused, nothing published. ' + WRITE_NOTE,
       inputSchema: {
         type: "object",
         properties: {
