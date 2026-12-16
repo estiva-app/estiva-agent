@@ -230,7 +230,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-## @estiva-app/interop 0.145.0 (Apache-2.0)
+## @estiva-app/interop 0.146.0 (Apache-2.0)
 
 Apache License
                            Version 2.0, January 2004
@@ -434,7 +434,7 @@ Apache License
    See the License for the specific language governing permissions and
    limitations under the License.
 
-## @estiva-app/protocol 0.82.0 (Apache-2.0)
+## @estiva-app/protocol 0.82.1 (Apache-2.0)
 
 Apache License
                            Version 2.0, January 2004
