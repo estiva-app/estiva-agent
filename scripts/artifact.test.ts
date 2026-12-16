@@ -83,12 +83,27 @@ check('a page over 512 KB is refused with its reason', !big.ok && big.bytes > 51
 check('a part the page cannot keep is said in a person’s words, never its tag', JSON.stringify(leftOut({ ...plan.removed, scripts: 0, pictures: 0, fonts: 0, marks: 0, lost: ['iframe', 'canvas', 'iframe'] })) === '["2 embedded pages","1 drawing"]', leftOut({ ...plan.removed, lost: ['iframe', 'canvas', 'iframe'] }).join(' | '))
 
 // The command's own saves, at the wire: what reaches the relay, in which order, and what a refusal leaves (nothing).
+// Leaf's listing as it is published: the `document` aspect (SPEC §7.8) and its `web` link; it claims no Artifact.
+const LEAF = {
+  id: 'e'.repeat(64), pubkey: 'c'.repeat(64), kind: 31990, created_at: 1, sig: '',
+  tags: [['d', 'leaf'], ['k', '30842'], ['web', 'https://leaf.example/o/<bech32>', 'naddr']],
+  content: JSON.stringify({ name: 'Leaf', aspect: 'document', projections: { 30842: { widget: 'card', slots: { title: { tag: 'title' } } } } }),
+} as SignedEvent
+/** The relay's answer to a filter: kinds, authors and tag filters, over what was sent and Leaf's listing. */
+function answering(held: SignedEvent[], filters: Record<string, unknown>[]): SignedEvent[] {
+  return held.filter((e) => filters.some((f) => {
+    if (Array.isArray(f.kinds) && !f.kinds.includes(e.kind)) return false
+    if (Array.isArray(f.authors) && !f.authors.includes(e.pubkey)) return false
+    if (Array.isArray(f.ids) && !f.ids.includes(e.id)) return false
+    return Object.entries(f).every(([key, want]) => !key.startsWith('#') || (want as string[]).some((v) => e.tags.some((t) => t[0] === key.slice(1) && t[1] === v)))
+  }))
+}
 function fakeContext() {
   const sent: SignedEvent[] = []
   let n = 0
   const context = {
     signer: { pubkey: 'b'.repeat(64), sign: async (e: object) => ({ ...e, id: (++n).toString(16).padStart(64, '0'), sig: '' }) },
-    relay: { publish: async (e: SignedEvent) => (sent.push(e), { ok: true }), queryAll: async () => [] },
+    relay: { publish: async (e: SignedEvent) => (sent.push(e), { ok: true }), queryAll: async (filters: Record<string, unknown>[]) => answering([...sent, LEAF], filters), queryTimes: async () => [] },
     owner: () => PERSON,
   }
   return { context: context as never, sent }
@@ -101,7 +116,7 @@ const refusedWith = async (run: () => Promise<unknown>) => run().then(() => '', 
   const [root, add, change] = sent
   check('a new save sends the root, then the team’s add, then the text, then the signal and the comment', sent.map((e) => e.kind).join() === '30852,1852,1851,30852,1111', sent.map((e) => e.kind).join())
   check('the team’s add names the new Artifact, and its text follows the root', JSON.stringify(add.tags).includes(saved.saved.address) && tags(change, 'prev')[0] === root.id && tags(root, 'k')[0] === 'osnova.artifact')
-  check('Claude says where it was saved, and gives no link', saved.say.startsWith('Saved "UX review, week 50" to UX in Leaf.') && !/https?:/.test(saved.say), saved.say)
+  check('Claude says where it was saved, and gives the link that opens it in Leaf', saved.say.startsWith('Saved "UX review, week 50" to UX in Leaf.') && /Open it: https:\/\/leaf\.example\/o\/naddr1/.test(saved.say), saved.say)
 }
 {
   const { context, sent } = fakeContext()

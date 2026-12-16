@@ -20,7 +20,7 @@
  */
 import { randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
-import { listFolderRecords, openFile, TEXT_FIELD, type FolderRecord } from '@estiva-app/interop'
+import { listFolderRecords, openFile, resolveForeignObject, TEXT_FIELD, type FolderRecord } from '@estiva-app/interop'
 import {
   ARTIFACT_TYPE,
   artifactRootEvent,
@@ -29,11 +29,12 @@ import {
   planArtifactSaveFromHtml,
   type ArtifactSavePlan,
 } from '@estiva-app/protocol/artifact-save'
-import { buildFolderCommand, CONTENT_FORMAT_TAG, HTML_FORMAT, markHighlightEvent, passagesOf, type SignedEvent } from '@estiva-app/protocol'
+import { addrToNaddr, buildFolderCommand, CONTENT_FORMAT_TAG, HTML_FORMAT, markHighlightEvent, passagesOf, type SignedEvent } from '@estiva-app/protocol'
 import { KIND_CHANGE, KIND_COMMENT } from '@estiva-app/conversation'
 import { folderOfFile, pointerOf, published, relayQuery } from '../act-on-file'
 import { BadRequest, flagValue, type AgentCommand, type AgentContext } from '../cli'
 import { tellOf } from './marks'
+import { fileLinkOf } from '../links'
 
 const KIND_NAMED_FILE = 30852
 const KIND_FOLDER_COMMAND = 1852
@@ -241,7 +242,7 @@ export const saveArtifactCommand: AgentCommand = {
     if (to) {
       // A new version changes the page only; its title and summary are changed where every file's are.
       if (flagValue(args, 'title') !== undefined || flagValue(args, 'summary') !== undefined) {
-        throw new BadRequest('A new version saves the page only: leave out --title and --summary (change them with `file summarize`, or Leaf). Nothing was published.')
+        throw new BadRequest('A new version saves the page only: leave out --title and --summary (change them with `file summarize`). Nothing was published.')
       }
       const version = flagValue(args, 'version')
       if (!version) throw new BadRequest('A new version needs --version, the `version` `file artifact` printed when you read the page. Nothing was published.')
@@ -286,7 +287,7 @@ export async function saveNew(
   if (!listed.ok) throw new BadRequest(`Saved "${title}" (${address}) but ${team.name} refused to list it: ${listed.reason ?? 'no reason given'}. Its text was not written.`)
   published(await context.relay.publish(change), `the text of "${title}" — the Artifact itself was saved, ${address}, without it`)
   await sendAll(context, rest, title)
-  return answer(title, address, team.name, plan, true)
+  return answer(context, title, address, team.name, plan, true)
 }
 
 /** A new version of `stored`, only on the save it was read at; its signals and comments never undo a review. */
@@ -302,7 +303,7 @@ export async function saveVersion(context: AgentContext, stored: Stored, html: s
   const rest = await signAll(context, after(stored, plan, change.id, tell, now))
   published(await context.relay.publish(change), `the new version of "${stored.title ?? stored.address}"`)
   await sendAll(context, rest, stored.title ?? stored.address)
-  return answer(stored.title, stored.address, teamName, plan, false)
+  return answer(context, stored.title, stored.address, teamName, plan, false)
 }
 
 /** The signals and comments a save makes, after its text change. */
@@ -324,10 +325,22 @@ async function sendAll(context: AgentContext, events: SignedEvent[], title: stri
   if (refused.length) throw new BadRequest(`Saved "${title}", but the relay refused ${refused.length} of its marks and comments — ${refused.join('; ')}`)
 }
 
-function answer(title: string | undefined, address: string, team: string, plan: Extract<ArtifactSavePlan, { ok: true }>, created: boolean) {
+/**
+ * The Artifact's link, where the app that draws a file's whole text (Leaf) opens it: every app reads an Artifact built
+ * in, and the document app is its reader (SPEC §6.1). Undefined when no such app is published, or the read fails.
+ * why: https://github.com/estiva-app/estiva-docs/blob/main/decisions/an-artifact-is-shared-like-a-signal-and-the-document-app-draws-the-whole-page.md
+ */
+async function artifactLink(context: AgentContext, address: string, title: string | undefined): Promise<string | undefined> {
+  const file = await resolveForeignObject(addrToNaddr(address), relayQuery(context), async () => ({})).catch(() => null)
+  if (!file?.openUrl) return undefined
+  return fileLinkOf(context, address, title, file.openUrl, file)
+}
+
+async function answer(context: AgentContext, title: string | undefined, address: string, team: string, plan: Extract<ArtifactSavePlan, { ok: true }>, created: boolean) {
   const out = leftOut(plan.removed)
+  const url = await artifactLink(context, address, title)
   return {
-    saved: { title, address, team, ...(created ? { new: true } : { version: true }) },
+    saved: { title, address, team, ...(url ? { url } : {}), ...(created ? { new: true } : { version: true }) },
     marks: plan.signals.length,
     comments: plan.comments.length,
     leftOut: out,
@@ -335,7 +348,7 @@ function answer(title: string | undefined, address: string, team: string, plan: 
     say:
       (created ? `Saved "${title ?? 'the page'}" to ${team} in Leaf.` : `Saved a new version of "${title ?? 'the page'}" in ${team}.`) +
       (out.length ? ` Left out: ${out.join(', ')}.` : '') +
-      ' Leaf can’t open it yet.',
+      (url ? ` Open it: ${url}` : ''),
   }
 }
 
