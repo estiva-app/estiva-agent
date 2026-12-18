@@ -28,7 +28,7 @@
     "@estiva-app/conversation": "^0.65.0",
     "@estiva-app/identity": "^0.3.0",
     "@estiva-app/interop": "^0.146.0",
-    "@estiva-app/protocol": "^0.82.1",
+    "@estiva-app/protocol": "^0.84.0",
     "@modelcontextprotocol/sdk": "^1.30.0",
     "@noble/curves": "1.9.2",
     "@noble/hashes": "1.8.0"
