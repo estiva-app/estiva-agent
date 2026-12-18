@@ -832,6 +832,10 @@ it are easy to break:
   directory. `npm run extension` rebuilds it; **commit the result**, or CI fails
   on a tree left dirty. A stale commit is not a broken plugin — it is a working
   plugin one version behind, which is the harder thing to notice.
+  Nothing repairs it on `main`: the `check` job is required there, on a branch
+  that is up to date. When GitHub refuses a merge as behind, run
+  `gh pr update-branch <n>`, rebuild if `check` then fails on the bundle, and
+  merge once it is green.
 - **Only `plugin.json` may live in `.claude-plugin/`.** `.mcp.json` belongs at
   the plugin root. A file in the wrong place is not an error: it is ignored, and
   presents as a plugin that installs cleanly and contributes no tools.
