@@ -434,7 +434,7 @@ Apache License
    See the License for the specific language governing permissions and
    limitations under the License.
 
-## @estiva-app/protocol 0.82.1 (Apache-2.0)
+## @estiva-app/protocol 0.84.0 (Apache-2.0)
 
 Apache License
                            Version 2.0, January 2004
