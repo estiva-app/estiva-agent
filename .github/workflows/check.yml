@@ -63,7 +63,15 @@ jobs:
       # merges is what was checked. A job that rebuilt the bundle on `main` and
       # pushed it did this before; the same rule refuses that push.
       - name: The committed plugin bundle is current
-        run: git diff --exit-code -- plugin/
+        run: |
+          git diff --stat -- plugin/
+          # `status`, not `diff`: it also sees a new generated file nobody committed.
+          stale=$(git status --porcelain -- plugin/)
+          if [ -n "$stale" ]; then
+            echo "$stale"
+            echo "::error::The committed plugin bundle is not what the source builds. Run \`npm run extension\` and commit plugin/."
+            exit 1
+          fi
 
       # Onboarding is what the extension is for, and a build only its author can
       # run puts the author back in the loop for every new person.
