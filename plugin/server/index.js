@@ -21011,6 +21011,18 @@ function rateLimitHintMs(reason) {
   return named ? Number(named[1]) * 1e3 : void 0;
 }
 var RATE_LIMITED_WRITE_STEP_MS = 5e3;
+var RELAY_AWAY_WRITE_WAIT_MS = 3e4;
+var RELAY_AWAY_STEP_MS = 2e3;
+var RELAY_AWAY_STEP_MAX_MS = 8e3;
+function gotNoAnswer(error2) {
+  return error2 instanceof Error && error2.name === "TypeError" && /fetch|network|load failed/i.test(error2.message);
+}
+function isTeamCommand(kind) {
+  return kind === 1852 || kind >= 9e3 && kind <= 9022;
+}
+function isBusyResult(result) {
+  return !result.ok && result.reason === RELAY_BUSY_MESSAGE;
+}
 var MERGE_WINDOW_LOST_MS = 1e3;
 var mergeable = (filter) => !("#h" in filter) && matcherOf(filter) !== null;
 function byFolder(filters) {
@@ -21270,6 +21282,52 @@ var Relay = class {
     }
     return done;
   }
+  /**
+   * A publish to a relay that is away — no answer at all ({@link gotNoAnswer}), or busy through the quiet retries —
+   * sent again after 2, 4, then 8 s, jittered, until the relay answers otherwise or {@link RELAY_AWAY_WRITE_WAIT_MS}
+   * (at most the app's {@link RelayOptions.writeWaitMs}) has passed since `madeAt` (LFB-17). On 10 Dec 2026 a
+   * document made in Leaf seven seconds into a relay restart failed at once, and the relay was healthy twelve seconds
+   * later. The same signed event goes again: a copy that did land comes back `duplicate:`, which is saved. Still away
+   * at the end, the caller gets what the last ask got: the network's error thrown, or the busy answer. Like the
+   * rate-limit wait, it holds the lane and tells {@link RelayOptions.onWriteWaiting}, so a person's change is not lost
+   * by leaving.
+   *
+   * Counted from when the write was made, not from its turn in the lane: several writes made on a device that is
+   * offline are each given up on about half a minute after they were made, not one half minute after another.
+   * why: https://github.com/estiva-app/estiva-docs/blob/main/decisions/a-busy-relay-says-it-is-busy.md
+   */
+  waitedOutAway(event, madeAt, first) {
+    const done = (async () => {
+      let last = first;
+      const giveUpAt = madeAt + Math.min(this.writeWaitMs, RELAY_AWAY_WRITE_WAIT_MS);
+      for (let step = 0; ; step++) {
+        const room = giveUpAt - Date.now();
+        if (room <= 0)
+          break;
+        const wait = Math.min(Math.min(RELAY_AWAY_STEP_MS * 2 ** step, RELAY_AWAY_STEP_MAX_MS) + Math.random() * 1e3, room);
+        await new Promise((resolve3) => setTimeout(resolve3, wait));
+        try {
+          last = { result: await this.publishOnce(event) };
+        } catch (error2) {
+          if (!gotNoAnswer(error2))
+            throw error2;
+          last = { error: error2 };
+          continue;
+        }
+        if (!isBusyResult(last.result))
+          return last.result;
+      }
+      if ("error" in last)
+        throw last.error;
+      return last.result;
+    })();
+    this.holdLane(done);
+    try {
+      this.onWriteWaiting?.(event, done);
+    } catch {
+    }
+    return done;
+  }
   busyRetryDelaysMs;
   onRefused;
   mergeReadsMs;
@@ -21313,9 +21371,10 @@ var Relay = class {
   lane;
   publish(event) {
     const lane = this.lane;
-    if (!lane)
+    if (!lane && !(this.writeWaitMs > 0 && isTeamCommand(event.kind)))
       return this.publishNow(event);
-    const run = lane.then(() => this.publishNow(event));
+    const madeAt = Date.now();
+    const run = lane ? lane.then(() => this.publishNow(event, madeAt)) : this.publishNow(event, madeAt);
     this.holdLane(run);
     return run;
   }
@@ -21329,8 +21388,17 @@ var Relay = class {
         this.lane = void 0;
     });
   }
-  async publishNow(event) {
-    const first = await this.publishOnce(event);
+  async publishNow(event, madeAt = Date.now()) {
+    let first;
+    try {
+      first = await this.publishOnce(event);
+    } catch (error2) {
+      if (this.writeWaitMs <= 0 || !gotNoAnswer(error2))
+        throw error2;
+      first = await this.waitedOutAway(event, madeAt, { error: error2 });
+    }
+    if (this.writeWaitMs > 0 && isBusyResult(first))
+      first = await this.waitedOutAway(event, madeAt, { result: first });
     const result = isRateLimitedRefusal(first) && this.writeWaitMs > 0 ? await this.waitedOut(event, first) : first;
     if (!result.ok && this.onRefused) {
       try {
