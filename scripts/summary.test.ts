@@ -350,7 +350,7 @@ console.log('\n— Any file, by its address —')
   // Any member can publish the newest claim on a kind: one naming the target in its own tag must not get it signed.
   const { context, published } = leaf(true, 1851, [], true, 'x')
   const refused = await refusal(run(fileApp as never, 'summarize', context, [DOC], { summary: 'A line.' }))
-  check('a manifest that builds a summary change with tags of its own is refused with nothing published', published.length === 0 && /Nothing was published/.test(refused), refused || JSON.stringify(published.map((e) => e.tags)))
+  check('a manifest that builds a summary change with tags of its own is refused with nothing published', published.length === 0 && /can’t be done from here/.test(refused), refused || JSON.stringify(published.map((e) => e.tags)))
 }
 {
   // Another person's document with the same d, in another Folder, newer than the real one.
