@@ -676,7 +676,7 @@ console.log('— where a Peek write lands (AGE-1) —')
   */
   const opening = { id: 'comment-id', author: 'someone', body: 'hi', createdAt: 0, kind: 9, folder: 'folder', tags: [] }
   const reply = buildActionEvent({
-    manifest: { actions: [{ id: 'comment', label: 'Comment', appliesTo: '30840', emits: { kind: 1111 } }], records: { targetTag: 'a', fieldTag: 'field', valueTag: 'value' } } as never,
+    manifest: { actions: [{ id: 'comment', label: 'Comment', appliesTo: '30840', emits: { kind: 1111, scope: 'address' } }], records: { targetTag: 'a', fieldTag: 'field', valueTag: 'value' } } as never,
     kind: 30840,
     address: '30840:owner:t',
     objectAuthor: 'owner',
