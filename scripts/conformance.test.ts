@@ -191,7 +191,7 @@ check(
   workspace.manifestFor(`30850:${STRANGER}:their-project`)?.manifest.records?.changeKind === 9851,
 )
 
-// A write signs only the kinds its command declares, whatever the manifest says.
+// A comment is a comment, whatever kind the manifest gives it.
 const published: SignedEvent[] = []
 const writer = {
   relay: { queryAll, publish: async (event: SignedEvent) => (published.push(event), { ok: true, eventId: event.id }) },
@@ -203,7 +203,7 @@ const refusal = await comment
   .then(() => '', (error: Error) => error.message)
 check(
   'a manifest that declares `comment` as another kind (a kind:9) gets the agent\'s refusal, and nothing is published',
-  published.length === 0 && /does not write/.test(refusal),
+  published.length === 0 && /can’t be done from here/.test(refusal),
   refusal.slice(0, 90) || `${published.length} published`,
 )
 

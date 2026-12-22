@@ -25436,8 +25436,8 @@ function reactionHorizon(targets, limit = REACTION_HORIZON) {
   for (const t of targets)
     if (!unique.has(t.id))
       unique.set(t.id, t.at);
-  const newestFirst3 = [...unique].sort((a, b) => b[1] - a[1] || (a[0] > b[0] ? -1 : a[0] < b[0] ? 1 : 0));
-  return { asked: newestFirst3.slice(0, limit).map(([id]) => id), omitted: Math.max(0, newestFirst3.length - limit) };
+  const newestFirst4 = [...unique].sort((a, b) => b[1] - a[1] || (a[0] > b[0] ? -1 : a[0] < b[0] ? 1 : 0));
+  return { asked: newestFirst4.slice(0, limit).map(([id]) => id), omitted: Math.max(0, newestFirst4.length - limit) };
 }
 function reactionEventsOf(events) {
   const out = [];
@@ -26152,6 +26152,124 @@ function archivedLine(archive, noun, options = {}) {
   return `Unarchive the ${word || "parent"}${where} to ${to}.`;
 }
 
+// node_modules/@estiva-app/interop/dist/actionForms.js
+var KIND_DELETION2 = 5;
+var KIND_MESSAGE2 = 9;
+var KIND_COMMENT2 = 1111;
+var KIND_FILE_CHANGE = 1851;
+var KIND_NAMED_FILE = 30852;
+var KIND_TEAM2 = 39e3;
+var CREATED_KINDS = FILE_KINDS.filter((kind) => kind !== KIND_NAMED_FILE);
+var PROPERTY_NAME = /^[A-Za-z][A-Za-z0-9._-]+$/;
+var PROTOCOL_TAGS = /* @__PURE__ */ new Set([
+  "actor",
+  "auth",
+  "based",
+  "block",
+  "broadcast",
+  "buzz-channel",
+  "company",
+  "content-format",
+  "delegate",
+  "delegation",
+  "embed",
+  "emoji",
+  "expiration",
+  "field",
+  "form",
+  "from",
+  "front",
+  "front-of",
+  "imeta",
+  "link-preview",
+  "member",
+  "message",
+  "of",
+  "part",
+  "prev",
+  "private",
+  "proxy",
+  "quote",
+  "relay",
+  "role",
+  "service",
+  "set",
+  "stage",
+  "ts",
+  "ttl",
+  "urgent",
+  "value",
+  "visibility",
+  "writers"
+]);
+var objectOf = (value) => typeof value === "object" && value !== null && !Array.isArray(value) ? value : void 0;
+function vocabularyIsReadable(name, vocabularies) {
+  if (name === void 0)
+    return true;
+  if (typeof name !== "string")
+    return false;
+  if (vocabularies !== void 0 && !objectOf(vocabularies))
+    return false;
+  const all = objectOf(vocabularies);
+  if (!all || !Object.hasOwn(all, name))
+    return !(name in {});
+  const options = all[name];
+  return Array.isArray(options) && options.every((one2) => typeof objectOf(one2)?.value === "string" && typeof objectOf(one2)?.label === "string");
+}
+var orderIsReadable = (records) => {
+  const order = objectOf(records)?.order;
+  return order === void 0 || Array.isArray(order) && order.every((one2) => typeof one2 === "string");
+};
+function writesFileChanges(records) {
+  if (records === void 0)
+    return true;
+  const rule = objectOf(records);
+  return !!rule && rule.changeKind === KIND_FILE_CHANGE && rule.targetTag === "a" && rule.fieldTag === "field" && rule.valueTag === "value" && orderIsReadable(records);
+}
+var isAppField = (field) => typeof field === "string" && field !== "" && field !== "form" && !field.includes(":");
+var personHasNoOptions = (input) => input.type !== "pubkey" || input.enum === void 0;
+function propertyIsReadable(name, declared, vocabularies) {
+  const spec = objectOf(declared);
+  return !!spec && PROPERTY_NAME.test(name) && (spec.target === "content" || !PROTOCOL_TAGS.has(name.toLowerCase())) && personHasNoOptions(spec) && vocabularyIsReadable(spec.enum, vocabularies);
+}
+var requiredIsReadable = (required2, properties) => required2 === void 0 || Array.isArray(required2) && required2.every((name) => typeof name === "string" && Object.hasOwn(properties, name));
+function startsAConversation(emits, properties, kind) {
+  const message = objectOf(properties.message);
+  return kind === KIND_TEAM2 && emits.kind === KIND_MESSAGE2 && emits.setTag === void 0 && emits.placement === void 0 && emits.listed === void 0 && Object.keys(properties).length === 1 && message?.target === "content" && message.enum === void 0 && message.type !== "pubkey";
+}
+function actionFormOf(declared, kind, context2) {
+  const action = objectOf(declared);
+  const emits = objectOf(action?.emits);
+  if (!action || !emits || typeof action.id !== "string" || typeof action.label !== "string")
+    return void 0;
+  if (action.description !== void 0 && typeof action.description !== "string")
+    return void 0;
+  const input = action.input === void 0 ? {} : objectOf(action.input);
+  if (!input)
+    return void 0;
+  const { records, vocabularies } = context2;
+  if (emits.kind === KIND_DELETION2 && FILE_KINDS.includes(kind))
+    return writesFileChanges(records) ? "deletion" : void 0;
+  if (input.type === "object" && input.properties) {
+    const properties = objectOf(input.properties);
+    if (!properties || !requiredIsReadable(input.required, properties))
+      return void 0;
+    if (startsAConversation(emits, properties, kind))
+      return "creation";
+    const made = CREATED_KINDS.includes(emits.kind) && (emits.setTag === void 0 || emits.setTag === "a") && Object.entries(properties).every(([name, spec]) => propertyIsReadable(name, spec, vocabularies));
+    return made ? "creation" : void 0;
+  }
+  if (!personHasNoOptions(input) || !vocabularyIsReadable(input.enum, vocabularies))
+    return void 0;
+  if (emits.field) {
+    return emits.kind === KIND_FILE_CHANGE && FILE_KINDS.includes(kind) && isAppField(emits.field) && writesFileChanges(records) ? "change" : void 0;
+  }
+  return emits.kind === KIND_COMMENT2 && emits.scope === "address" && input.enum === void 0 && input.type !== "pubkey" && orderIsReadable(records) ? "comment" : void 0;
+}
+function readableActions(actions) {
+  return Array.isArray(actions) ? actions.filter((one2) => typeof objectOf(one2)?.id === "string" && !!objectOf(objectOf(one2)?.emits)) : [];
+}
+
 // node_modules/@estiva-app/interop/dist/forms.js
 var FORM_FIELD = "form";
 var KIND_CHANGE2 = 1851;
@@ -26438,6 +26556,169 @@ function readMoveRefusal(events, index, reason) {
   return { why, nothingMoved, notMovedFrom };
 }
 
+// node_modules/@estiva-app/interop/dist/answerIndex.js
+function indexedBy(keysOf) {
+  const indexes = /* @__PURE__ */ new WeakMap();
+  return (events, key) => {
+    let byKey = indexes.get(events);
+    if (!byKey) {
+      indexes.set(events, byKey = /* @__PURE__ */ new Map());
+      for (const event of events) {
+        for (const value of new Set(keysOf(event))) {
+          const held = byKey.get(value);
+          if (held)
+            held.push(event);
+          else
+            byKey.set(value, [event]);
+        }
+      }
+    }
+    return byKey.get(key) ?? [];
+  };
+}
+var firstTag = (event, name) => event.tags.find((t) => t[0] === name)?.[1];
+var byTag = /* @__PURE__ */ new Map();
+function carrying(events, name, value) {
+  let index = byTag.get(name);
+  if (!index) {
+    index = indexedBy((event) => event.tags.flatMap((t) => t[0] === name && typeof t[1] === "string" ? [t[1]] : []));
+    byTag.set(name, index);
+  }
+  return index(events, value);
+}
+function versionsOf(events, at) {
+  return carrying(events, "d", at.identifier).filter((e) => e.kind === at.kind && e.pubkey === at.pubkey && firstTag(e, "d") === at.identifier);
+}
+function newestOf(events, at) {
+  return versionsOf(events, at).sort(byOrder).at(-1);
+}
+var byOwnOrTarget = indexedBy((event) => {
+  const d = firstTag(event, "d");
+  const target = firstTag(event, "a");
+  return [...d === void 0 ? [] : [`${event.kind}:${event.pubkey}:${d}`], ...target === void 0 ? [] : [target]];
+});
+function ofFile(events, address) {
+  return byOwnOrTarget(events, address);
+}
+function eachOnce(events) {
+  const seen = /* @__PURE__ */ new Set();
+  return events.filter((e) => !seen.has(e.id) && !!seen.add(e.id));
+}
+
+// node_modules/@estiva-app/interop/dist/newestPerValue.js
+var VALUES_PER_FILTER = 100;
+var keyOf3 = (ask) => `${ask.tag}\0${[...ask.kinds].sort((a, b) => a - b).join(",")}\0${ask.value}`;
+var groupOf = (ask) => `${ask.tag}\0${[...ask.kinds].sort((a, b) => a - b).join(",")}`;
+function newestFirst(a, b) {
+  return b.created_at - a.created_at || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+}
+var carries = (event, tag4, values2) => event.tags.some((t) => t[0] === tag4 && t[1] !== void 0 && values2.has(t[1]));
+async function newestPerValue(query, asks, perValue) {
+  const kept = /* @__PURE__ */ new Map();
+  const unique = /* @__PURE__ */ new Map();
+  for (const ask of asks)
+    if (!unique.has(keyOf3(ask)))
+      unique.set(keyOf3(ask), ask);
+  for (const key of unique.keys())
+    kept.set(key, /* @__PURE__ */ new Map());
+  let open2 = [...unique.values()].map((ask) => ({ ask }));
+  while (open2.length > 0) {
+    const groups = /* @__PURE__ */ new Map();
+    for (const o of open2) {
+      const g = `${groupOf(o.ask)}\0${o.until ?? ""}`;
+      groups.set(g, [...groups.get(g) ?? [], o]);
+    }
+    const sent = [];
+    for (const members2 of groups.values()) {
+      for (let start = 0; start < members2.length; start += VALUES_PER_FILTER) {
+        const chunk = members2.slice(start, start + VALUES_PER_FILTER);
+        const { tag: tag4, kinds } = chunk[0].ask;
+        const sinces = chunk.map((o) => o.ask.since);
+        const since = sinces.some((s) => s === void 0) ? void 0 : Math.min(...sinces);
+        const until = chunk[0].until;
+        sent.push({
+          filter: {
+            kinds: [...kinds],
+            [tag4]: chunk.map((o) => o.ask.value),
+            limit: RELAY_PAGE_CEILING,
+            ...since === void 0 ? {} : { since },
+            ...until === void 0 ? {} : { until }
+          },
+          open: chunk
+        });
+      }
+    }
+    const events = [];
+    for (let start = 0; start < sent.length; start += MAX_FILTERS_PER_QUERY) {
+      events.push(...await query(sent.slice(start, start + MAX_FILTERS_PER_QUERY).map((s) => s.filter)));
+    }
+    const next = [];
+    const stalled = [];
+    const keep = (o, tag4, events2) => {
+      const mine = kept.get(keyOf3(o.ask));
+      for (const e of events2) {
+        if (o.ask.since !== void 0 && e.created_at < o.ask.since)
+          continue;
+        if (!o.ask.kinds.includes(e.kind))
+          continue;
+        if (e.tags.some((t) => t[0] === tag4.slice(1) && t[1] === o.ask.value))
+          mine.set(e.id, e);
+      }
+    };
+    for (const { filter, open: members2 } of sent) {
+      const tag4 = Object.keys(filter).find((k) => k.startsWith("#"));
+      const values2 = new Set(filter[tag4]);
+      const page = events.filter((e) => filter.kinds.includes(e.kind) && carries(e, tag4.slice(1), values2) && (filter.since === void 0 || e.created_at >= filter.since) && (filter.until === void 0 || e.created_at <= filter.until)).sort(newestFirst).slice(0, filter.limit);
+      for (const o of members2)
+        keep(o, tag4, page);
+      if (page.length < filter.limit)
+        continue;
+      const until = page[page.length - 1].created_at;
+      if (until === filter.until) {
+        for (const o of members2)
+          if (kept.get(keyOf3(o.ask)).size < perValue)
+            stalled.push({ o, second: until });
+        continue;
+      }
+      for (const o of members2) {
+        if (kept.get(keyOf3(o.ask)).size >= perValue)
+          continue;
+        if (o.ask.since !== void 0 && until < o.ask.since)
+          continue;
+        next.push({ ask: o.ask, until });
+      }
+    }
+    if (stalled.length > 0) {
+      const alone = stalled.map(({ o, second }) => ({
+        kinds: [...o.ask.kinds],
+        [o.ask.tag]: [o.ask.value],
+        since: second,
+        until: second,
+        limit: RELAY_PAGE_CEILING
+      }));
+      const answered = [];
+      for (let start = 0; start < alone.length; start += MAX_FILTERS_PER_QUERY) {
+        answered.push(...await query(alone.slice(start, start + MAX_FILTERS_PER_QUERY)));
+      }
+      for (const { o, second } of stalled) {
+        keep(o, o.ask.tag, answered.filter((e) => e.created_at === second));
+        if (kept.get(keyOf3(o.ask)).size >= perValue)
+          continue;
+        if (o.ask.since !== void 0 && second - 1 < o.ask.since)
+          continue;
+        next.push({ ask: o.ask, until: second - 1 });
+      }
+    }
+    open2 = next;
+  }
+  const out = /* @__PURE__ */ new Map();
+  for (const mine of kept.values()) {
+    for (const e of [...mine.values()].sort(newestFirst).slice(0, perValue))
+      out.set(e.id, e);
+  }
+  return [...out.values()];
+}
+
 // node_modules/@estiva-app/interop/dist/projection.js
 function withTimes(query, times) {
   return Object.assign((filters) => query(filters), { times });
@@ -26474,13 +26755,13 @@ function pubkeysIn(object3) {
 var KIND_PROFILE = 0;
 var KIND_HANDLER_RECOMMENDATION = 31989;
 var KIND_HANDLER_INFORMATION = 31990;
-var KIND_COMMENT2 = 1111;
-var KIND_MESSAGE2 = 9;
-var KIND_DELETION2 = 5;
+var KIND_COMMENT3 = 1111;
+var KIND_MESSAGE3 = 9;
+var KIND_DELETION3 = 5;
 var LINK_TAG_NAMES = /* @__PURE__ */ new Set(["a", "o", "q", "part"]);
 function commentKindsOf(manifest) {
   const declared = manifest.actions?.find((action) => action.id === "comment");
-  const current = declared?.emits?.kind ?? KIND_COMMENT2;
+  const current = declared?.emits?.kind ?? KIND_COMMENT3;
   const superseded = declared?.emits?.alsoRead ?? [];
   return [.../* @__PURE__ */ new Set([current, ...superseded])];
 }
@@ -26536,19 +26817,20 @@ async function conversationsOf(files, query, cache, options = {}) {
   const conversations = {};
   for (const a of asked)
     conversations[a.ref] = [];
-  const filters = asked.flatMap((a) => {
+  const valueAsks = asked.flatMap((a) => {
+    const own2 = { tag: "#a", value: a.address, kinds: a.filter.kinds };
     if (!options.replies)
-      return [a.filter];
+      return [own2];
     const since = options.repliesSince?.(a.address);
     if (since === null)
-      return [a.filter];
-    return [a.filter, { kinds: [KIND_COMMENT2], "#A": [a.address], limit: CONVERSATION_LIMIT, ...since === void 0 ? {} : { since } }];
+      return [own2];
+    return [own2, { tag: "#A", value: a.address, kinds: [KIND_COMMENT3], ...since === void 0 ? {} : { since } }];
   });
   const commentedFile = (event) => event.tags.filter((t) => t[0] === "a" && t[1] && refOf2.has(t[1]) && isCommentOn(event, t[1], kindsOf.get(t[1]))).map((t) => refOf2.get(t[1])).find((found) => found !== void 0);
   const replies = [];
   const seen = /* @__PURE__ */ new Set();
-  for (let start = 0; start < filters.length; start += MAX_FILTERS_PER_QUERY) {
-    const events = await query(filters.slice(start, start + MAX_FILTERS_PER_QUERY));
+  {
+    const events = await newestPerValue(query, valueAsks, CONVERSATION_LIMIT);
     for (const event of events) {
       if (seen.has(event.id))
         continue;
@@ -26656,6 +26938,8 @@ function resolveActions(manifest, kind, folded) {
   for (const action of manifest.actions ?? []) {
     if (!applies(action))
       continue;
+    if (!actionFormOf(action, kind, manifest))
+      continue;
     const word = folded.word?.value?.trim().toLowerCase() ?? "";
     if (action === HIGHLIGHT_STATUS_ACTION && !HIGHLIGHT_STATUS_WORDS.has(word))
       continue;
@@ -26666,7 +26950,7 @@ function resolveActions(manifest, kind, folded) {
     const isChange = !!action.emits.field;
     const isComment = action.emits.scope === "address";
     const isCreation = isCreationAction(action);
-    const isDeletion = action.emits.kind === KIND_DELETION2;
+    const isDeletion = action.emits.kind === KIND_DELETION3;
     if (!isDeletion && !isChange && !isComment && !isCreation)
       continue;
     if (isDeletion) {
@@ -26753,12 +27037,11 @@ function folderOf(root) {
 function writeFolderOf(root) {
   return tagValue3(root, "h") ?? tagValue3(root, "buzz-channel");
 }
-var hasTagValue = (e, name, value) => e.tags.some((t) => t[0] === name && t[1] === value);
 function parseManifest(event) {
   try {
     const manifest = JSON.parse(event.content);
     if (manifest?.actions)
-      manifest.actions = manifest.actions.map(withKnownEffect);
+      manifest.actions = readableActions(manifest.actions).map(withKnownEffect);
     return manifest;
   } catch {
     return null;
@@ -26837,7 +27120,7 @@ var BARE_FILE_MANIFEST = {
           2026-10-02): NIP-22 and SPEC §6.4 already call it a comment, so there is
           no app whose word it would be.
         */
-    [String(KIND_COMMENT2)]: {
+    [String(KIND_COMMENT3)]: {
       widget: ["message", "card"],
       noun: "comment",
       slots: {
@@ -26853,7 +27136,7 @@ var BARE_FILE_MANIFEST = {
     
           why: https://github.com/estiva-app/estiva-docs/blob/main/decisions/a-chat-message-belongs-to-the-protocol.md
         */
-    [String(KIND_MESSAGE2)]: {
+    [String(KIND_MESSAGE3)]: {
       widget: ["message", "card"],
       noun: "message",
       slots: {
@@ -26886,7 +27169,7 @@ var BARE_FILE_MANIFEST = {
       description: "Say something about this file. The comment lands in the team the file lives in, and is what every reader of the file sees under it.",
       effect: "writes",
       appliesTo: [String(KIND_BARE_FILE)],
-      emits: { kind: KIND_COMMENT2, scope: "address" },
+      emits: { kind: KIND_COMMENT3, scope: "address" },
       input: { type: "string" }
     },
     {
@@ -26981,7 +27264,7 @@ var FOLDER_CREATOR = {
     about: "What every app may do in a team, whichever app made it.",
     projections: {
       [String(KIND_BARE_FILE)]: BARE_FILE_MANIFEST.projections[String(KIND_BARE_FILE)],
-      [String(KIND_MESSAGE2)]: BARE_FILE_MANIFEST.projections[String(KIND_MESSAGE2)]
+      [String(KIND_MESSAGE3)]: BARE_FILE_MANIFEST.projections[String(KIND_MESSAGE3)]
     },
     actions: [
       {
@@ -27011,7 +27294,7 @@ var FOLDER_CREATOR = {
         description: "Start a new conversation in this team, as a root message that people can then reply to. Use when something is worth its own thread rather than an answer inside an existing one \u2014 this cannot reply to a message. Everyone who can read the team reads it.",
         effect: "writes",
         appliesTo: String(KIND_CHANNEL_METADATA),
-        emits: { kind: KIND_MESSAGE2, toAddressOf: "self" },
+        emits: { kind: KIND_MESSAGE3, toAddressOf: "self" },
         input: {
           type: "object",
           properties: { message: { type: "string", target: "content" } },
@@ -27059,7 +27342,7 @@ function bareFileOpenedBy(opener2, template) {
     webTemplate: template
   };
 }
-var KIND_NAMED_FILE = 30852;
+var KIND_NAMED_FILE2 = 30852;
 var HIGHLIGHT_TYPE = "osnova.highlight";
 var HIGHLIGHT_MANIFEST_ADDRESS = "spec:6.1/osnova.highlight";
 var HIGHLIGHT_FIRST_VALUES = ["title", "word", "sources"];
@@ -27072,7 +27355,7 @@ var HIGHLIGHT_STATUS_ACTION = {
   label: "Status",
   description: "Accept a signal, turn it down, or set it back to waiting. Anyone who may write in its team may answer, the person named as its decider included.",
   effect: "writes",
-  appliesTo: [String(KIND_NAMED_FILE)],
+  appliesTo: [String(KIND_NAMED_FILE2)],
   emits: { kind: 1851, field: "status" },
   input: { type: "string", enum: "highlightAnswers" }
 };
@@ -27081,7 +27364,7 @@ var HIGHLIGHT_DECIDER_ACTION = {
   label: "Decided by",
   description: "Say who decided a Decision, by public key. That person becomes a member of it and hears its conversation, as an assignee does on an issue.",
   effect: "writes",
-  appliesTo: [String(KIND_NAMED_FILE)],
+  appliesTo: [String(KIND_NAMED_FILE2)],
   emits: { kind: 1851, field: "decider" },
   input: { type: "pubkey" }
 };
@@ -27092,7 +27375,7 @@ var HIGHLIGHT_MANIFEST = {
   about: "Something worth keeping from the work, shown by every app: what was decided, what happened, what was learned.",
   records: BARE_FILE_MANIFEST.records,
   projections: {
-    [String(KIND_NAMED_FILE)]: {
+    [String(KIND_NAMED_FILE2)]: {
       widget: "card",
       noun: "signal",
       slots: {
@@ -27112,8 +27395,8 @@ var HIGHLIGHT_MANIFEST = {
       label: "Comment",
       description: "Say something about this signal. The comment lands in the team the signal is filed in, and is what every reader of it sees under it.",
       effect: "writes",
-      appliesTo: [String(KIND_NAMED_FILE)],
-      emits: { kind: KIND_COMMENT2, scope: "address" },
+      appliesTo: [String(KIND_NAMED_FILE2)],
+      emits: { kind: KIND_COMMENT3, scope: "address" },
       input: { type: "string" }
     },
     HIGHLIGHT_STATUS_ACTION,
@@ -27155,7 +27438,7 @@ var ARTIFACT_MANIFEST = {
   about: "A page an AI made and saved to a team, kept with its own look.",
   records: BARE_FILE_MANIFEST.records,
   projections: {
-    [String(KIND_NAMED_FILE)]: {
+    [String(KIND_NAMED_FILE2)]: {
       widget: "card",
       noun: "artifact",
       slots: {
@@ -27183,7 +27466,7 @@ async function resolveClaimedType(type, pointer, query, cache) {
       return null;
     return {
       // The protocol's change rule, never the claimant's: claiming a type never redefines how it folds (SPEC §6.1).
-      manifest: { ...manifest, records: BARE_FILE_MANIFEST.records, projections: { ...manifest.projections, [String(KIND_NAMED_FILE)]: projection } },
+      manifest: { ...manifest, records: BARE_FILE_MANIFEST.records, projections: { ...manifest.projections, [String(KIND_NAMED_FILE2)]: projection } },
       address: `${event.kind}:${event.pubkey}:${tagValue3(event, "d") ?? ""}`,
       viaRecommendation,
       webTemplate: webTemplate(event, "naddr"),
@@ -27198,7 +27481,7 @@ async function resolveClaimedType(type, pointer, query, cache) {
     if (resolved)
       return resolved;
   }
-  for (const candidate of [...claims2].sort(newestFirst)) {
+  for (const candidate of [...claims2].sort(newestFirst2)) {
     const resolved = narrowed(candidate, false);
     if (resolved)
       return resolved;
@@ -27206,10 +27489,10 @@ async function resolveClaimedType(type, pointer, query, cache) {
   return null;
 }
 function isHighlight(root) {
-  return root?.kind === KIND_NAMED_FILE && tagValue3(root, "k") === HIGHLIGHT_TYPE;
+  return root?.kind === KIND_NAMED_FILE2 && tagValue3(root, "k") === HIGHLIGHT_TYPE;
 }
 function namedTypeOf(root) {
-  const type = root?.kind === KIND_NAMED_FILE ? tagValue3(root, "k") : void 0;
+  const type = root?.kind === KIND_NAMED_FILE2 ? tagValue3(root, "k") : void 0;
   return type && !/^\d+$/.test(type) ? type : void 0;
 }
 var typeKey = (type, pubkey) => JSON.stringify([type, pubkey]);
@@ -27223,11 +27506,11 @@ function highlightMeta(meta2, noun, root) {
   return [...decided, { label: "Written by", value: root.pubkey, isPubkey: true }];
 }
 async function withAbout(objects, query) {
-  const asked = objects.filter((o) => o?.kind === KIND_NAMED_FILE && !!o.slots.about?.value);
+  const asked = objects.filter((o) => o?.kind === KIND_NAMED_FILE2 && !!o.slots.about?.value);
   if (asked.length === 0)
     return;
   const ids = [...new Set(asked.map((o) => o.slots.about.value))];
-  const kinds = FILE_KINDS.filter((kind) => kind !== KIND_NAMED_FILE);
+  const kinds = FILE_KINDS.filter((kind) => kind !== KIND_NAMED_FILE2);
   const found = await query([{ kinds, "#d": ids, limit: ids.length }]).catch(() => []);
   const byId2 = new Map(found.map((e) => [tagValue3(e, "d") ?? "", `${e.kind}:${e.pubkey}:${tagValue3(e, "d") ?? ""}`]));
   for (const object3 of asked) {
@@ -27257,12 +27540,12 @@ async function handlerSweepOf(kind, limit, query, cache) {
 async function readAllManifests(query, cache) {
   return (await handlerSweepOf(KIND_HANDLER_INFORMATION, HANDLER_SWEEP_LIMIT, query, cache)).events;
 }
-var newestFirst = (a, b) => b.created_at - a.created_at || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+var newestFirst2 = (a, b) => b.created_at - a.created_at || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 async function claimsFor(kind, query, cache) {
   if (cache) {
     const all = await handlerSweepOf(KIND_HANDLER_INFORMATION, HANDLER_SWEEP_LIMIT, query, cache);
     if (all.complete) {
-      const claims2 = all.events.filter((e) => e.tags.some((t) => t[0] === "k" && t[1] === kind)).sort(newestFirst).slice(0, 20);
+      const claims2 = all.events.filter((e) => e.tags.some((t) => t[0] === "k" && t[1] === kind)).sort(newestFirst2).slice(0, 20);
       if (claims2.length > 0)
         return claims2;
       const asked = await throughCache(cache, `claims:${kind}`, async () => ({
@@ -27279,7 +27562,7 @@ async function recommendationFor(pointer, query, cache, kind = String(pointer.ki
   if (cache) {
     const all = await handlerSweepOf(KIND_HANDLER_RECOMMENDATION, RECOMMENDATION_SWEEP_LIMIT, query, cache);
     if (all.complete)
-      return all.events.filter((e) => e.pubkey === pointer.pubkey && tagValue3(e, "d") === kind).sort(newestFirst).slice(0, 1);
+      return all.events.filter((e) => e.pubkey === pointer.pubkey && tagValue3(e, "d") === kind).sort(newestFirst2).slice(0, 1);
   }
   return query([{ kinds: [KIND_HANDLER_RECOMMENDATION], authors: [pointer.pubkey], "#d": [kind], limit: 1 }]);
 }
@@ -27362,23 +27645,23 @@ function createProjectionCache(ttlMs = MANIFEST_TTL_MS) {
   };
 }
 function manifestKeyOf(pointer) {
-  return pointer.kind === KIND_BARE_FILE || pointer.kind === KIND_NAMED_FILE ? String(pointer.kind) : `${pointer.kind}:${pointer.pubkey}`;
+  return pointer.kind === KIND_BARE_FILE || pointer.kind === KIND_NAMED_FILE2 ? String(pointer.kind) : `${pointer.kind}:${pointer.pubkey}`;
 }
 async function resolveManifest(pointer, query, cache, namedType) {
-  if (pointer.kind === KIND_NAMED_FILE && namedType === ARTIFACT_TYPE2) {
+  if (pointer.kind === KIND_NAMED_FILE2 && namedType === ARTIFACT_TYPE2) {
     return artifactOpenedBy(await resolveAspectApp("document", query, cache, "naddr").catch(() => null));
   }
-  if (pointer.kind === KIND_NAMED_FILE && namedType && namedType !== HIGHLIGHT_TYPE) {
+  if (pointer.kind === KIND_NAMED_FILE2 && namedType && namedType !== HIGHLIGHT_TYPE) {
     return throughCache(cache, `type:${namedType}:${pointer.pubkey}`, () => resolveClaimedType(namedType, pointer, query, cache));
   }
-  if (pointer.kind === KIND_BARE_FILE || pointer.kind === KIND_COMMENT2 || pointer.kind === KIND_MESSAGE2) {
+  if (pointer.kind === KIND_BARE_FILE || pointer.kind === KIND_COMMENT3 || pointer.kind === KIND_MESSAGE3) {
     const opener2 = await resolveAspectApp("conversation", query, cache, pointer.kind === KIND_BARE_FILE ? "naddr" : "nevent");
     return opener2?.webTemplate ? bareFileOpenedBy(opener2.manifest, opener2.webTemplate) : bareFileManifest();
   }
   if (pointer.kind === KIND_CHANNEL_METADATA) {
     return folderManifest(await resolveAspectApp("conversation", query, cache, "naddr").catch(() => null));
   }
-  if (pointer.kind === KIND_NAMED_FILE) {
+  if (pointer.kind === KIND_NAMED_FILE2) {
     const opener2 = await resolveAspectApp("highlight", query, cache, "naddr").catch(() => null) ?? await resolveAspectApp("conversation", query, cache, "naddr").catch(() => null);
     return highlightOpenedBy(opener2);
   }
@@ -27430,7 +27713,7 @@ async function creatorsOn(kind, query, cache) {
       const manifest = parseManifest(candidate);
       if (!manifest)
         continue;
-      const makes = (manifest.actions ?? []).filter((action) => isCreationAction(action) && asArray(action.appliesTo).includes(String(kind)) && !!manifest.projections?.[String(action.emits.kind)] && !claimed.has(action.emits.kind));
+      const makes = (manifest.actions ?? []).filter((action) => isCreationAction(action) && asArray(action.appliesTo).includes(String(kind)) && actionFormOf(action, kind, manifest) === "creation" && !!manifest.projections?.[String(action.emits.kind)] && !claimed.has(action.emits.kind));
       if (makes.length === 0)
         continue;
       for (const action of makes)
@@ -27696,7 +27979,7 @@ function foldSaid(said, root, also) {
       held.stage = stage;
     fields[field] = held;
   }
-  if (root?.kind === KIND_NAMED_FILE) {
+  if (root?.kind === KIND_NAMED_FILE2) {
     const firstValues = isHighlight(root) ? HIGHLIGHT_FIRST_VALUES : NAMED_TYPE_FIRST_VALUES;
     for (const t of root.tags) {
       if (t[0] !== "set" || !firstValues.includes(t[1]) || typeof t[2] !== "string" || t[1] in fields)
@@ -27729,7 +28012,8 @@ function settingsOf(change2, rule) {
 function foldOf(events, address, manifest, root, forms) {
   const records = foldRuleOf(manifest);
   const targets = new Set(forms ?? [address]);
-  return foldChanges(manifest.records ? events.filter((e) => e.kind === records.changeKind && targets.has(tagValue3(e, records.targetTag) ?? "")) : [], records, root);
+  const about = targets.size === 1 ? carrying(events, records.targetTag, [...targets][0]) : events;
+  return foldChanges(manifest.records ? about.filter((e) => e.kind === records.changeKind && targets.has(tagValue3(e, records.targetTag) ?? "")) : [], records, root);
 }
 var ARCHIVE_RULE = {
   changeKind: 1851,
@@ -27757,7 +28041,7 @@ function archiveOf(changes, address, rule, root, folderAdmins) {
   const folders = targetFolders(root);
   let last;
   let archived;
-  for (const change2 of changes) {
+  for (const change2 of carrying(changes, rule.targetTag, address)) {
     if (change2.kind !== rule.changeKind || tagValue3(change2, rule.targetTag) !== address)
       continue;
     if (!inTargetFolder(change2, folders))
@@ -27798,7 +28082,7 @@ function truncate(text2, limit) {
     return text2;
   return `${text2.slice(0, limit).trimEnd()}\u2026`;
 }
-function firstTag(root, tag4) {
+function firstTag2(root, tag4) {
   if (!tag4)
     return void 0;
   for (const name of Array.isArray(tag4) ? tag4 : [tag4]) {
@@ -27817,7 +28101,7 @@ function rawSlotValue(spec, root, folded, isBody) {
         held.stage = change2.stage;
       return held;
     }
-    const seedTag = firstTag(root, spec.tag);
+    const seedTag = firstTag2(root, spec.tag);
     const rootStage = stageTagOf(root, spec.fold);
     if (seedTag !== void 0)
       return { value: seedTag, format: isBody ? contentFormatOf(root) : void 0, ...rootStage ? { stage: rootStage } : {} };
@@ -27829,10 +28113,10 @@ function rawSlotValue(spec, root, folded, isBody) {
     return { value: spec.default, format: isBody ? "marker" : void 0 };
   }
   if (spec.tag) {
-    const value = firstTag(root, spec.tag);
+    const value = firstTag2(root, spec.tag);
     if (value === void 0)
       return void 0;
-    const read = (Array.isArray(spec.tag) ? spec.tag : [spec.tag]).find((name) => firstTag(root, name) !== void 0);
+    const read = (Array.isArray(spec.tag) ? spec.tag : [spec.tag]).find((name) => firstTag2(root, name) !== void 0);
     const rootStage = read ? stageTagOf(root, read) : void 0;
     return { value, format: isBody ? contentFormatOf(root) : void 0, ...rootStage ? { stage: rootStage } : {} };
   }
@@ -28000,7 +28284,7 @@ function buildObject(args2) {
     object3.changes = args2.changes;
   return object3;
 }
-var KIND_FILE_CHANGE = 1851;
+var KIND_FILE_CHANGE2 = 1851;
 function actionsOfFile(manifest, projection, root, folded) {
   const held = {};
   for (const spec of Object.values(withDefaultSubtitle(projection.slots, root.kind)).flat()) {
@@ -28027,13 +28311,13 @@ async function resolveForeignObject(naddr, query, lookupPeople, depth = 0, cache
     creatorsOrNone(pointer.kind, query, cache),
     options.folderFiles && pointer.kind === KIND_CHANNEL_METADATA ? folderFilesOf(pointer.identifier, query, lookupPeople, cache) : void 0
   ]);
-  const converted = forms ? void 0 : formsOfOpened(plan.address, opened);
+  const converted = forms ? void 0 : formsOfOpened(plan.address, opened, formChangesOf(opened));
   if (converted) {
     const [kind, pubkey, ...d] = converted[0].split(":");
     const current = encodeNaddr({ kind: Number(kind), pubkey, identifier: d.join(":"), relays: pointer.relays ?? [] });
     return resolveForeignObject(current, query, lookupPeople, depth, cache, options, converted);
   }
-  const answered = [...read, ...opened];
+  const answered = eachOnce([...read, ...opened]);
   const followUp = childChangeFilters(plan, answered);
   const childChanges = followUp.length ? await readChildChanges(followUp, query) : [];
   const childOwners = await childOwnersOf(plan, answered, childChanges, query, cache);
@@ -28068,7 +28352,7 @@ function projectEvents(events, manifestFor, options = {}) {
     const one2 = sayOf(event, COMMON_RULE.targetTag, COMMON_RULE.fieldTag, COMMON_RULE.valueTag);
     if (one2.target !== void 0)
       about.push(one2);
-    const form = event.kind === KIND_FILE_CHANGE ? event.tags.find((t) => t[0] === "set" && t[1] === "form")?.[2] : void 0;
+    const form = event.kind === KIND_FILE_CHANGE2 ? event.tags.find((t) => t[0] === "set" && t[1] === "form")?.[2] : void 0;
     if (form) {
       named.add(form);
       if (one2.target)
@@ -28248,13 +28532,13 @@ async function resolveForeignRoots(references, query, cache, options = {}) {
   ]);
   const all = projectEvents(events, (pointer) => readingOf(pointer, byType, manifests));
   const projected = lists.length ? all.filter((object3) => !!object3.address && pointers.has(object3.address)) : all;
+  const pooled = [...answered, ...named];
   for (const { childFilter, resolved, address } of lists) {
     const parent = projected.find((object3) => object3.address === address);
     if (!parent)
       continue;
     const children = childrenFrom({
-      // The moves only find who moved in; each child folds from its list read alone.
-      events: [...answered, ...named],
+      events: pooled,
       childFilter,
       manifest: resolved.manifest,
       webTemplate: resolved.webTemplate,
@@ -28308,7 +28592,7 @@ function listReadFilters(pointers) {
   return filters;
 }
 function listedIn(events, pointer) {
-  return events.some((e) => e.kind === pointer.kind && e.pubkey === pointer.pubkey && tagValue3(e, "d") === pointer.identifier);
+  return versionsOf(events, pointer).length > 0;
 }
 async function readUnlisted(pointers, query, text2 = true) {
   const times = query.times;
@@ -28352,18 +28636,18 @@ function readingOf(pointer, byType, manifests) {
 async function namedTypeReadings(events, query, cache) {
   const typeOfFile = /* @__PURE__ */ new Map();
   for (const event of events) {
-    const type = event.kind === KIND_NAMED_FILE ? namedTypeOf(event) : void 0;
+    const type = event.kind === KIND_NAMED_FILE2 ? namedTypeOf(event) : void 0;
     if (type && type !== HIGHLIGHT_TYPE)
       typeOfFile.set(`${event.pubkey}:${tagValue3(event, "d") ?? ""}`, type);
   }
   const claimed = /* @__PURE__ */ new Map();
   await Promise.all([...new Set([...typeOfFile].map(([file, type]) => typeKey(type, file.split(":")[0])))].map(async (key) => {
     const [type, pubkey] = typeOfKey(key);
-    const resolved = await resolveManifest({ kind: KIND_NAMED_FILE, pubkey, identifier: "", relays: [] }, query, cache, type).catch(() => null);
+    const resolved = await resolveManifest({ kind: KIND_NAMED_FILE2, pubkey, identifier: "", relays: [] }, query, cache, type).catch(() => null);
     claimed.set(key, resolved);
   }));
   return (pointer) => {
-    const type = pointer.kind === KIND_NAMED_FILE ? typeOfFile.get(`${pointer.pubkey}:${pointer.identifier}`) : void 0;
+    const type = pointer.kind === KIND_NAMED_FILE2 ? typeOfFile.get(`${pointer.pubkey}:${pointer.identifier}`) : void 0;
     return type ? claimed.get(typeKey(type, pointer.pubkey)) ?? null : void 0;
   };
 }
@@ -28450,7 +28734,7 @@ async function walkArchivedAbove(starts, query, cache, listKinds = []) {
     const events = [...listed, ...plain, ...await readUnlisted(unanswered.map((address) => addressPointerOf(address)), query)];
     const read = /* @__PURE__ */ new Map();
     for (const [index, { key, address, pointer, manifest }] of ancestors.entries()) {
-      const root = events.filter((e) => e.kind === pointer.kind && e.pubkey === pointer.pubkey && tagValue3(e, "d") === pointer.identifier).sort(byOrder).at(-1);
+      const root = newestOf(events, pointer);
       if (!root)
         continue;
       const parent = manifest?.projections?.[String(pointer.kind)] ? parentRefOf(manifest, pointer.kind, root, foldOf(events, address, manifest, root)) : void 0;
@@ -28507,24 +28791,31 @@ function addressPointerOf(reference) {
 }
 var KIND_PROJECT_FILE = 30850;
 var FORM_KINDS_OF_FILES = FILE_KINDS.filter((kind) => kind !== KIND_PROJECT_FILE);
-function formsOfOpened(address, opened) {
+function formChangesOf(opened) {
+  const byId2 = /* @__PURE__ */ new Map();
+  for (const e of opened) {
+    const form = e.kind === 1851 ? e.tags.find((t) => t[0] === "set" && t[1] === "form")?.[2] : void 0;
+    const id = form === void 0 ? void 0 : fileIdOf(form);
+    if (form === void 0 || id === void 0)
+      continue;
+    byId2.set(id, [...byId2.get(id) ?? [], { form, left: tagValue3(e, "a") }]);
+  }
+  return byId2;
+}
+function formsOfOpened(address, opened, formChanges) {
   const id = FORM_KINDS_OF_FILES.includes(Number(address.split(":", 1)[0])) ? fileIdOf(address) : void 0;
   if (!id || !isFileId(id))
     return void 0;
   const named = /* @__PURE__ */ new Set();
-  for (const e of opened) {
-    const form = e.kind === 1851 ? e.tags.find((t) => t[0] === "set" && t[1] === "form")?.[2] : void 0;
-    if (form === void 0 || fileIdOf(form) !== id)
-      continue;
+  for (const { form, left } of formChanges.get(id) ?? []) {
     named.add(form);
-    const left = tagValue3(e, "a");
     if (left)
       named.add(left);
   }
   if (named.size === 0)
     return void 0;
   const roots = /* @__PURE__ */ new Map();
-  for (const e of opened) {
+  for (const e of carrying(opened, "d", id)) {
     const at = `${e.kind}:${e.pubkey}:${id}`;
     if (FORM_KINDS_OF_FILES.includes(e.kind) && tagValue3(e, "d") === id && named.has(at))
       roots.set(at, e);
@@ -28599,7 +28890,7 @@ async function openedEvents(plans, query, text2 = true) {
   return [...answered, ...await readUnlisted(unanswered.map(({ pointer }) => pointer), query, text2)];
 }
 function readsAsItsType(root, namedType) {
-  if (root.kind !== KIND_NAMED_FILE)
+  if (root.kind !== KIND_NAMED_FILE2)
     return true;
   const type = tagValue3(root, "k");
   return namedType ? type === namedType : type === HIGHLIGHT_TYPE;
@@ -28621,12 +28912,10 @@ function unreadType(address, naddr, pointer) {
     unreachable: true
   };
 }
-function assembleObject(plan, answered, childChanges = [], childOwners = /* @__PURE__ */ new Set(), archivedChildren = false) {
+function assembleObject(plan, events, childChanges = [], childOwners = /* @__PURE__ */ new Set(), archivedChildren = false) {
   const { naddr, pointer, address, resolved, projection, commentKinds, childFilter, openUrl } = plan;
   const { manifest, viaRecommendation } = resolved;
-  const seen = /* @__PURE__ */ new Set();
-  const events = answered.filter((e) => !seen.has(e.id) && !!seen.add(e.id));
-  const root = events.find((e) => e.kind === pointer.kind && e.pubkey === pointer.pubkey && tagValue3(e, "d") === pointer.identifier);
+  const root = versionsOf(events, pointer)[0];
   if (!root) {
     return {
       object: {
@@ -28655,7 +28944,12 @@ function assembleObject(plan, answered, childChanges = [], childOwners = /* @__P
   if (!readsAsItsType(root, plan.resolved.namedType))
     return { object: { ...unreadType(address, naddr, pointer), openUrl }, otherType: true, namedType: namedTypeOf(root) };
   const folded = foldOf(events, address, manifest, root, plan.forms);
-  const comments = events.filter((e) => commentKinds.includes(e.kind) && isCommentOn(e, plan.forms ?? address, commentKinds)).sort(byOrder).map((e) => ({ id: e.id, author: e.pubkey, body: e.content, createdAt: e.created_at }));
+  const forms = plan.forms ?? [address];
+  const id = fileIdOf(forms[0]);
+  const comments = eachOnce([
+    ...forms.flatMap((form) => [...carrying(events, "A", form), ...carrying(events, "a", form)]),
+    ...id === void 0 ? [] : carrying(events, "O", id)
+  ]).filter((e) => commentKinds.includes(e.kind) && isCommentOn(e, plan.forms ?? address, commentKinds)).sort(byOrder).map((e) => ({ id: e.id, author: e.pubkey, body: e.content, createdAt: e.created_at }));
   const object3 = buildObject({
     root,
     pointer,
@@ -28803,7 +29097,7 @@ function movedInAddressesOf(events, childFilter, records) {
   if (!childFilter.movedIn || !records)
     return [];
   const prefix = `${childFilter.kind}:`;
-  const targets = events.filter((e) => e.kind === records.changeKind && hasTagValue(e, MOVED_TO_TAG, childFilter.parent)).map((e) => tagValue3(e, records.targetTag)).filter((address) => !!address && address.startsWith(prefix));
+  const targets = carrying(events, MOVED_TO_TAG, childFilter.parent).filter((e) => e.kind === records.changeKind).map((e) => tagValue3(e, records.targetTag)).filter((address) => !!address && address.startsWith(prefix));
   return [...new Set(targets)];
 }
 function childrenFrom(args2) {
@@ -28821,7 +29115,7 @@ function childrenFrom(args2) {
   const createdAddresses = new Set(created.map(childAddressOf));
   const movedIn = new Set(movedInAddressesOf(events, childFilter, manifest.records).filter((a) => !createdAddresses.has(a)));
   const movedInRoots = /* @__PURE__ */ new Map();
-  for (const event of childChanges) {
+  for (const event of movedIn.size === 0 ? [] : childChanges) {
     const address = event.kind === childFilter.kind ? childAddressOf(event) : void 0;
     if (!address || !movedIn.has(address))
       continue;
@@ -28831,7 +29125,8 @@ function childrenFrom(args2) {
   }
   const drawn = [...created, ...[...movedInRoots.values()].sort(byOrder)].flatMap((event) => {
     const address = childAddressOf(event);
-    if (childrenListed && !childChanges.some((e) => e.kind === childFilter.kind && childAddressOf(e) === address))
+    const listed = carrying(childChanges, "d", tagValue3(event, "d") ?? "");
+    if (childrenListed && !listed.some((e) => e.kind === childFilter.kind && childAddressOf(e) === address))
       return [];
     const folded = address ? foldOf(childChanges, address, manifest, event) : {};
     if (movedBy && folded[movedBy] && folded[movedBy].value !== childFilter.parent)
@@ -28867,7 +29162,7 @@ async function childOwnersOf(plan, answered, childChanges, query, cache) {
   const movedIn = new Set(movedInAddressesOf(answered, childFilter, resolved.manifest.records));
   const authors = /* @__PURE__ */ new Set([
     ...childRootsOf(answered, childFilter).map((e) => e.pubkey),
-    ...childChanges.filter((e) => e.kind === childFilter.kind && movedIn.has(childAddressOf(e) ?? "")).map((e) => e.pubkey)
+    ...(movedIn.size === 0 ? [] : childChanges).filter((e) => e.kind === childFilter.kind && movedIn.has(childAddressOf(e) ?? "")).map((e) => e.pubkey)
   ]);
   const owners = await Promise.all([...authors].map(async (pubkey) => {
     const owner = await resolveManifest({ kind: childFilter.kind, pubkey, identifier: "", relays: [] }, query, cache).catch(() => null);
@@ -28876,7 +29171,7 @@ async function childOwnersOf(plan, answered, childChanges, query, cache) {
   return new Set(owners.flat());
 }
 function childRootsOf(events, childFilter) {
-  return events.filter((e) => e.kind === childFilter.kind && hasTagValue(e, childFilter.via, childFilter.parent)).sort(byOrder);
+  return carrying(events, childFilter.via, childFilter.parent).filter((e) => e.kind === childFilter.kind).sort(byOrder);
 }
 function childAddressOf(event) {
   const identifier = tagValue3(event, "d");
@@ -28887,7 +29182,7 @@ function childChangeFilters(plan, answered) {
   const records = resolved.manifest.records;
   if (!childFilter || !records && !plan.childrenOpened)
     return [];
-  if (!answered.some((e) => e.kind === pointer.kind && e.pubkey === pointer.pubkey && tagValue3(e, "d") === pointer.identifier)) {
+  if (versionsOf(answered, pointer).length === 0) {
     return [];
   }
   const created = childRootsOf(answered, childFilter).flatMap((e) => childAddressOf(e) ?? []);
@@ -29147,15 +29442,15 @@ function personKeyProblem(label, value) {
 }
 function buildActionEvent(args2) {
   const declared = args2.manifest.actions?.find((a) => a.id === args2.actionId);
-  if (declared && marksDeleted(declared, args2))
+  if (!declared || !actionFormOf(declared, args2.kind, args2.manifest) || marksDeleted(declared, args2))
     return buildOneActionEvent(args2);
-  if (declared?.emits.listed === true && (declared.emits.kind === KIND_DELETION2 || isCreationAction(declared))) {
+  if (declared.emits.listed === true && (declared.emits.kind === KIND_DELETION3 || isCreationAction(declared))) {
     return `"${declared.label}" is followed by a team command, so it is built with buildActionEvents.`;
   }
   return buildOneActionEvent(args2);
 }
 function marksDeleted(declared, args2) {
-  return declared.emits.kind === KIND_DELETION2 && FILE_KINDS.includes(args2.kind);
+  return declared.emits.kind === KIND_DELETION3 && FILE_KINDS.includes(args2.kind);
 }
 function isCreationAction(declared) {
   return declared.input?.type === "object" && !!declared.input.properties;
@@ -29167,7 +29462,7 @@ function buildActionEvents(args2) {
   const declared = args2.manifest.actions.find((a) => a.id === args2.actionId);
   if (declared.emits.listed !== true || marksDeleted(declared, args2))
     return [first];
-  if (declared.emits.kind === KIND_DELETION2) {
+  if (declared.emits.kind === KIND_DELETION3) {
     if (!args2.listedIn)
       return `"${declared.label}" unlists what it deletes, and needs the teams that list it.`;
     const folders = [...new Map(args2.listedIn.map((listing) => [listing.id, listing])).values()];
@@ -29199,6 +29494,8 @@ function buildOneActionEvent(args2) {
   if (!appliesTo3.includes(String(kind))) {
     return `"${declared.label}" does not apply to a kind ${kind}.`;
   }
+  if (!actionFormOf(declared, kind, manifest))
+    return `"${declared.label}" can\u2019t be done from here.`;
   if (marksDeleted(declared, args2)) {
     if (replyTo)
       return `"${declared.label}" is not a comment, so it cannot reply to one.`;
@@ -29206,9 +29503,7 @@ function buildOneActionEvent(args2) {
       return `"${declared.label}" follows the file's last delete or restore, or its first record: pass its prev.`;
     if (!records)
       return "That app does not say how its records are written.";
-    if (records.changeKind !== KIND_FILE_CHANGE)
-      return `"${declared.label}" is written as a kind ${KIND_FILE_CHANGE} change, which that app does not say it writes.`;
-    const asChange = { ...declared, emits: { kind: KIND_FILE_CHANGE, field: DELETED_FIELD }, input: { type: "string" } };
+    const asChange = { ...declared, emits: { kind: KIND_FILE_CHANGE2, field: DELETED_FIELD }, input: { type: "string" } };
     return buildOneActionEvent({
       ...args2,
       value: "true",
@@ -29216,16 +29511,16 @@ function buildOneActionEvent(args2) {
     });
   }
   const isCreation = isCreationAction(declared);
-  if (replyTo && (isCreation || declared.emits.kind === KIND_DELETION2 || declared.emits.field)) {
+  if (replyTo && (isCreation || declared.emits.kind === KIND_DELETION3 || declared.emits.field)) {
     return `"${declared.label}" is not a comment, so it cannot reply to one.`;
   }
-  if (args2.contentFormat !== void 0 && !isCreation && (!declared.emits.field || declared.emits.kind === KIND_DELETION2)) {
+  if (args2.contentFormat !== void 0 && !isCreation && (!declared.emits.field || declared.emits.kind === KIND_DELETION3)) {
     return `"${declared.label}" takes no prose value, so it takes no content format.`;
   }
-  if (args2.note !== void 0 && (isCreation || !declared.emits.field || declared.emits.kind === KIND_DELETION2)) {
+  if (args2.note !== void 0 && (isCreation || !declared.emits.field || declared.emits.kind === KIND_DELETION3)) {
     return `"${declared.label}" is not a change, so it takes no note.`;
   }
-  if (args2.prev !== void 0 && (isCreation || !declared.emits.field || declared.emits.kind === KIND_DELETION2)) {
+  if (args2.prev !== void 0 && (isCreation || !declared.emits.field || declared.emits.kind === KIND_DELETION3)) {
     return `"${declared.label}" is not a change, so it follows no change.`;
   }
   if (args2.prev !== void 0 && !EVENT_ID3.test(args2.prev)) {
@@ -29237,11 +29532,11 @@ function buildOneActionEvent(args2) {
   if (typeof value !== "string") {
     return `"${declared.label}" takes a single value, not a form.`;
   }
-  if (declared.emits.kind === KIND_DELETION2) {
+  if (declared.emits.kind === KIND_DELETION3) {
     return {
       pubkey: args2.pubkey,
       created_at: Math.floor(args2.createdAtMs / 1e3),
-      kind: KIND_DELETION2,
+      kind: KIND_DELETION3,
       tags: [
         ["a", address],
         ["k", String(kind)]
@@ -29303,7 +29598,7 @@ function buildOneActionEvent(args2) {
         // Only a `kind:1111` has a place (§13.6): a Ship `kind:9` parent's `block` means nothing.
         // conversation's `placeOf` filter, inline so interop's conversation floor stays where it is.
         // One of each, the first, as readers read it: a stranger's extra tags are not copied under the replier's key.
-        ...replyTo.kind === KIND_COMMENT2 ? ["block", "quote"].map((name) => replyTo.place?.find((t) => t[0] === name)).filter((t) => !!t).map((t) => [...t]) : []
+        ...replyTo.kind === KIND_COMMENT3 ? ["block", "quote"].map((name) => replyTo.place?.find((t) => t[0] === name)).filter((t) => !!t).map((t) => [...t]) : []
       ] : [
         ["a", address],
         ["k", String(kind)],
@@ -29708,7 +30003,7 @@ async function resolveFolderContents(folder, query, lookupPeople, cache, options
   ) : options.listedOnly ? { addresses: [], placed: /* @__PURE__ */ new Map() } : await addressesByContainment(folder, query, cache);
   const { kinds } = options;
   const listable = everyAddress;
-  const listsHighlights = !!kinds?.includes(KIND_NAMED_FILE);
+  const listsHighlights = !!kinds?.includes(KIND_NAMED_FILE2);
   const addresses = kinds ? listable.filter((address) => kinds.includes(addressPointerOf(address)?.kind ?? NaN)) : listable;
   if (addresses.length === 0) {
     const changes = channelAddress ? await readArchiveChanges([channelAddress], query) : [];
@@ -29780,7 +30075,7 @@ async function resolveFolderContents(folder, query, lookupPeople, cache, options
     }))
   ].map(async (key) => {
     const [type, pubkey] = typeOfKey(key);
-    claimedTypes.set(key, await resolveManifest({ kind: KIND_NAMED_FILE, pubkey, identifier: "", relays: [] }, query, cache, type));
+    claimedTypes.set(key, await resolveManifest({ kind: KIND_NAMED_FILE2, pubkey, identifier: "", relays: [] }, query, cache, type));
   }));
   const nestedRows = /* @__PURE__ */ new Map();
   for (const { address, pointer } of pointers) {
@@ -29801,9 +30096,9 @@ async function resolveFolderContents(folder, query, lookupPeople, cache, options
   const parentByAddress = /* @__PURE__ */ new Map();
   const manifestByAddress = /* @__PURE__ */ new Map();
   for (const { address, pointer } of pointers) {
-    const root = events.find((e) => e.kind === pointer.kind && e.pubkey === pointer.pubkey && tagValue3(e, "d") === pointer.identifier);
+    const root = versionsOf(events, pointer)[0];
     const type = namedTypeOf(root);
-    const resolved = pointer.kind !== KIND_NAMED_FILE ? manifests.get(manifestKeyOf(pointer)) : type === HIGHLIGHT_TYPE ? listsHighlights ? manifests.get(manifestKeyOf(pointer)) : void 0 : type ? claimedTypes.get(typeKey(type, pointer.pubkey)) ?? void 0 : void 0;
+    const resolved = pointer.kind !== KIND_NAMED_FILE2 ? manifests.get(manifestKeyOf(pointer)) : type === HIGHLIGHT_TYPE ? listsHighlights ? manifests.get(manifestKeyOf(pointer)) : void 0 : type ? claimedTypes.get(typeKey(type, pointer.pubkey)) ?? void 0 : void 0;
     if (!resolved)
       continue;
     const projection = resolved.manifest.projections?.[String(pointer.kind)];
@@ -29812,7 +30107,7 @@ async function resolveFolderContents(folder, query, lookupPeople, cache, options
     if (!root)
       continue;
     const records = foldRuleOf(resolved.manifest);
-    const folded = foldChanges(events.filter((e) => e.kind === records.changeKind && hasTagValue(e, records.targetTag, address)), records, root);
+    const folded = foldChanges(carrying(events, records.targetTag, address).filter((e) => e.kind === records.changeKind), records, root);
     if (byFields(pointer.kind)) {
       folded.description = { value: "", by: root.pubkey, at: root.created_at, format: "marker", id: "" };
     }
@@ -30047,34 +30342,13 @@ function listReadOf(filter) {
 }
 function fileOf(read, d, answer2) {
   const address = `${read.kind}:${read.author}:${d}`;
-  return answer2.filter((event) => {
+  return ofFile(answer2, address).filter((event) => {
     if (event.kind === read.kind && event.pubkey === read.author)
       return event.tags.find((tag4) => tag4[0] === "d")?.[1] === d;
     return event.tags.find((tag4) => tag4[0] === "a")?.[1] === address;
   });
 }
 var WHOLE_READ_TAGS = /* @__PURE__ */ new Set(["a", "e"]);
-var indexes = /* @__PURE__ */ new WeakMap();
-function naming(events, tag4, value) {
-  let byTag = indexes.get(events);
-  if (!byTag)
-    indexes.set(events, byTag = /* @__PURE__ */ new Map());
-  let byValue = byTag.get(tag4);
-  if (!byValue) {
-    byTag.set(tag4, byValue = /* @__PURE__ */ new Map());
-    for (const event of events) {
-      for (const [name, held] of event.tags) {
-        if (name !== tag4)
-          continue;
-        const list = byValue.get(held) ?? [];
-        if (!list.includes(event))
-          list.push(event);
-        byValue.set(held, list);
-      }
-    }
-  }
-  return byValue.get(value) ?? [];
-}
 function completeWhole(shape, answer2, paged) {
   const held = answer2.filter((event) => shape.kinds.includes(event.kind));
   return paged || held.length < Math.min(shape.limit, RELAY_PAGE_CEILING) ? held : null;
@@ -30196,7 +30470,7 @@ function createLoadQuery(query, options = {}) {
       for (const value of new Set(shape.values)) {
         const entry2 = known.get(`${shape.kind}:${shape.tag}:${value}`);
         if (answers2(read, shape.limit)) {
-          const events = waitedLater(read.events.then((all) => all && naming(all, shape.tag, value)));
+          const events = waitedLater(read.events.then((all) => all && [...carrying(all, shape.tag, value)]));
           joinedByTag.push({ shape, value, entry: events });
         } else if (answers2(entry2, shape.limit))
           joinedByTag.push({ shape, value, entry: entry2.events });
@@ -30775,7 +31049,7 @@ function placesForMove(entries, file, afterFile, where) {
 var KIND_CHANGE5 = 1851;
 var KIND_TOPIC = 30840;
 var KIND_FOLDER = 39e3;
-var KIND_COMMENT3 = 1111;
+var KIND_COMMENT4 = 1111;
 var RESOLVE_BATCH = 100;
 var LISTED_FILE_KINDS = [30840, 30842, 30850, 30851];
 var ADDRESS4 = /^(\d+):([0-9a-f]{64}):(.+)$/;
@@ -31014,10 +31288,10 @@ function conversationKey(topic, root) {
 function personInFilesFilters(person, files) {
   return [
     { kinds: [KIND_CHANGE5], "#a": files, "#p": [person] },
-    { kinds: [KIND_COMMENT3], "#A": files, authors: [person] },
-    { kinds: [KIND_COMMENT3], "#a": files, authors: [person] },
-    { kinds: [KIND_COMMENT3], "#A": files, "#p": [person] },
-    { kinds: [KIND_COMMENT3], "#a": files, "#p": [person] }
+    { kinds: [KIND_COMMENT4], "#A": files, authors: [person] },
+    { kinds: [KIND_COMMENT4], "#a": files, authors: [person] },
+    { kinds: [KIND_COMMENT4], "#A": files, "#p": [person] },
+    { kinds: [KIND_COMMENT4], "#a": files, "#p": [person] }
   ];
 }
 function answers(event, filter) {
@@ -31056,10 +31330,10 @@ function nextPages(open2, events) {
   });
 }
 function answeredBy(events, filter) {
-  const page = events.filter((event) => answers(event, filter)).sort(newestFirst2);
+  const page = events.filter((event) => answers(event, filter)).sort(newestFirst3);
   return typeof filter.limit === "number" ? page.slice(0, filter.limit) : page;
 }
-function newestFirst2(a, b) {
+function newestFirst3(a, b) {
   return b.created_at - a.created_at || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 }
 async function readTopics(query, me, options = {}) {
@@ -31081,11 +31355,11 @@ async function readTopics(query, me, options = {}) {
   const byTopic = eventsByTopic(part);
   const mentionedIn = /* @__PURE__ */ new Set();
   for (const [file, events] of byTopic)
-    if (events.some((e) => e.kind === KIND_COMMENT3 && membership.mentioned.has(e.id)))
+    if (events.some((e) => e.kind === KIND_COMMENT4 && membership.mentioned.has(e.id)))
       mentionedIn.add(file);
   const inConversations = /* @__PURE__ */ new Map();
   for (const e of part) {
-    if (e.kind !== KIND_COMMENT3 || e.pubkey !== me && !mentions(e, me))
+    if (e.kind !== KIND_COMMENT4 || e.pubkey !== me && !mentions(e, me))
       continue;
     for (const file of candidateFilesOf(e)) {
       const key = conversationKey(file, rootOf(e));
@@ -31410,7 +31684,7 @@ async function writeMilestoneChange(args2) {
 var KIND_SUGGESTION = 1853;
 var KIND_CHANGE7 = 1851;
 var KIND_ASSERTION2 = 9101;
-var KIND_DELETION3 = 5;
+var KIND_DELETION4 = 5;
 var FORM_FIELD2 = "form";
 var LISTS2 = "lists:";
 var listedIn3 = (sets) => sets.filter((s) => s.field.startsWith(LISTS2) && s.field.length > LISTS2.length).map((s) => s.field.slice(LISTS2.length));
@@ -31553,7 +31827,7 @@ function fieldsSetIn(change2) {
 function suggestionState(suggestion, context2) {
   const { events } = context2;
   const mayAnswer = (e) => context2.mayAnswer?.(e.pubkey) ?? true;
-  const undone = new Set(events.filter((e) => e.kind === KIND_DELETION3).flatMap((e) => tagsNamed(e, "e").map((t) => `${e.pubkey}:${t[1]}`)));
+  const undone = new Set(events.filter((e) => e.kind === KIND_DELETION4).flatMap((e) => tagsNamed(e, "e").map((t) => `${e.pubkey}:${t[1]}`)));
   const undoneAdds = listedBy(suggestion) !== void 0 ? undoneChanges(events) : /* @__PURE__ */ new Set();
   const marked = (marker) => events.filter((e) => e.kind === KIND_CHANGE7 && tagValue5(e, "O") === suggestion.file.id && tagValue5(e, "h") === suggestion.file.team && mayAnswer(e) && !undoneAdds.has(`${e.pubkey}:${e.id}`) && e.tags.some((t) => t[0] === "e" && t[1] === suggestion.id && t[3] === marker));
   const stated = (action) => events.filter((e) => e.kind === KIND_ASSERTION2 && // Only a no is undone so (§6.16); a withdrawal is a statement, never a deletion.
@@ -32089,7 +32363,7 @@ function writtenOpenerOf(url, opens, origin, declared) {
 // node_modules/@estiva-app/interop/dist/fileLink.js
 var KIND_HANDLER_INFORMATION2 = 31990;
 var KIND_BARE_FILE2 = 30840;
-var KIND_NAMED_FILE2 = 30852;
+var KIND_NAMED_FILE3 = 30852;
 var WORD = /^[a-z][a-z0-9-]*$/;
 var RESERVED_WORDS = ["o", "app"];
 var ADDRESS6 = /^(\d+):([0-9a-f]{64}):([^]*)$/;
@@ -32100,7 +32374,7 @@ function fileLinkWordsOf(manifests) {
   const origins = [...new Set(patterns.map((p) => originOf(p.pattern)).filter((o) => o !== null))];
   const byKind2 = {};
   for (const kind of FILE_KINDS) {
-    if (kind === KIND_NAMED_FILE2)
+    if (kind === KIND_NAMED_FILE3)
       continue;
     const owner = published3.find((m) => kind === KIND_BARE_FILE2 ? opensConversations(m) : claims(m, kind));
     const word = owner && ownersWord(owner, kind);
@@ -32235,9 +32509,9 @@ async function fileLinkOf(context2, address, title, fallback, where) {
 }
 function originsByShape(manifests) {
   const origins = /* @__PURE__ */ new Map();
-  const newestFirst3 = [...manifests].sort((a, b) => b.created_at - a.created_at || (a.id ?? "").localeCompare(b.id ?? ""));
+  const newestFirst4 = [...manifests].sort((a, b) => b.created_at - a.created_at || (a.id ?? "").localeCompare(b.id ?? ""));
   const owns = (manifest, kind) => kind === KIND_BARE_FILE ? contentOf(manifest)?.aspect === "conversation" && manifest.tags.some((t) => t[0] === "web" && t[2] === "naddr") : manifest.tags.some((t) => t[0] === "k" && t[1] === String(kind)) && contentOf(manifest)?.projections?.[String(kind)] !== void 0;
-  for (const manifest of newestFirst3) {
+  for (const manifest of newestFirst4) {
     for (const { pattern, kind } of urlPatternsOf(manifest)) {
       const origin = originOf2(pattern);
       if (kind === void 0 || !origin || !owns(manifest, kind)) continue;
@@ -33043,7 +33317,7 @@ async function mentionedKeys(value, workspace) {
   const lookup = workspace.lookup ?? nip05Lookup;
   const keys = /* @__PURE__ */ new Map();
   for (const name of names2) {
-    const key = await keyOf3(name, domain, lookup);
+    const key = await keyOf4(name, domain, lookup);
     if (!keys.has(key)) keys.set(key, name);
   }
   const members2 = await workspace.members();
@@ -33053,7 +33327,7 @@ async function mentionedKeys(value, workspace) {
   if (outsider) throw new BadRequest(`${outsider[1]} is not a member of this workspace. Nothing was published.`);
   return [...keys.keys()];
 }
-async function keyOf3(name, domain, lookup) {
+async function keyOf4(name, domain, lookup) {
   if (HEX_KEY.test(name)) return name.toLowerCase();
   if (/^(nostr:)?npub1/i.test(name)) {
     try {
@@ -34133,7 +34407,7 @@ var markCommand = {
 var KIND_HIGHLIGHT3 = 30852;
 var KIND_SUGGESTION2 = 1853;
 var KIND_CHANGE8 = 1851;
-var KIND_COMMENT4 = 1111;
+var KIND_COMMENT5 = 1111;
 var KIND_ASSERTION4 = 9101;
 var PROJECT_TYPE3 = "osnova.project";
 function openProjects(projects) {
@@ -34215,7 +34489,7 @@ function findSignalsCommand(load) {
       const ds = marked.map((m) => m.address.split(":")[2]);
       const query = relayQuery(context2);
       const [touches, lists, answers2] = await Promise.all([
-        marked.length ? query([{ kinds: [KIND_CHANGE8], "#a": marked.map((m) => m.address) }, { kinds: [KIND_COMMENT4], "#A": marked.map((m) => m.address) }]) : [],
+        marked.length ? query([{ kinds: [KIND_CHANGE8], "#a": marked.map((m) => m.address) }, { kinds: [KIND_COMMENT5], "#A": marked.map((m) => m.address) }]) : [],
         ds.length ? query([{ kinds: [KIND_CHANGE8], "#o": ds }]) : [],
         answersAbout(context2, open2)
       ]);
@@ -43252,7 +43526,7 @@ function planArtifactSaveFromHtml(html, prior = {}, options = {}) {
 }
 
 // lib/agent/apps/artifact.ts
-var KIND_NAMED_FILE3 = 30852;
+var KIND_NAMED_FILE4 = 30852;
 var KIND_FOLDER_COMMAND2 = 1852;
 var HIGHLIGHT2 = "osnova.highlight";
 async function htmlOf(args2) {
@@ -43277,7 +43551,7 @@ function teamOf(folders, reference) {
 }
 async function readArtifact(context2, address) {
   const pointer = pointerOf(address);
-  if (pointer.kind !== KIND_NAMED_FILE3) throw new BadRequest(`${address} is not an Artifact (a kind:30852). Nothing was published.`);
+  if (pointer.kind !== KIND_NAMED_FILE4) throw new BadRequest(`${address} is not an Artifact (a kind:30852). Nothing was published.`);
   const query = relayQuery(context2);
   const [opened, team] = await Promise.all([openFile(query, { kind: pointer.kind, pubkey: pointer.pubkey, d: pointer.identifier }, { text: true }), folderOfFile(context2, address)]);
   if (!opened || !team) throw new BadRequest(`Nothing readable at ${address}: no such Artifact, or one in a team this key cannot read.`);
@@ -43286,10 +43560,10 @@ async function readArtifact(context2, address) {
   if (field && field.format !== HTML_FORMAT) throw new BadRequest(`${address} holds text that is not a page (${field.format ?? "marker text"}). Nothing was published.`);
   const inTeam = (e) => tag3(e, "h") === team;
   const [highlights, comments] = await Promise.all([
-    query([{ kinds: [KIND_NAMED_FILE3], "#k": [HIGHLIGHT2], "#o": [pointer.identifier], "#h": [team] }]).then((all) => all.filter(inTeam)),
+    query([{ kinds: [KIND_NAMED_FILE4], "#k": [HIGHLIGHT2], "#o": [pointer.identifier], "#h": [team] }]).then((all) => all.filter(inTeam)),
     query([{ kinds: [KIND_COMMENT], "#A": [address], "#h": [team] }]).then((all) => all.filter(inTeam))
   ]);
-  const sourceChanges = highlights.length ? await query([{ kinds: [KIND_CHANGE], "#a": highlights.map((h) => `${KIND_NAMED_FILE3}:${h.pubkey}:${tag3(h, "d")}`) }]) : [];
+  const sourceChanges = highlights.length ? await query([{ kinds: [KIND_CHANGE], "#a": highlights.map((h) => `${KIND_NAMED_FILE4}:${h.pubkey}:${tag3(h, "d")}`) }]) : [];
   return {
     address,
     d: pointer.identifier,
@@ -43308,7 +43582,7 @@ async function readArtifact(context2, address) {
 var tag3 = (event, name) => event.tags.find((t) => t[0] === name)?.[1];
 var withoutHints = (html) => html.replace(/\s+data-(?:signal|comment)\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "");
 function priorSignal(root, changes) {
-  const address = `${KIND_NAMED_FILE3}:${root.pubkey}:${tag3(root, "d")}`;
+  const address = `${KIND_NAMED_FILE4}:${root.pubkey}:${tag3(root, "d")}`;
   const first = (field) => root.tags.find((t) => t[0] === "set" && t[1] === field)?.[2];
   const sources = [first("sources"), ...changes.filter((c) => tag3(c, "a") === address && tag3(c, "field") === "sources").map((c) => tag3(c, "value"))];
   const blocks = /* @__PURE__ */ new Set();
@@ -43369,12 +43643,12 @@ function passageComment(stored, text2, place, at) {
     content: text2,
     tags: [
       ["A", stored.address],
-      ["K", String(KIND_NAMED_FILE3)],
+      ["K", String(KIND_NAMED_FILE4)],
       ["P", stored.maker],
       ["O", stored.d],
       ["K", ARTIFACT_TYPE],
       ["a", stored.address],
-      ["k", String(KIND_NAMED_FILE3)],
+      ["k", String(KIND_NAMED_FILE4)],
       ["o", stored.d],
       ["k", ARTIFACT_TYPE],
       ["p", stored.maker],
@@ -43393,7 +43667,7 @@ async function tellFor(context2, maker) {
 }
 var saveArtifactCommand = {
   name: "save-artifact",
-  signs: [KIND_NAMED_FILE3, KIND_FOLDER_COMMAND2, KIND_CHANGE, KIND_COMMENT],
+  signs: [KIND_NAMED_FILE4, KIND_FOLDER_COMMAND2, KIND_CHANGE, KIND_COMMENT],
   summary: "save an HTML page to a Leaf team as an Artifact, or a new version of one: scripts and outside pictures go, marks become signals",
   usage: 'save-artifact (--folder <team name|id> | --to <30852:pubkey:d> --version <pin from `file artifact`>) --html <path|-> [--title "..."] [--summary "..."] [--why "..."]',
   async run(context2, args2) {
@@ -43426,7 +43700,7 @@ async function saveNew(context2, team, html, given, now) {
   if (!title) throw new BadRequest("The page has no <title> or <h1>: give it one with --title. Nothing was published.");
   const summary = given.summary?.trim();
   const d = randomUUID2();
-  const address = `${KIND_NAMED_FILE3}:${me}:${d}`;
+  const address = `${KIND_NAMED_FILE4}:${me}:${d}`;
   const stored = { address, d, maker: me, team: team.id };
   const [root] = await signAll(context2, [artifactRootEvent({ d, team: team.id, title, ...summary ? { summary } : {} }, now)]);
   const [add, change2] = await signAll(context2, [
@@ -44333,7 +44607,7 @@ function milestoneBeside(move, id, issueFields, rootId) {
 
 // lib/agent/apps/journal.ts
 var KIND_HIGHLIGHT4 = 30852;
-var KIND_COMMENT5 = 1111;
+var KIND_COMMENT6 = 1111;
 var TYPE = "osnova.highlight";
 var WORDS2 = ["decision", "update", "todo"];
 var WORD_LABELS = { decision: "Decision", update: "Update", todo: "To-do" };
@@ -44440,10 +44714,10 @@ var journalCommand = {
     let answeredBy3;
     if (answerId !== void 0) {
       if (!/^[0-9a-f]{64}$/i.test(answerId)) throw new BadRequest("--answer takes the comment's id, as `show` prints it. Nothing was recorded.");
-      const [comment2] = await relayQuery(context2)([{ kinds: [KIND_COMMENT5], ids: [answerId] }]);
+      const [comment2] = await relayQuery(context2)([{ kinds: [KIND_COMMENT6], ids: [answerId] }]);
       const on = comment2?.tags.filter((t) => t[0] === "A").map((t) => t[1]) ?? [];
       const project = workspace.issues.find((issue2) => issue2.addr === about.addr)?.projectAddr;
-      if (!comment2 || comment2.kind !== KIND_COMMENT5 || !on.some((addr2) => addr2 === about.addr || addr2 === project)) {
+      if (!comment2 || comment2.kind !== KIND_COMMENT6 || !on.some((addr2) => addr2 === about.addr || addr2 === project)) {
         throw new BadRequest(`--answer ${answerId.slice(0, 8)}\u2026 is no comment in ${about.label}'s conversation or its project's. Nothing was recorded.`);
       }
       const owner = context2.owner?.();
