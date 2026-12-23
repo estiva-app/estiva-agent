@@ -32918,7 +32918,13 @@ async function actOnFile(context2, file, pick2, value, signs, replyTo, shape, co
   const type = pointer.kind === KIND_NAMED_FILE2 ? root?.tags.find((t) => t[0] === "k")?.[1] : void 0;
   const resolved = await resolveActingManifest(pointer, void 0, query, void 0, type);
   if (!resolved) throw new BadRequest(`No app claims ${file.title}'s kind, so there is no declared way to change it.`);
-  const actionId = pick2(resolved.manifest, { kind: pointer.kind, namedType: type });
+  let { manifest } = resolved;
+  let actionId = pick2(manifest, { kind: pointer.kind, namedType: type });
+  const key = pointer.kind === KIND_NAMED_FILE2 ? type : String(pointer.kind);
+  if (!actionId && signs === KIND.COMMENT && key && FILE_KINDS.includes(pointer.kind)) {
+    manifest = { ...manifest, actions: [{ id: "comment", label: "Comment", appliesTo: [key], emits: { kind: KIND.COMMENT, scope: "address" }, input: { type: "string" } }] };
+    actionId = "comment";
+  }
   if (!actionId && resolved.unclaimed) throw new BadRequest(`No app here opens ${file.title}, so it can be read and commented on, not changed. Nothing was published.`);
   if (!actionId) throw new BadRequest(`${file.title}'s manifest declares no action for that. Nothing was published.`);
   if (!root) throw new BadRequest(`Nothing readable at ${file.address}: no such file, or one in a team this key cannot read. Nothing was published.`);
@@ -32927,7 +32933,7 @@ async function actOnFile(context2, file, pick2, value, signs, replyTo, shape, co
   const linkTags = actionId === "comment" ? await commentLinkTags(context2, value, { file: file.address, parent: replyTo?.id }) : void 0;
   const build = (input) => {
     const built2 = buildActionEvent({
-      manifest: resolved.manifest,
+      manifest,
       kind: pointer.kind,
       ...type ? { type } : {},
       address: file.address,

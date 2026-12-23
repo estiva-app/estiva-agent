@@ -31,7 +31,7 @@ import {
   type ResolvedManifest,
   type WriteChangeResult,
 } from '@estiva-app/interop'
-import { addrToNaddr, imetaTag, KIND, RELAY_BUSY_MESSAGE, type Imeta } from '@estiva-app/protocol'
+import { addrToNaddr, FILE_KINDS, imetaTag, KIND, RELAY_BUSY_MESSAGE, type Imeta } from '@estiva-app/protocol'
 import { BadRequest, type AgentContext } from './cli'
 import { commentLinkTags } from './links'
 
@@ -156,7 +156,15 @@ export async function actOnFile(
   const type = pointer.kind === KIND_NAMED_FILE ? root?.tags.find((t) => t[0] === 'k')?.[1] : undefined
   const resolved = await resolveActingManifest(pointer, undefined, query, undefined, type)
   if (!resolved) throw new BadRequest(`No app claims ${file.title}'s kind, so there is no declared way to change it.`)
-  const actionId = pick(resolved.manifest, { kind: pointer.kind, namedType: type })
+  let { manifest } = resolved
+  let actionId = pick(manifest, { kind: pointer.kind, namedType: type })
+  const key = pointer.kind === KIND_NAMED_FILE ? type : String(pointer.kind)
+  if (!actionId && signs === KIND.COMMENT && key && FILE_KINDS.includes(pointer.kind)) {
+    // Its app declares no comment for it. A comment is every file's (§6.4) and needs no manifest, so the protocol's own is written.
+    // why: https://github.com/estiva-app/estiva-docs/blob/main/decisions/a-comment-is-the-same-object-in-every-app.md
+    manifest = { ...manifest, actions: [{ id: 'comment', label: 'Comment', appliesTo: [key], emits: { kind: KIND.COMMENT, scope: 'address' }, input: { type: 'string' } }] }
+    actionId = 'comment'
+  }
   if (!actionId && resolved.unclaimed) throw new BadRequest(`No app here opens ${file.title}, so it can be read and commented on, not changed. Nothing was published.`)
   if (!actionId) throw new BadRequest(`${file.title}'s manifest declares no action for that. Nothing was published.`)
   // An empty answer is a file that does not exist or one this key cannot read; the relay does not say which.
@@ -168,7 +176,7 @@ export async function actOnFile(
   /** The event for this value, checked: built by the manifest, the kind this command signs, the tags the caller means. */
   const build = (input: { value: string; prev?: string; createdAtMs: number }) => {
     const built = buildActionEvent({
-      manifest: resolved.manifest,
+      manifest,
       kind: pointer.kind,
       ...(type ? { type } : {}),
       address: file.address,

@@ -254,13 +254,26 @@ const fixture = () => {
   const sent = published.at(-1)
   check(
     'a file of a type an added app opens takes the change that app declares for the type, saying which type it is',
-    published.length === before + 1 && sent?.kind === 1851 && sent.tags.some((t) => t[0] === 'K' && t[1] === 'acme.customer') && sent.tags.some((t) => t[1] === 'summary'),
+    published.length === before + 1 && sent?.kind === 1851 && sent.tags.some((t) => t[0] === 'K' && t[1] === 'acme.customer') && sent.tags.some((t) => t[0] === 'field' && t[1] === 'summary') && sent.tags.some((t) => t[0] === 'value' && t[1] === 'Buys every spring') && sent.tags.some((t) => t[0] === 'a' && t[1] === customer),
     said || JSON.stringify(sent?.tags),
   )
   const refused = await refusal(run('summarize', context, [deal], { summary: 'Signed in May' }))
   check('…and another type of the same app does not take it', published.length === before + 1 && /declares no action for that/.test(refused), refused)
+  const asked = await refusal(run('comment', context, [deal], { body: 'Signed?' }))
+  const onDeal = published.at(-1)
+  check(
+    '…but it takes a comment, though its app declares none for it',
+    published.length === before + 2 && onDeal?.kind === 1111 && onDeal.content === 'Signed?' && onDeal.tags.some((t) => t[0] === 'A' && t[1] === deal) && onDeal.tags.some((t) => t[0] === 'h' && t[1] === FOLDER),
+    asked || JSON.stringify(onDeal?.tags),
+  )
   const noted = await refusal(run('comment', context, [signal], { body: 'Agreed' }))
-  check('a signal can be commented on', published.length === before + 2 && published.at(-1)?.kind === 1111, noted)
+  const comment = published.at(-1)
+  const names = (tag: string, value: string) => !!comment?.tags.some((t) => t[0] === tag && t[1] === value)
+  check(
+    'a signal can be commented on, in its own team',
+    published.length === before + 3 && comment?.kind === 1111 && comment.content === 'Agreed' && comment.pubkey === SELF && names('A', signal) && names('h', FOLDER),
+    noted || JSON.stringify(comment?.tags),
+  )
 }
 {
   // Somebody else publishing the same id: the link names neither file, as `links` reads it.
