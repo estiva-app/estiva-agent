@@ -15,6 +15,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { RELAY_BUSY_MESSAGE, RelayBusyError, type SignedEvent } from '@estiva-app/protocol'
 import { failureLine, type AgentContext } from '../lib/agent/cli'
+import { fileApp } from '../lib/agent/apps/file'
 import { shipApp } from '../lib/agent/apps/ship'
 import { loadWorkspace } from '../lib/agent/apps/ship-workspace'
 import { withAddedApps } from './added-apps'
@@ -74,6 +75,19 @@ console.log('— A read the relay stays busy for —')
   check('ship show prints the busy sentence as a failure', said === `Failed: ${RELAY_BUSY_MESSAGE}`, said)
 }
 
+{
+  // Only the read of the apps' manifests meets the busy relay: a pasted link is not "no app's link", it is not known yet.
+  const { context } = relay({})
+  const ask = context.relay.queryAll.bind(context.relay)
+  ;(context.relay as { queryAll: unknown }).queryAll = async (filters: { kinds?: number[] }[]) => {
+    if (filters.some((f) => f.kinds?.includes(31990))) throw new RelayBusyError(503)
+    return ask(filters as never)
+  }
+  const show = fileApp.commands.find((command) => command.name === 'show')!
+  const link = `https://ship.estiva.app/issue/a-link-${issue.addr.split(':')[2]}`
+  const said = await printed(show.run(context, { positional: [link], flags: {} } as never))
+  check('file show, given a link, prints the busy sentence, never that no app has it', said === `Failed: ${RELAY_BUSY_MESSAGE}`, said)
+}
 console.log('\n— A write the relay stays busy for —')
 {
   const comment = await printed(run('comment', relay({ writes: true }).context, [issue.addr], { body: 'Still on it.' }))

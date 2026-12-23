@@ -197,6 +197,16 @@ const fixture = () => {
   check('…but not by a link on a host no app declares', elsewhere.includes('not a link to a file'), elsewhere)
 }
 {
+  // PRO-25: the workspace removed Leaf. Its manifest is still stored, and its links open nothing (SPEC §2.1).
+  const { context } = fixture()
+  const ask = context.relay.queryAll.bind(context.relay)
+  ;(context.relay as { queryAll: unknown }).queryAll = async (filters: never) =>
+    (await ask(filters)).map((e) => (e.kind === 13534 ? { ...e, tags: e.tags.filter((t) => t[1] !== leafManifest.pubkey) } : e))
+  const d = created!.address.split(':')[2]
+  const removed = await refusal(run('show', context, [`https://leaf.estiva.app/document/shaping-the-agent-${d}`], {}))
+  check('…nor by the link of an app the workspace removed, though its manifest is still stored', removed.includes('not a link to a file'), removed)
+}
+{
   // Somebody else publishing the same id: the link names neither file, as `links` reads it.
   const { context, events } = fixture()
   const d = created!.address.split(':')[2]
