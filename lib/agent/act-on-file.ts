@@ -20,6 +20,7 @@ import {
   openFile,
   writeChange,
   resolveForeignObject,
+  resolveActingManifest,
   resolveManifest,
   withTimes,
   type Archive,
@@ -147,9 +148,11 @@ export async function actOnFile(
 ): Promise<{ ok: boolean; reason?: string; eventId?: string; written?: WriteChangeResult }> {
   const query = relayQuery(context)
   const pointer = pointerOf(file.address)
-  const resolved = await resolveManifest(pointer, query)
+  // The file's own app's manifest; for a file no app here opens, the plain one, whose only action is the comment (fb6e45f8).
+  const resolved = await resolveActingManifest(pointer, undefined, query)
   if (!resolved) throw new BadRequest(`No app claims ${file.title}'s kind, so there is no declared way to change it.`)
   const actionId = pick(resolved.manifest, pointer.kind)
+  if (!actionId && resolved.unclaimed) throw new BadRequest(`No app here opens ${file.title}, so it can be read and commented on, not changed. Nothing was published.`)
   if (!actionId) throw new BadRequest(`${file.title}'s manifest declares no action for that. Nothing was published.`)
   const [root] = await query([{ kinds: [pointer.kind], authors: [pointer.pubkey], '#d': [pointer.identifier], limit: 1 }])
   // An empty answer is a file that does not exist or one this key cannot read; the relay does not say which.

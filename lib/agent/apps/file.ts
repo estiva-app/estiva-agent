@@ -505,6 +505,8 @@ export const fileApp: AgentApp = {
         const folder = channel ? { name: channel.tags.find((tag) => tag[0] === 'name')?.[1] } : undefined
         return {
           title: file.slots.title?.value ?? address,
+          // A file no app the workspace added opens (fb6e45f8): what it is, and that nothing here opens or changes it.
+          ...(file.unclaimed ? { type: file.noun, note: 'No app here opens this file. It can be read and commented on, not changed.' } : {}),
           summary: file.slots.subtitle?.value,
           folder: folder?.name ?? folderId,
           // `file create --folder` takes it, where two Folders can share a name.
