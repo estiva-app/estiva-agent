@@ -159,8 +159,9 @@ export async function actOnFile(
   let { manifest } = resolved
   let actionId = pick(manifest, { kind: pointer.kind, namedType: type })
   const key = pointer.kind === KIND_NAMED_FILE ? type : String(pointer.kind)
-  if (!actionId && signs === KIND.COMMENT && key && FILE_KINDS.includes(pointer.kind)) {
-    // Its app declares no comment for it. A comment is every file's (§6.4) and needs no manifest, so the protocol's own is written.
+  if (signs === KIND.COMMENT && key && FILE_KINDS.includes(pointer.kind)) {
+    // A comment is every file's (§6.4) and needs no manifest: the protocol's own is written, whether the file's app declares
+    // none (an Artifact) or one by another `id`, which interop would build without the `p` of the people it names.
     // why: https://github.com/estiva-app/estiva-docs/blob/main/decisions/a-comment-is-the-same-object-in-every-app.md
     manifest = { ...manifest, actions: [{ id: 'comment', label: 'Comment', appliesTo: [key], emits: { kind: KIND.COMMENT, scope: 'address' }, input: { type: 'string' } }] }
     actionId = 'comment'

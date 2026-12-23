@@ -32921,7 +32921,7 @@ async function actOnFile(context2, file, pick2, value, signs, replyTo, shape, co
   let { manifest } = resolved;
   let actionId = pick2(manifest, { kind: pointer.kind, namedType: type });
   const key = pointer.kind === KIND_NAMED_FILE2 ? type : String(pointer.kind);
-  if (!actionId && signs === KIND.COMMENT && key && FILE_KINDS.includes(pointer.kind)) {
+  if (signs === KIND.COMMENT && key && FILE_KINDS.includes(pointer.kind)) {
     manifest = { ...manifest, actions: [{ id: "comment", label: "Comment", appliesTo: [key], emits: { kind: KIND.COMMENT, scope: "address" }, input: { type: "string" } }] };
     actionId = "comment";
   }

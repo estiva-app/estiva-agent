@@ -240,11 +240,11 @@ const fixture = () => {
     name: 'CRM',
     records: { changeKind: 1851, targetTag: 'a', fieldTag: 'field', valueTag: 'value', order: ['ts', 'created_at', 'id'] },
     projections: { 'acme.customer': { widget: 'card', noun: 'customer', slots: { title: { fold: 'title' } } }, 'acme.deal': { widget: 'card', noun: 'deal', slots: { title: { fold: 'title' } } } },
-    actions: [say('comment', 'acme.customer', { kind: 1111, scope: 'address' }), say('summarize-customer', 'acme.customer', { kind: 1851, field: 'summary' })],
+    actions: [say('remark', 'acme.customer', { kind: 1111, scope: 'address' }), say('summarize-customer', 'acme.customer', { kind: 1851, field: 'summary' })],
   }
   const app = '9'.repeat(64)
   events.push(event(31990, [['d', 'crm'], ['k', 'acme.customer'], ['k', 'acme.deal']], JSON.stringify(crm), app))
-  const [customer, deal, signal] = ['acme.customer', 'acme.deal', 'osnova.highlight'].map((type, n) => {
+  const [customer, deal, signal, artifact] = ['acme.customer', 'acme.deal', 'osnova.highlight', 'osnova.artifact'].map((type, n) => {
     const d = `6b1e0c2b-9a41-4c0e-8d7f-3b2a1c0d9e8${n}`
     events.push(event(30852, [['d', d], ['k', type], ['h', FOLDER], ['set', 'title', 'Northwind']]))
     return `30852:${SELF}:${d}`
@@ -273,6 +273,14 @@ const fixture = () => {
     'a signal can be commented on, in its own team',
     published.length === before + 3 && comment?.kind === 1111 && comment.content === 'Agreed' && comment.pubkey === SELF && names('A', signal) && names('h', FOLDER),
     noted || JSON.stringify(comment?.tags),
+  )
+  const shown = await refusal(run('comment', context, [artifact], { body: 'Nice' }))
+  check('…and so can an Artifact', published.length === before + 4 && published.at(-1)?.kind === 1111 && !!published.at(-1)?.tags.some((t) => t[0] === 'A' && t[1] === artifact), shown)
+  const told = await refusal(run('comment', context, [customer], { body: `nostr:${encodeNpub(QA2)} have a look`, mention: encodeNpub(QA2) }))
+  check(
+    'a person named in a comment is told, whatever the app calls its own comment action',
+    published.length === before + 5 && published.at(-1)?.kind === 1111 && !!published.at(-1)?.tags.some((t) => t[0] === 'p' && t[1] === QA2),
+    told || JSON.stringify(published.at(-1)?.tags),
   )
 }
 {
