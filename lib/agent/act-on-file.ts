@@ -17,10 +17,13 @@ import {
   createLoadQuery,
   folderOf,
   KIND_CHANNEL_METADATA,
+  KIND_NAMED_FILE,
   openFile,
   writeChange,
   resolveForeignObject,
+  resolveActingManifest,
   resolveManifest,
+  resolveReading,
   withTimes,
   type Archive,
   type ProjectionCache,
@@ -147,11 +150,16 @@ export async function actOnFile(
 ): Promise<{ ok: boolean; reason?: string; eventId?: string; written?: WriteChangeResult }> {
   const query = relayQuery(context)
   const pointer = pointerOf(file.address)
-  const resolved = await resolveManifest(pointer, query)
+  const [root] = await query([{ kinds: [pointer.kind], authors: [pointer.pubkey], '#d': [pointer.identifier], limit: 1 }])
+  // The file's own app's manifest; for a file no app here opens, the plain one, whose only action is the comment
+  // (fb6e45f8). A `30852` says its type in its `k`, and only by that type can a type nobody opens be told.
+  const type = pointer.kind === KIND_NAMED_FILE ? root?.tags.find((t) => t[0] === 'k')?.[1] : undefined
+  const byType = type ? await resolveReading(pointer, query, undefined, type) : null
+  const resolved = byType?.unclaimed ? byType : await resolveActingManifest(pointer, undefined, query)
   if (!resolved) throw new BadRequest(`No app claims ${file.title}'s kind, so there is no declared way to change it.`)
   const actionId = pick(resolved.manifest, pointer.kind)
+  if (!actionId && resolved.unclaimed) throw new BadRequest(`No app here opens ${file.title}, so it can be read and commented on, not changed. Nothing was published.`)
   if (!actionId) throw new BadRequest(`${file.title}'s manifest declares no action for that. Nothing was published.`)
-  const [root] = await query([{ kinds: [pointer.kind], authors: [pointer.pubkey], '#d': [pointer.identifier], limit: 1 }])
   // An empty answer is a file that does not exist or one this key cannot read; the relay does not say which.
   if (!root) throw new BadRequest(`Nothing readable at ${file.address}: no such file, or one in a team this key cannot read. Nothing was published.`)
   const folder = folderOf(root)

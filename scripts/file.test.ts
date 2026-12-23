@@ -198,13 +198,39 @@ const fixture = () => {
 }
 {
   // PRO-25: the workspace removed Leaf. Its manifest is still stored, and its links open nothing (SPEC §2.1).
-  const { context } = fixture()
+  const { context, published } = fixture()
   const ask = context.relay.queryAll.bind(context.relay)
   ;(context.relay as { queryAll: unknown }).queryAll = async (filters: never) =>
     (await ask(filters)).map((e) => (e.kind === 13534 ? { ...e, tags: e.tags.filter((t) => t[1] !== leafManifest.pubkey) } : e))
   const d = created!.address.split(':')[2]
   const removed = await refusal(run('show', context, [`https://leaf.estiva.app/document/shaping-the-agent-${d}`], {}))
   check('…nor by the link of an app the workspace removed, though its manifest is still stored', removed.includes('not a link to a file'), removed)
+  // Its address still opens it, plainly (fb6e45f8): the file stays when its app goes.
+  const before = published.length
+  const plain = await run('show', context, [created!.address], {}).catch((error: Error) => ({ error: error.message }) as Record<string, any>)
+  check(
+    'a removed app’s file still shows by its address: its title, its type, and that no app here opens it',
+    plain.title === 'Shaping: the agent in Leaf' && plain.type === 'document' && /^No app here opens this file/.test(plain.note ?? ''),
+    plain.error ?? JSON.stringify([plain.title, plain.type, plain.note]),
+  )
+  const unsummed = await refusal(run('summarize', context, [created!.address], { summary: 'New words' }))
+  check('…no field of it can be changed: nothing is published', published.length === before && /No app here opens/.test(unsummed), unsummed || `${published.length - before} published`)
+  const said = await refusal(run('comment', context, [created!.address], { body: 'Still here?' }))
+  check('…and it can be commented on', published.length === before + 1 && published.at(-1)?.kind === 1111, said || `${published.length - before} published`)
+}
+{
+  // A type no app ever described (fb6e45f8): only its `k` says so, for every named type is one kind.
+  const { context, published, events } = fixture()
+  const d = '5a1e0c2b-9a41-4c0e-8d7f-3b2a1c0d9e8f'
+  events.push(event(30852, [['d', d], ['k', 'acme.invoice'], ['h', FOLDER], ['set', 'title', 'Invoice 42']]))
+  const invoice = `30852:${SELF}:${d}`
+  const before = published.length
+  const shown = await run('show', context, [invoice], {}).catch((error: Error) => ({ error: error.message }) as Record<string, any>)
+  check('a file of a type no app describes shows its title and type', shown.title === 'Invoice 42' && shown.type === 'invoice', shown.error ?? JSON.stringify([shown.title, shown.type]))
+  const unsummed = await refusal(run('summarize', context, [invoice], { summary: 'New words' }))
+  check('…a change of it is refused because no app here opens it', published.length === before && /No app here opens/.test(unsummed), unsummed || `${published.length - before} published`)
+  const said = await refusal(run('comment', context, [invoice], { body: 'Paid?' }))
+  check('…and it can be commented on', published.length === before + 1 && published.at(-1)?.kind === 1111, said || `${published.length - before} published`)
 }
 {
   // Somebody else publishing the same id: the link names neither file, as `links` reads it.

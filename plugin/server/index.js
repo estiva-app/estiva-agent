@@ -26790,7 +26790,7 @@ async function conversationsOf(files, query, cache, options = {}) {
     byApp.set(manifestKeyOf(pointer), pointer);
   const manifests = /* @__PURE__ */ new Map();
   await Promise.all([...byApp].map(async ([key, pointer]) => {
-    const resolved = await resolveManifest(pointer, query, cache);
+    const resolved = await resolveReading(pointer, query, cache);
     if (resolved)
       manifests.set(key, resolved);
   }));
@@ -26884,7 +26884,7 @@ async function threadsOf(reference, rootIds, query, cache, limit = CONVERSATION_
   } catch {
     return empty;
   }
-  const resolved = await resolveManifest(pointer, query, cache);
+  const resolved = await resolveReading(pointer, query, cache);
   if (!resolved)
     return empty;
   const kinds = commentKindsOf(resolved.manifest);
@@ -27458,6 +27458,55 @@ function artifactOpenedBy(opener2) {
     ...opener2?.webTemplate ? { webTemplate: opener2.webTemplate } : {}
   };
 }
+var PLAIN_FILE_MANIFEST_ADDRESS = "spec:6.1/plain";
+var PLAIN_KINDS = FILE_KINDS.filter((kind) => kind !== KIND_BARE_FILE);
+var PLAIN_FILE_MANIFEST = {
+  name: "",
+  about: "A file no app here opens.",
+  records: BARE_FILE_MANIFEST.records,
+  projections: {
+    "30850": {
+      widget: "card",
+      noun: "project",
+      slots: {
+        title: { tag: ["name", "title"], fold: "title" },
+        list: { children: { kind: 30851, via: "a", limit: 200, movedBy: "project" } }
+      }
+    },
+    "30851": { widget: "card", noun: "issue", slots: { title: { tag: "title", fold: "title" } } },
+    "30842": {
+      widget: "card",
+      noun: "document",
+      slots: {
+        title: { tag: "title", fold: "title" },
+        list: { children: { kind: 30842, via: "a", limit: 200, movedBy: "parent", anyParent: true } }
+      }
+    }
+  },
+  // The conversation is every file's (SPEC §6.4), whoever opens the file.
+  actions: BARE_FILE_MANIFEST.actions.filter((action) => action.id === "comment").map((action) => ({ ...action, appliesTo: PLAIN_KINDS.map(String) }))
+};
+function wordOfType(type) {
+  return wordOf(/^[a-z0-9-]+(?:\.[a-z0-9-]+)*\.([a-z0-9-]+)$/.exec(type)?.[1].replace(/-+/g, " "));
+}
+function plainReading(namedType) {
+  const base = { address: PLAIN_FILE_MANIFEST_ADDRESS, viaRecommendation: false, unclaimed: true };
+  if (!namedType)
+    return { ...base, manifest: PLAIN_FILE_MANIFEST };
+  const noun = wordOfType(namedType);
+  const projection = { widget: "card", ...noun ? { noun } : {}, slots: { title: { fold: "title" } } };
+  return {
+    ...base,
+    manifest: { ...PLAIN_FILE_MANIFEST, projections: { ...PLAIN_FILE_MANIFEST.projections, [String(KIND_NAMED_FILE2)]: projection } },
+    namedType
+  };
+}
+function plainReadingOf(kind) {
+  return PLAIN_KINDS.includes(kind) ? plainReading() : null;
+}
+function onNoList(root, reading) {
+  return !!reading?.unclaimed && root?.kind === KIND_NAMED_FILE2 && tagValue3(root, "of") !== void 0;
+}
 async function resolveClaimedType(type, pointer, query, cache) {
   const narrowed = (event, viaRecommendation) => {
     const manifest = parseManifest(event);
@@ -27488,7 +27537,7 @@ async function resolveClaimedType(type, pointer, query, cache) {
   }
   if (!listed)
     throw new Unremembered(null);
-  return null;
+  return plainReading(type);
 }
 function isHighlight(root) {
   return root?.kind === KIND_NAMED_FILE2 && tagValue3(root, "k") === HIGHLIGHT_TYPE;
@@ -27693,6 +27742,10 @@ function manifestKeyOf(pointer) {
   return pointer.kind === KIND_BARE_FILE || pointer.kind === KIND_NAMED_FILE2 ? String(pointer.kind) : `${pointer.kind}:${pointer.pubkey}`;
 }
 async function resolveManifest(pointer, query, cache, namedType) {
+  const reading = await resolveReading(pointer, query, cache, namedType);
+  return reading?.unclaimed ? null : reading;
+}
+async function resolveReading(pointer, query, cache, namedType) {
   if (pointer.kind === KIND_NAMED_FILE2 && namedType === ARTIFACT_TYPE2) {
     return artifactOpenedBy(await resolveAspectApp("document", query, cache, "naddr").catch(() => null));
   }
@@ -27749,7 +27802,7 @@ async function resolveManifestUncached(pointer, query, cache) {
   }
   if (!listed)
     throw new Unremembered(null);
-  return null;
+  return plainReadingOf(pointer.kind);
 }
 async function creatorsOn(kind, query, cache) {
   return throughCache(cache, `creators:${kind}`, async () => {
@@ -27783,6 +27836,8 @@ function creatorsOrNone(kind, query, cache) {
   return creatorsOn(kind, query, cache).catch(() => []);
 }
 function borrowedFrom(kind, owner, creators) {
+  if (owner.unclaimed)
+    return [];
   const builtIn = kind === KIND_CHANNEL_METADATA ? [FOLDER_CREATOR] : [];
   const builtInMakes = new Set(builtIn.flatMap((creator) => (creator.manifest.actions ?? []).map((a) => a.emits.kind)));
   const ownerMakes = new Set((owner.manifest.actions ?? []).filter((action) => isCreationAction(action) && asArray(action.appliesTo).includes(String(kind))).map((action) => action.emits.kind));
@@ -27805,7 +27860,7 @@ function borrowedActions(kind, owner, creators) {
 async function resolveActingManifest(pointer, declaredBy, query, cache) {
   if (pointer.kind === KIND_CHANNEL_METADATA && declaredBy === FOLDER_ACTIONS_ADDRESS)
     return FOLDER_CREATOR;
-  const owner = await resolveManifest(pointer, query, cache);
+  const owner = await resolveReading(pointer, query, cache);
   if (!owner || !declaredBy || declaredBy === owner.address)
     return owner;
   const creators = await creatorsOn(pointer.kind, query, cache);
@@ -28331,6 +28386,8 @@ function buildObject(args2) {
   }
   if (args2.changes)
     object3.changes = args2.changes;
+  if (args2.unclaimed)
+    object3.unclaimed = true;
   return object3;
 }
 var KIND_FILE_CHANGE2 = 1851;
@@ -28348,7 +28405,7 @@ async function resolveForeignObject(naddr, query, lookupPeople, depth = 0, cache
   const pointer = addressPointerOf(naddr);
   if (!pointer)
     return null;
-  const resolved = await resolveManifest(pointer, query, cache, options.namedType);
+  const resolved = await resolveReading(pointer, query, cache, options.namedType);
   if (!resolved)
     return null;
   const plan = planObject(naddr, pointer, resolved, depth, forms);
@@ -28373,7 +28430,7 @@ async function resolveForeignObject(naddr, query, lookupPeople, depth = 0, cache
   const assembled = assembleObject(plan, answered, childChanges, childOwners, options.archivedChildren);
   if (assembled.otherType) {
     const type = assembled.namedType;
-    if (!type || options.namedType || !await resolveManifest(pointer, query, cache, type))
+    if (!type || options.namedType || !await resolveReading(pointer, query, cache, type))
       return null;
     return resolveForeignObject(naddr, query, lookupPeople, depth, cache, { ...options, namedType: type }, forms);
   }
@@ -28498,7 +28555,8 @@ function projectEvents(events, manifestFor, options = {}) {
       only: options,
       shape: shapeOf(manifest, root.kind),
       address,
-      changes: lines
+      changes: lines,
+      unclaimed: resolved.unclaimed
     });
     if (objectForms)
       object3.forms = objectForms;
@@ -28592,7 +28650,8 @@ async function resolveForeignRoots(references, query, cache, options = {}) {
       manifest: resolved.manifest,
       webTemplate: resolved.webTemplate,
       viaRecommendation: resolved.viaRecommendation,
-      childChanges: childEvents
+      childChanges: childEvents,
+      unclaimedBy: resolved.unclaimed && await unclaimedAmong(childFilter.kind, childEvents, query, cache)
     });
     if (children) {
       parent.children = textUnread(children);
@@ -28622,6 +28681,14 @@ function childListsOf(pointers, manifests) {
       return [];
     return [{ address: `${pointer.kind}:${pointer.pubkey}:${pointer.identifier}`, resolved, childFilter }];
   });
+}
+async function unclaimedAmong(kind, events, query, cache) {
+  const authors = [...new Set(events.filter((e) => e.kind === kind).map((e) => e.pubkey))];
+  const plain = await Promise.all(authors.map(async (pubkey) => {
+    const reading = await resolveReading({ kind, pubkey, identifier: "", relays: [] }, query, cache).catch(() => null);
+    return reading?.unclaimed ? [pubkey] : [];
+  }));
+  return new Set(plain.flat());
 }
 function listReadFilters(pointers) {
   const groups = /* @__PURE__ */ new Map();
@@ -28672,7 +28739,7 @@ async function manifestsOf(pointers, query, cache) {
   for (const pointer of pointers)
     byApp.set(manifestKeyOf(pointer), pointer);
   await Promise.all([...byApp].map(async ([key, pointer]) => {
-    const resolved = await resolveManifest(pointer, query, cache);
+    const resolved = await resolveReading(pointer, query, cache);
     if (resolved)
       manifests.set(key, resolved);
   }));
@@ -28684,20 +28751,29 @@ function readingOf(pointer, byType, manifests) {
 }
 async function namedTypeReadings(events, query, cache) {
   const typeOfFile = /* @__PURE__ */ new Map();
+  const describing = /* @__PURE__ */ new Map();
   for (const event of events) {
     const type = event.kind === KIND_NAMED_FILE2 ? namedTypeOf(event) : void 0;
-    if (type && type !== HIGHLIGHT_TYPE)
-      typeOfFile.set(`${event.pubkey}:${tagValue3(event, "d") ?? ""}`, type);
+    if (!type || type === HIGHLIGHT_TYPE)
+      continue;
+    const file = `${event.pubkey}:${tagValue3(event, "d") ?? ""}`;
+    typeOfFile.set(file, type);
+    if (tagValue3(event, "of") !== void 0)
+      describing.set(file, event);
   }
   const claimed = /* @__PURE__ */ new Map();
   await Promise.all([...new Set([...typeOfFile].map(([file, type]) => typeKey(type, file.split(":")[0])))].map(async (key) => {
     const [type, pubkey] = typeOfKey(key);
-    const resolved = await resolveManifest({ kind: KIND_NAMED_FILE2, pubkey, identifier: "", relays: [] }, query, cache, type).catch(() => null);
+    const resolved = await resolveReading({ kind: KIND_NAMED_FILE2, pubkey, identifier: "", relays: [] }, query, cache, type).catch(() => null);
     claimed.set(key, resolved);
   }));
   return (pointer) => {
-    const type = pointer.kind === KIND_NAMED_FILE2 ? typeOfFile.get(`${pointer.pubkey}:${pointer.identifier}`) : void 0;
-    return type ? claimed.get(typeKey(type, pointer.pubkey)) ?? null : void 0;
+    const file = `${pointer.pubkey}:${pointer.identifier}`;
+    const type = pointer.kind === KIND_NAMED_FILE2 ? typeOfFile.get(file) : void 0;
+    if (!type)
+      return void 0;
+    const reading = claimed.get(typeKey(type, pointer.pubkey));
+    return reading && !onNoList(describing.get(file), reading) ? reading : null;
   };
 }
 function textUnread(objects) {
@@ -28762,7 +28838,7 @@ async function walkArchivedAbove(starts, query, cache, listKinds = []) {
     const resolved = await Promise.all([...new Map(keyed.map((entry2) => [entry2.key, entry2])).values()].map(async ({ key, walk, own: own2 }) => {
       const pointer = addressPointerOf(walk.at);
       if (!own2 && !theirOwn.has(walk.at)) {
-        theirOwn.set(walk.at, resolveManifest(pointer, query, cache).then((r) => r?.manifest, () => pointer.kind === KIND_BARE_FILE ? bareFileManifest().manifest : void 0));
+        theirOwn.set(walk.at, resolveReading(pointer, query, cache).then((r) => r?.manifest, () => pointer.kind === KIND_BARE_FILE ? bareFileManifest().manifest : void 0));
       }
       return { key, address: walk.at, pointer, manifest: own2 ?? await theirOwn.get(walk.at) };
     }));
@@ -29008,7 +29084,8 @@ function assembleObject(plan, events, childChanges = [], childOwners = /* @__PUR
     viaRecommendation,
     webTemplate: resolved.webTemplate,
     comments,
-    archived: archiveOf(events, address, archiveRuleOf(manifest), root)
+    archived: archiveOf(events, address, archiveRuleOf(manifest), root),
+    unclaimed: resolved.unclaimed
   });
   const firstForm = plan.forms && firstFormOf(events, plan.forms);
   if (firstForm && firstForm.pubkey !== root.pubkey) {
@@ -29025,7 +29102,8 @@ function assembleObject(plan, events, childChanges = [], childOwners = /* @__PUR
     childChanges,
     childOwners,
     archivedChildren,
-    childrenListed: plan.childrenOpened
+    childrenListed: plan.childrenOpened,
+    unclaimedBy: resolved.unclaimed && childOwners
   });
   return { object: object3, ...children ? { children } : {} };
 }
@@ -29150,7 +29228,7 @@ function movedInAddressesOf(events, childFilter, records) {
   return [...new Set(targets)];
 }
 function childrenFrom(args2) {
-  const { events, childFilter, manifest, webTemplate: webTemplate2, viaRecommendation, childChanges = [], childOwners = /* @__PURE__ */ new Set(), archivedChildren = false, childrenListed = false } = args2;
+  const { events, childFilter, manifest, webTemplate: webTemplate2, viaRecommendation, childChanges = [], childOwners = /* @__PURE__ */ new Set(), archivedChildren = false, childrenListed = false, unclaimedBy } = args2;
   if (childFilter === void 0)
     return void 0;
   if (childFilter === null)
@@ -29198,7 +29276,8 @@ function childrenFrom(args2) {
         viaRecommendation,
         folded,
         ownsKind: childOwners.has(event.pubkey),
-        archived
+        archived,
+        ...unclaimedBy?.has(event.pubkey) ? { unclaimed: true } : {}
       })
     ];
   });
@@ -29214,7 +29293,7 @@ async function childOwnersOf(plan, answered, childChanges, query, cache) {
     ...(movedIn.size === 0 ? [] : childChanges).filter((e) => e.kind === childFilter.kind && movedIn.has(childAddressOf(e) ?? "")).map((e) => e.pubkey)
   ]);
   const owners = await Promise.all([...authors].map(async (pubkey) => {
-    const owner = await resolveManifest({ kind: childFilter.kind, pubkey, identifier: "", relays: [] }, query, cache).catch(() => null);
+    const owner = await resolveReading({ kind: childFilter.kind, pubkey, identifier: "", relays: [] }, query, cache).catch(() => null);
     return owner?.address === resolved.address ? [pubkey] : [];
   }));
   return new Set(owners.flat());
@@ -29262,7 +29341,7 @@ async function readChildChanges(filters, query) {
 }
 var CHILD_CHANGE_GROUP = 10;
 function buildChildObject(args2) {
-  const { root, manifest, projection, webTemplate: webTemplate2, viaRecommendation, nevent, folded = {}, ownsKind = false, archived } = args2;
+  const { root, manifest, projection, webTemplate: webTemplate2, viaRecommendation, nevent, folded = {}, ownsKind = false, archived, unclaimed } = args2;
   const identifier = tagValue3(root, "d");
   const addressable = identifier !== void 0;
   const pointer = {
@@ -29315,7 +29394,8 @@ function buildChildObject(args2) {
     viaRecommendation,
     changedAt: changedAtOf(root, folded),
     changedBy: changedByOf(root, folded),
-    ...archived ? { archived } : {}
+    ...archived ? { archived } : {},
+    ...unclaimed ? { unclaimed } : {}
   };
 }
 var OPEN_STATUSES = /* @__PURE__ */ new Set([
@@ -30081,7 +30161,7 @@ async function resolveFolderContents(folder, query, lookupPeople, cache, options
     byApp.set(manifestKeyOf(pointer), pointer);
   const manifests = /* @__PURE__ */ new Map();
   await Promise.all([...byApp].map(async ([key, pointer]) => {
-    const resolved = await resolveManifest(pointer, query, cache);
+    const resolved = await resolveReading(pointer, query, cache);
     if (resolved)
       manifests.set(key, resolved);
   }));
@@ -30124,7 +30204,7 @@ async function resolveFolderContents(folder, query, lookupPeople, cache, options
     }))
   ].map(async (key) => {
     const [type, pubkey] = typeOfKey(key);
-    claimedTypes.set(key, await resolveManifest({ kind: KIND_NAMED_FILE2, pubkey, identifier: "", relays: [] }, query, cache, type));
+    claimedTypes.set(key, await resolveReading({ kind: KIND_NAMED_FILE2, pubkey, identifier: "", relays: [] }, query, cache, type));
   }));
   const nestedRows = /* @__PURE__ */ new Map();
   for (const { address, pointer } of pointers) {
@@ -30148,7 +30228,7 @@ async function resolveFolderContents(folder, query, lookupPeople, cache, options
     const root = versionsOf(events, pointer)[0];
     const type = namedTypeOf(root);
     const resolved = pointer.kind !== KIND_NAMED_FILE2 ? manifests.get(manifestKeyOf(pointer)) : type === HIGHLIGHT_TYPE ? listsHighlights ? manifests.get(manifestKeyOf(pointer)) : void 0 : type ? claimedTypes.get(typeKey(type, pointer.pubkey)) ?? void 0 : void 0;
-    if (!resolved)
+    if (!resolved || onNoList(root, resolved))
       continue;
     const projection = resolved.manifest.projections?.[String(pointer.kind)];
     if (!projection)
@@ -30188,7 +30268,8 @@ async function resolveFolderContents(folder, query, lookupPeople, cache, options
         projection,
         folded,
         viaRecommendation: resolved.viaRecommendation,
-        webTemplate: resolved.webTemplate
+        webTemplate: resolved.webTemplate,
+        unclaimed: resolved.unclaimed
       })
     });
   }
@@ -32235,6 +32316,38 @@ function openedAt(url, origins) {
     return EVENT_ID4.test(thread) ? { thread: thread.toLowerCase() } : null;
   return { address };
 }
+var ORIGIN_AND_PATH = /^(https:\/\/[^/?#@]+)(\/[^?#]*)/i;
+function plainlyWritten(origin) {
+  try {
+    return new URL(origin).origin === origin.toLowerCase();
+  } catch {
+    return false;
+  }
+}
+var FILE_PATH = /^\/[a-z0-9.-]+\/(?:[^/]*-)?([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})\/?$/;
+function linkNamedByTags(url, tags) {
+  const [, origin, path] = ORIGIN_AND_PATH.exec(url.trim()) ?? [];
+  if (!origin || !path || !plainlyWritten(origin))
+    return void 0;
+  if (/[?&]thread=/.test(url))
+    return void 0;
+  const files = new Set(tags.flatMap(([name, value]) => {
+    const [kind, pubkey, id2] = name === "a" && value ? value.split(":") : [];
+    return FILE_KINDS.includes(Number(kind)) && /^[0-9a-f]{64}$/.test(pubkey ?? "") && isFileId(id2 ?? "") ? [value] : [];
+  }));
+  const naddr = NADDR_PATH.exec(path)?.[1];
+  if (naddr) {
+    try {
+      const address = naddrToAddr(naddr);
+      return files.has(address) ? address : void 0;
+    } catch {
+      return void 0;
+    }
+  }
+  const id = FILE_PATH.exec(path)?.[1];
+  const named = id ? [...files].filter((address) => address.endsWith(`:${id}`)) : [];
+  return named.length === 1 ? named[0] : void 0;
+}
 var KIND_APP_HANDLER = 31990;
 function linkReader(options) {
   const { query, retries = 3 } = options;
@@ -32283,7 +32396,7 @@ function linkReader(options) {
     }
     const hit = matchObjectUrl(url, shapes2);
     if (!hit)
-      return { value: null };
+      return { value: null, unread: true };
     if (hit.by === "id")
       return { value: EVENT_ID4.test(hit.identifier) ? hit.identifier.toLowerCase() : null };
     const kinds = (hit.kinds ?? (hit.kind === void 0 ? void 0 : [hit.kind]))?.filter((kind) => kind >= 3e4 && kind < 4e4);
@@ -32336,6 +32449,10 @@ function linkReader(options) {
         throw new Error("A link could not be asked about; asked again later.");
     },
     known: knownValue,
+    knownIn: (tags) => (url) => {
+      const answer3 = known.get(url);
+      return answer3?.unread ? linkNamedByTags(url, tags) : answer3?.value ?? void 0;
+    },
     knownBlock,
     answered: (url) => known.has(url),
     changed(listener) {
@@ -32737,11 +32854,14 @@ async function archiveOfFile(context2, address, cache) {
 async function actOnFile(context2, file, pick2, value, signs, replyTo, shape, contentFormat, files = [], note, ordered, after2) {
   const query = relayQuery(context2);
   const pointer = pointerOf(file.address);
-  const resolved = await resolveManifest(pointer, query);
+  const [root] = await query([{ kinds: [pointer.kind], authors: [pointer.pubkey], "#d": [pointer.identifier], limit: 1 }]);
+  const type = pointer.kind === KIND_NAMED_FILE2 ? root?.tags.find((t) => t[0] === "k")?.[1] : void 0;
+  const byType = type ? await resolveReading(pointer, query, void 0, type) : null;
+  const resolved = byType?.unclaimed ? byType : await resolveActingManifest(pointer, void 0, query);
   if (!resolved) throw new BadRequest(`No app claims ${file.title}'s kind, so there is no declared way to change it.`);
   const actionId = pick2(resolved.manifest, pointer.kind);
+  if (!actionId && resolved.unclaimed) throw new BadRequest(`No app here opens ${file.title}, so it can be read and commented on, not changed. Nothing was published.`);
   if (!actionId) throw new BadRequest(`${file.title}'s manifest declares no action for that. Nothing was published.`);
-  const [root] = await query([{ kinds: [pointer.kind], authors: [pointer.pubkey], "#d": [pointer.identifier], limit: 1 }]);
   if (!root) throw new BadRequest(`Nothing readable at ${file.address}: no such file, or one in a team this key cannot read. Nothing was published.`);
   const folder = folderOf(root);
   if (!folder) throw new BadRequest(`${file.title} has no team on the relay, so there is nowhere to write.`);
@@ -44138,6 +44258,8 @@ var fileApp = {
         const folder = channel ? { name: channel.tags.find((tag4) => tag4[0] === "name")?.[1] } : void 0;
         return {
           title: file.slots.title?.value ?? address,
+          // A file no app the workspace added opens (fb6e45f8): what it is, and that nothing here opens or changes it.
+          ...file.unclaimed ? { type: file.noun, note: "No app here opens this file. It can be read and commented on, not changed." } : {},
           summary: file.slots.subtitle?.value,
           folder: folder?.name ?? folderId,
           // `file create --folder` takes it, where two Folders can share a name.
