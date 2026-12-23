@@ -240,7 +240,7 @@ const fixture = () => {
     name: 'CRM',
     records: { changeKind: 1851, targetTag: 'a', fieldTag: 'field', valueTag: 'value', order: ['ts', 'created_at', 'id'] },
     projections: { 'acme.customer': { widget: 'card', noun: 'customer', slots: { title: { fold: 'title' } } }, 'acme.deal': { widget: 'card', noun: 'deal', slots: { title: { fold: 'title' } } } },
-    actions: [say('remark', 'acme.customer', { kind: 1111, scope: 'address' }), say('summarize-customer', 'acme.customer', { kind: 1851, field: 'summary' })],
+    actions: [say('remark', 'acme.customer', { kind: 1111, scope: 'address' }), say('summarize-customer', 'acme.customer', { kind: 1851, field: 'summary' }), { ...say('describe-customer', 'acme.customer', { kind: 1851, field: 'description' }), input: { type: 'string', format: 'estiva-blocks-1' } }, say('archive-customer', 'acme.customer', { kind: 1851, field: 'archived' })],
   }
   const app = '9'.repeat(64)
   events.push(event(31990, [['d', 'crm'], ['k', 'acme.customer'], ['k', 'acme.deal']], JSON.stringify(crm), app))
@@ -281,6 +281,30 @@ const fixture = () => {
     'a person named in a comment is told, whatever the app calls its own comment action',
     published.length === before + 5 && published.at(-1)?.kind === 1111 && !!published.at(-1)?.tags.some((t) => t[0] === 'p' && t[1] === QA2),
     told || JSON.stringify(published.at(-1)?.tags),
+  )
+  const sets = (field: string, address: string) => {
+    const change = published.at(-1)
+    return change?.kind === 1851 && [['a', address], ['K', 'acme.customer'], ['field', field]].every(([tag, value]) => change.tags.some((t) => t[0] === tag && t[1] === value))
+  }
+  const read = await run('show', context, [customer], {})
+  const worded = await refusal(run('describe', context, [customer], { version: read.version, description: 'Orders in March.' }))
+  check('a customer takes a text its app lets be written', published.length === before + 6 && sets('description', customer), worded || JSON.stringify(published.at(-1)?.tags))
+  const archived = await refusal(run('archive', context, [customer], { resolution: 'Moved away' }))
+  check('…and is archived as its app says, with the reason', published.length === before + 7 && sets('archived', customer) && published.at(-1)?.content === 'Moved away' && !!published.at(-1)?.tags.some((t) => t[0] === 'value' && t[1] === 'true'), archived || JSON.stringify(published.at(-1)?.tags))
+}
+{
+  // A comment needs no manifest (SPEC §6.4): a page takes one, and tells who it names, though Leaf declares no comment.
+  const { context, published, events } = fixture()
+  const quiet = JSON.parse(leafManifest.content)
+  quiet.actions = quiet.actions.filter((action: { emits?: { kind?: number } }) => action.emits?.kind !== 1111)
+  events[events.indexOf(leafManifest)] = { ...leafManifest, content: JSON.stringify(quiet) }
+  const before = published.length
+  const said = await refusal(run('comment', context, [created!.address], { body: `nostr:${encodeNpub(QA2)} see this`, mention: encodeNpub(QA2) }))
+  const sent = published.at(-1)
+  check(
+    'a page takes a comment, and the person it names is told, though its app declares none',
+    published.length === before + 1 && sent?.kind === 1111 && sent.tags.some((t) => t[0] === 'A' && t[1] === created!.address) && sent.tags.some((t) => t[0] === 'p' && t[1] === QA2),
+    said || JSON.stringify(sent?.tags),
   )
 }
 {
