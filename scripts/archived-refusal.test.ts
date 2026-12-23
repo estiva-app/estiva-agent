@@ -20,6 +20,7 @@ import { archivedRefusal } from '../lib/agent/act-on-file'
 import { shipApp } from '../lib/agent/apps/ship'
 import { fileApp } from '../lib/agent/apps/file'
 import { loadWorkspace } from '../lib/agent/apps/ship-workspace'
+import { withAddedApps } from './added-apps'
 
 const here = dirname(fileURLToPath(import.meta.url))
 
@@ -66,7 +67,7 @@ const refusal = (promise: Promise<unknown>) => promise.then(() => '', (error: Er
 const fixture = JSON.parse(readFileSync(join(here, '..', 'conformance', 'fold-fixture.json'), 'utf8')) as { events: SignedEvent[] }
 const manifest = JSON.parse(readFileSync(join(here, '..', 'conformance', 'ship-manifest.json'), 'utf8')) as { event: SignedEvent }
 const workspace = () => {
-  const events = [...structuredClone(fixture.events), manifest.event]
+  const events = withAddedApps([...structuredClone(fixture.events), manifest.event])
   return { ...relay(events), events }
 }
 

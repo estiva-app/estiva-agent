@@ -18,6 +18,7 @@ import { withListRead } from './list-read'
 import { descriptionText } from '../lib/agent/descriptions'
 import { fileApp } from '../lib/agent/apps/file'
 import { shipApp } from '../lib/agent/apps/ship'
+import { withAddedApps } from './added-apps'
 
 const here = dirname(fileURLToPath(import.meta.url))
 
@@ -98,7 +99,7 @@ function relay(events: SignedEvent[]): AgentContext {
   const nip01 = async (filters: Record<string, unknown>[]) => {
     const found = new Map<string, SignedEvent>()
     for (const filter of filters) {
-      const hits = events.filter((e) => matches(e, filter)).sort((a, b) => b.created_at - a.created_at)
+      const hits = withAddedApps(events, SELF).filter((e) => matches(e, filter)).sort((a, b) => b.created_at - a.created_at)
       for (const e of typeof filter.limit === 'number' ? hits.slice(0, filter.limit) : hits) found.set(e.id, e)
     }
     return [...found.values()]

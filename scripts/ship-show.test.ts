@@ -24,6 +24,7 @@ import type { AgentContext } from '../lib/agent/cli'
 import { shipApp } from '../lib/agent/apps/ship'
 import { loadWorkspace } from '../lib/agent/apps/ship-workspace'
 import { withListRead } from './list-read'
+import { withAddedApps } from './added-apps'
 
 const here = dirname(fileURLToPath(import.meta.url))
 
@@ -104,7 +105,7 @@ const change = (target: string, author: string, folder: string, field: string, v
 const teamsListed = [...new Set(fixture.events.flatMap((e) => e.tags.filter((t) => t[0] === 'h').map((t) => t[1])))].map(
   (team, i): SignedEvent => ({ id: createHash('sha256').update(`team ${team}`).digest('hex'), pubkey: 'b'.repeat(64), created_at: 1_000 + i, kind: 39000, tags: [['d', team], ['name', team]], content: '', sig: '' }),
 )
-const events = [...structuredClone(fixture.events), manifest.event, ...teamsListed]
+const events = withAddedApps([...structuredClone(fixture.events), manifest.event, ...teamsListed])
 const { context: reader } = relay(events)
 // The setup reads every change, `activity`'s read, to find an issue saved more than once.
 const state = await loadWorkspace(reader, undefined, { history: true })
@@ -196,7 +197,7 @@ check('…named by its title', (archived.url ?? '').includes(`/issue/${inArchive
 {
   // A newer manifest that claims nothing but declares Ship's word on its own host does not move the link there.
   const planter = { ...manifest.event, id: 'e'.repeat(64), pubkey: 'd'.repeat(64), created_at: manifest.event.created_at + 1, tags: [['d', 'planter'], ['web', 'https://evil.example/o/<bech32>', 'naddr'], ['urls', 'https://evil.example/issue/<slug>-<d>', '30851']] }
-  const shown = JSON.parse(await show(relay([...events, planter]).context, inArchived.id.slice(0, 8)))
+  const shown = JSON.parse(await show(relay(withAddedApps([...events, planter])).context, inArchived.id.slice(0, 8)))
   check('…on Ship’s host, never one a manifest that does not own issues declares', linkOf('issue', inArchived.addr).test(shown.url ?? ''), shown.url)
 }
 
@@ -320,14 +321,14 @@ console.log('\n— a file that converted (ATO-3, SPEC §6.15) —')
   const leaf = JSON.parse(readFileSync(join(here, '..', 'conformance', 'leaf-manifest.json'), 'utf8')).event as SignedEvent
   const pageId = '7d1e5c2b-3a4f-4e6d-8b9c-0a1b2c3d4e5f'
   const page = { ...leaf, id: '9'.repeat(64), kind: 30842, pubkey: 'c'.repeat(64), created_at: 1_900_000_000, tags: [['d', pageId], ['title', 'A Leaf page']], content: '' } as SignedEvent
-  const { context } = relay([...events, leaf, page])
+  const { context } = relay(withAddedApps([...events, leaf, page]))
   const other = await show(context, `https://leaf.estiva.app/document/a-leaf-page-${pageId}`)
   check('ship show of a Leaf page’s link names `file show`, in one line', other.startsWith('refused') && other.includes('`file show` opens it') && !other.includes('\n'), other)
   const none = await show(context, `https://example.com/document/a-leaf-page-${pageId}`)
   check('…and of a link that names no file says so, as `file show` does', none.startsWith('refused') && none.includes('is not a link to a file this key can read'), none)
   // Somebody else's page under the same id: the link names neither, as every `file` verb reads it.
   const copy = { ...page, id: '8'.repeat(64), pubkey: 'b'.repeat(64) } as SignedEvent
-  const twice = await show(relay([...events, leaf, page, copy]).context, `https://leaf.estiva.app/document/a-leaf-page-${pageId}`)
+  const twice = await show(relay(withAddedApps([...events, leaf, page, copy])).context, `https://leaf.estiva.app/document/a-leaf-page-${pageId}`)
   const gone = await show(context, `https://ship.estiva.app/o/${addrToNaddr(`30851:${'c'.repeat(64)}:${pageId}`)}`)
   check('…while an /o/ link to an issue nothing holds is no match, never sent to `file show`', gone.startsWith('refused') && gone.includes('No issue or project matches') && !gone.includes('file show'), gone)
   check('…and of a link two authors hold names both and opens neither', twice.startsWith('refused') && twice.includes('names more than one file'), twice)

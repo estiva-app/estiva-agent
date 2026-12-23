@@ -17,6 +17,7 @@ import type { AgentContext } from '../lib/agent/cli'
 import { staleRefusal, withListRead } from './list-read'
 import { fileApp } from '../lib/agent/apps/file'
 import { descriptionText, describe as describeText } from '../lib/agent/descriptions'
+import { withAddedApps } from './added-apps'
 
 const here = dirname(fileURLToPath(import.meta.url))
 
@@ -51,7 +52,7 @@ function relay(events: SignedEvent[], allowedKinds?: number[]) {
   const nip01 = async (filters: Record<string, unknown>[]) => {
     const found = new Map<string, SignedEvent>()
     for (const filter of filters) {
-      const hits = events.filter((e) => matches(e, filter)).sort((a, b) => b.created_at - a.created_at)
+      const hits = withAddedApps(events, SELF, QA2).filter((e) => matches(e, filter)).sort((a, b) => b.created_at - a.created_at)
       for (const e of typeof filter.limit === 'number' ? hits.slice(0, filter.limit) : hits) found.set(e.id, e)
     }
     return [...found.values()]
@@ -194,6 +195,16 @@ const fixture = () => {
   check('file show opens a file by its Leaf link, and names its Folder', out.address === created!.address && out.folder === 'QA', out.error ?? `${out.address} ${out.folder}`)
   const elsewhere = await refusal(run('show', context, [`https://example.com/document/shaping-${d}`], {}))
   check('…but not by a link on a host no app declares', elsewhere.includes('not a link to a file'), elsewhere)
+}
+{
+  // PRO-25: the workspace removed Leaf. Its manifest is still stored, and its links open nothing (SPEC §2.1).
+  const { context } = fixture()
+  const ask = context.relay.queryAll.bind(context.relay)
+  ;(context.relay as { queryAll: unknown }).queryAll = async (filters: never) =>
+    (await ask(filters)).map((e) => (e.kind === 13534 ? { ...e, tags: e.tags.filter((t) => t[1] !== leafManifest.pubkey) } : e))
+  const d = created!.address.split(':')[2]
+  const removed = await refusal(run('show', context, [`https://leaf.estiva.app/document/shaping-the-agent-${d}`], {}))
+  check('…nor by the link of an app the workspace removed, though its manifest is still stored', removed.includes('not a link to a file'), removed)
 }
 {
   // Somebody else publishing the same id: the link names neither file, as `links` reads it.

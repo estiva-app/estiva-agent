@@ -12,6 +12,7 @@ import type { SignedEvent } from '@estiva-app/protocol'
 import type { AgentContext } from '../lib/agent/cli'
 import { timesRead, withListRead } from './list-read'
 import { fileApp } from '../lib/agent/apps/file'
+import { withAddedApps } from './added-apps'
 
 let failures = 0
 function check(label: string, condition: boolean, detail = '') {
@@ -69,11 +70,11 @@ function leaf({ archiveKind = 1851, archived = false } = {}) {
     ],
     vocabularies: { archived: [{ value: '', label: 'Active', colour: 'neutral' }, { value: 'true', label: 'Archived', colour: 'muted' }] },
   }
-  return relay([
+  return relay(withAddedApps([
     event(31990, [['d', 'estiva-leaf'], ['k', '30842']], JSON.stringify(manifest), LEAF_KEY),
     event(30842, [['d', 'doc1'], ['title', 'Plan'], ['h', FOLDER]]),
     ...(archived ? [event(1851, [['a', DOC], ['field', 'archived'], ['value', 'true'], ['h', FOLDER]], 'Done with it.')] : []),
-  ])
+  ]))
 }
 
 // Without the command (the code before AGE-21) every check fails on its assertion, not on a throw.

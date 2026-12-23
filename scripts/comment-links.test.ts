@@ -20,6 +20,7 @@ import type { AgentContext } from '../lib/agent/cli'
 import { withListRead } from './list-read'
 import { shipApp } from '../lib/agent/apps/ship'
 import { publishEdit } from '../lib/agent/conversation'
+import { withAddedApps } from './added-apps'
 
 const here = dirname(fileURLToPath(import.meta.url))
 
@@ -72,7 +73,7 @@ const ISSUE = addressOf(issue)
 /** A Ship issue's link, as a person copies it from Ship's address bar (Ship's manifest `urls`). */
 const linkTo = (e: SignedEvent) => `https://ship.estiva.app/issue/some-title-${tag(e, 'd')}`
 const workspace = () => {
-  const events = [...structuredClone(fixture.events), manifest.event]
+  const events = withAddedApps([...structuredClone(fixture.events), manifest.event], SELF, QA2)
   return { ...relay(events), events }
 }
 /** Somebody's message elsewhere, which the edit quotes by `nostr:nevent…`. */
@@ -129,7 +130,7 @@ console.log('— A comment says what it links —')
   const { context, published } = workspace()
   const queryAll = context.relay.queryAll
   let empty = true
-  const isManifestRead = (filters: Record<string, any>[]) => filters.length === 1 && filters[0].kinds?.[0] === 31990 && filters[0].limit === 500 && !filters[0].authors
+  const isManifestRead = (filters: Record<string, any>[]) => filters[0].kinds?.[0] === 31990 && filters[0].limit === 500 && !filters[0].authors
   ;(context.relay as { queryAll: typeof queryAll }).queryAll = async (filters) => (empty && isManifestRead(filters as Record<string, any>[]) ? [] : queryAll(filters))
   await run('comment', context, [ISSUE], { body: `See ${linkTo(other)}.` })
   empty = false

@@ -13,6 +13,7 @@ import type { SignedEvent } from '@estiva-app/protocol'
 import type { AgentContext } from '../lib/agent/cli'
 import { timesRead, withListRead } from './list-read'
 import { fileApp } from '../lib/agent/apps/file'
+import { withAddedApps } from './added-apps'
 
 // Read as the code has it: before CLA-1 there is no such module, and the checks fail on their assertions.
 type Printed = (context: AgentContext, file: string) => Promise<unknown>
@@ -83,7 +84,7 @@ const app = (name: string, kind: number, noun: string) => ({
 
 /** One Leaf page, the topic "Roadmap" in a team listed for the key, and "Elsewhere" in one that is not. */
 function workspace({ docArchived = false, topicArchived = false, listed = false } = {}) {
-  return relay([
+  return relay(withAddedApps([
     event(31990, [['d', 'estiva-leaf'], ['k', '30842']], JSON.stringify(app('Leaf', 30842, 'document')), LEAF_KEY),
     event(31990, [['d', 'estiva-peek'], ['k', '30840']], JSON.stringify(app('Peek', 30840, 'topic')), PEEK_KEY),
     event(39000, [['d', TEAM], ['name', 'Steer']], '', PEEK_KEY),
@@ -93,7 +94,7 @@ function workspace({ docArchived = false, topicArchived = false, listed = false 
     ...(docArchived ? [event(1851, [['a', DOC], ['field', 'archived'], ['value', 'true'], ['h', TEAM]])] : []),
     ...(listed ? [event(1851, [['a', TOPIC], ['O', 'topic1'], ['field', 'lists:doc1'], ['value', 'true'], ['h', TEAM], ['o', 'doc1']])] : []),
     ...(topicArchived ? [event(1851, [['a', TOPIC], ['field', 'archived'], ['value', 'true'], ['h', TEAM]], '', OTHER)] : []),
-  ])
+  ]))
 }
 
 // Without the commands (the code before CLA-1) every check fails on its assertion, not on a throw.
@@ -175,13 +176,13 @@ const printed = (context: AgentContext, id: string) => (printedInitiatives ? pri
   // ANA-2: the page's Leaf link, as Miky pastes it, names the page as its address does — Leaf's manifest declares the shape (§7.7).
   const PAGE_ID = '2f6c3e1a-8b4d-4c7e-9a21-5d3b7e9f0c14'
   const leaf = event(31990, [['d', 'estiva-leaf'], ['k', '30842'], ['web', 'https://leaf.estiva.app'], ['urls', 'https://leaf.estiva.app/document/<slug>-<d>', '30842']], JSON.stringify(app('Leaf', 30842, 'document')), LEAF_KEY)
-  const { context, published } = relay([
+  const { context, published } = relay(withAddedApps([
     leaf,
     event(31990, [['d', 'estiva-peek'], ['k', '30840']], JSON.stringify(app('Peek', 30840, 'topic')), PEEK_KEY),
     event(39000, [['d', TEAM], ['name', 'Steer']], '', PEEK_KEY),
     event(30842, [['d', PAGE_ID], ['title', 'Plan'], ['h', TEAM]]),
     event(30840, [['d', 'topic1'], ['title', 'Roadmap'], ['h', TEAM]], '', OTHER),
-  ])
+  ]))
   const linked = await refusal(run(context, [`https://leaf.estiva.app/document/plan-${PAGE_ID}#block-abc`, 'Roadmap']))
   check('add-to-initiative takes the page’s Leaf link and lists that page', linked === '' && published.length === 1 && tag(published[0], 'field') === `lists:${PAGE_ID}` && tag(published[0], 'a') === TOPIC, linked || JSON.stringify(published[0]?.tags))
   const stray = await refusal(run(context, [`https://example.com/document/plan-${PAGE_ID}`, 'Roadmap']))

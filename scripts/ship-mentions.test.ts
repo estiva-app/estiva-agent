@@ -19,6 +19,7 @@ import type { AgentContext } from '../lib/agent/cli'
 import { withListRead } from './list-read'
 import { shipApp } from '../lib/agent/apps/ship'
 import { askedToMention } from '../lib/agent/mentions'
+import { withAddedApps } from './added-apps'
 
 const here = dirname(fileURLToPath(import.meta.url))
 
@@ -73,7 +74,8 @@ const manifest = JSON.parse(readFileSync(join(here, '..', 'conformance', 'ship-m
 const addressOf = (e: SignedEvent) => `${e.kind}:${e.pubkey}:${tag(e, 'd')}`
 const [issue, other] = fixture.events.filter((e) => e.kind === 30851)
 const ISSUE = addressOf(issue)
-const workspace = () => relay([...structuredClone(fixture.events), manifest.event])
+/** The workspace, its list holding `people` and Ship. */
+const workspace = (...people: string[]) => relay(withAddedApps([...structuredClone(fixture.events), manifest.event], ...(people.length ? people : [SELF, QA2])))
 /** The membership change that adds `person` to `file`, as Ship's Add button writes it (§11.8). */
 const addOf = (published: SignedEvent[], person: string) =>
   published.find((e) => e.kind === 1851 && tag(e, 'field') === `member:${person}` && tag(e, 'value') === 'true')
@@ -142,8 +144,8 @@ console.log('\n— Naming a person’s agent adds its person (CLAU-7) —')
   const auth = bytesToHex(schnorr.sign(sha256(utf8ToBytes(`nostr:agent-auth:${AGENT}:`)), ownerSecret))
   const profile = (pubkey: string, tags: string[][]) =>
     ({ kind: 0, pubkey, created_at: 1_700_000_000, tags, content: JSON.stringify({ name: 'Claude', bot: true }), id: pubkey.slice(0, 63) + '0', sig: '' }) as SignedEvent
-  const withAgents = () => {
-    const made = workspace()
+  const withAgents = (...people: string[]) => {
+    const made = workspace(...(people.length ? people : [SELF, QA2, OWNER, AGENT, LONE_BOT]))
     made.context.relay.publish({ ...profile(AGENT, [['auth', OWNER, '', auth]]) } as SignedEvent)
     made.context.relay.publish({ ...profile(LONE_BOT, []) } as SignedEvent)
     made.published.length = 0
@@ -163,9 +165,7 @@ console.log('\n— Naming a person’s agent adds its person (CLAU-7) —')
   }
   {
     // As on production since CLAU-4: the relay's member list holds the people, and no agent.
-    const { context, published } = withAgents()
-    context.relay.publish({ kind: 13534, pubkey: 'f'.repeat(64), created_at: 1_700_000_000, tags: [['member', OWNER, 'member'], ['member', context.signer.pubkey, 'member']], content: '', id: '1'.repeat(64), sig: '' } as SignedEvent)
-    published.length = 0
+    const { context, published } = withAgents(OWNER, SELF)
     const out = await run('edit-issue', context, [ISSUE], { version: await versionOf(context), description: `Ask nostr:${npub(AGENT)} about it.`, mention: npub(AGENT) })
       .catch((error: Error) => ({ refused: error.message, mentioned: undefined }))
     check(
@@ -183,9 +183,7 @@ console.log('\n— Naming a person’s agent adds its person (CLAU-7) —')
   }
   {
     // The agent's person is off the member list too: naming the agent would add an outsider.
-    const { context, published } = withAgents()
-    context.relay.publish({ kind: 13534, pubkey: 'f'.repeat(64), created_at: 1_700_000_000, tags: [['member', context.signer.pubkey, 'member']], content: '', id: '2'.repeat(64), sig: '' } as SignedEvent)
-    published.length = 0
+    const { context, published } = withAgents(SELF)
     const refused = await run('edit-issue', context, [ISSUE], { version: await versionOf(context), description: `Ask nostr:${npub(AGENT)}.`, mention: npub(AGENT) })
       .then(() => '')
       .catch((error: Error) => error.message)

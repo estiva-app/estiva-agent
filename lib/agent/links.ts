@@ -34,6 +34,7 @@ import {
   linksIn,
   matchObjectUrl,
   MAX_LINKS_ASKED,
+  readAllManifests,
   urlPatternsOf,
   type FileLinkWords,
   type LinkManifest,
@@ -58,19 +59,19 @@ export interface PrintedLink {
   unreadable?: true
 }
 
-/** NIP-89's handler information, where an app publishes its manifest and `urls` (§7.2). */
-const KIND_APP_HANDLER = 31990
-
 type Manifests = () => Promise<readonly LinkManifest[]>
 
 /** One per relay connection, the signed-in agent's: the MCP server holds one for its life, the CLI one per run. */
 const byRelay = new WeakMap<object, Manifests>()
 
 /**
- * The manifests, read once per relay connection and shared by every reader and
- * `addressesOfUrl`. A failed read is forgotten, and so is an empty one (a relay
- * still starting, a read before sign-in), as interop's reader forgets its own:
+ * The manifests of the apps the workspace added (SPEC §2.1), read once per relay
+ * connection and shared by every reader and `addressesOfUrl`. A failed read is
+ * forgotten, and so is an empty one (a relay still starting, a read before
+ * sign-in, one without the workspace's list), as interop's reader forgets its own:
  * kept, every link would name nothing for the MCP server's life.
+ *
+ * why: https://github.com/estiva-app/estiva-docs/blob/main/decisions/an-app-counts-only-once-the-workspace-adds-it.md
  */
 function manifestsOf(context: Pick<AgentContext, 'relay'>): Manifests {
   const held = byRelay.get(context.relay)
@@ -78,7 +79,7 @@ function manifestsOf(context: Pick<AgentContext, 'relay'>): Manifests {
   let read: Promise<readonly LinkManifest[]> | null = null
   const manifests = () => {
     if (read) return read
-    const asked = context.relay.queryAll([{ kinds: [KIND_APP_HANDLER], limit: 500 }])
+    const asked = readAllManifests((filters) => context.relay.queryAll(filters as never))
     read = asked
     asked.then(
       (found) => {
