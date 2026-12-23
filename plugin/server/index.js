@@ -32854,12 +32854,14 @@ async function archiveOfFile(context2, address, cache) {
 async function actOnFile(context2, file, pick2, value, signs, replyTo, shape, contentFormat, files = [], note, ordered, after2) {
   const query = relayQuery(context2);
   const pointer = pointerOf(file.address);
-  const resolved = await resolveActingManifest(pointer, void 0, query);
+  const [root] = await query([{ kinds: [pointer.kind], authors: [pointer.pubkey], "#d": [pointer.identifier], limit: 1 }]);
+  const type = pointer.kind === KIND_NAMED_FILE2 ? root?.tags.find((t) => t[0] === "k")?.[1] : void 0;
+  const byType = type ? await resolveReading(pointer, query, void 0, type) : null;
+  const resolved = byType?.unclaimed ? byType : await resolveActingManifest(pointer, void 0, query);
   if (!resolved) throw new BadRequest(`No app claims ${file.title}'s kind, so there is no declared way to change it.`);
   const actionId = pick2(resolved.manifest, pointer.kind);
   if (!actionId && resolved.unclaimed) throw new BadRequest(`No app here opens ${file.title}, so it can be read and commented on, not changed. Nothing was published.`);
   if (!actionId) throw new BadRequest(`${file.title}'s manifest declares no action for that. Nothing was published.`);
-  const [root] = await query([{ kinds: [pointer.kind], authors: [pointer.pubkey], "#d": [pointer.identifier], limit: 1 }]);
   if (!root) throw new BadRequest(`Nothing readable at ${file.address}: no such file, or one in a team this key cannot read. Nothing was published.`);
   const folder = folderOf(root);
   if (!folder) throw new BadRequest(`${file.title} has no team on the relay, so there is nowhere to write.`);
