@@ -8,7 +8,7 @@
  * the file's manifest — the one whose `emits.field` is `summary` (§7.3) — so a
  * new app's files take one with nothing added here.
  */
-import type { ResolvedManifest } from '@estiva-app/interop'
+import { actionAppliesTo, type ActionTarget, type ResolvedManifest } from '@estiva-app/interop'
 
 type Manifest = ResolvedManifest['manifest']
 
@@ -31,12 +31,9 @@ export function summaryWarning(value: string): string | undefined {
     : undefined
 }
 
-const appliesTo = (action: { appliesTo?: string | string[] }, kind: number) =>
-  (Array.isArray(action.appliesTo) ? action.appliesTo : [action.appliesTo]).includes(String(kind))
-
-/** The id of the action that changes a summary on this kind, if the manifest declares one (§7.3). */
-export function summaryAction(manifest: Manifest | undefined, kind: number): string | undefined {
-  return manifest?.actions?.find((action) => action.emits?.field === 'summary' && appliesTo(action, kind))?.id
+/** The id of the action that changes a summary on this file, if the manifest declares one (§7.3). */
+export function summaryAction(manifest: Manifest | undefined, target: ActionTarget): string | undefined {
+  return manifest?.actions?.find((action) => action.emits?.field === 'summary' && actionAppliesTo(action, target))?.id
 }
 
 /**
@@ -49,5 +46,5 @@ export function summaryAction(manifest: Manifest | undefined, kind: number): str
 export function summaryRoute(manifest: Manifest | undefined, createAction: string, kind: number): 'seed' | 'change' | undefined {
   const create = manifest?.actions?.find((action) => action.id === createAction)
   if (create?.input?.properties?.summary) return 'seed'
-  return summaryAction(manifest, kind) ? 'change' : undefined
+  return summaryAction(manifest, { kind }) ? 'change' : undefined
 }

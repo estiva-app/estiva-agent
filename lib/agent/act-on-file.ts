@@ -23,15 +23,15 @@ import {
   resolveForeignObject,
   resolveActingManifest,
   resolveManifest,
-  resolveReading,
   withTimes,
+  type ActionTarget,
   type Archive,
   type ProjectionCache,
   type QueryFn,
   type ResolvedManifest,
   type WriteChangeResult,
 } from '@estiva-app/interop'
-import { addrToNaddr, imetaTag, KIND, RELAY_BUSY_MESSAGE, type Imeta } from '@estiva-app/protocol'
+import { addrToNaddr, FILE_KINDS, imetaTag, KIND, RELAY_BUSY_MESSAGE, type Imeta } from '@estiva-app/protocol'
 import { BadRequest, type AgentContext } from './cli'
 import { commentLinkTags } from './links'
 
@@ -127,13 +127,13 @@ export async function archiveOfFile(context: AgentContext, address: string, cach
 export async function actOnFile(
   context: AgentContext,
   file: { address: string; title: string },
-  pick: (manifest: ResolvedManifest['manifest'], kind: number) => string | undefined,
+  pick: (manifest: ResolvedManifest['manifest'], target: ActionTarget) => string | undefined,
   value: string,
   signs: number,
   /** The comment answered; its `place` (block and quote tags) is copied onto the reply (§13.6). */
   replyTo?: { id: string; kind: number; author: string; place?: readonly string[][] },
   /** Refuses a built event whose tags are not the ones the caller means to sign, naming why; `written` is the value it was built with. */
-  shape?: (tags: string[][], folder: string, written: string) => string | undefined,
+  shape?: (tags: string[][], folder: string, written: string, namedType?: string) => string | undefined,
   /** The value's content model when it is not marker text; only one the action declares is accepted. */
   contentFormat?: string,
   /** Files already on the relay, named in `imeta` — a comment's attachments, as every comment box sends them. */
@@ -152,12 +152,20 @@ export async function actOnFile(
   const pointer = pointerOf(file.address)
   const [root] = await query([{ kinds: [pointer.kind], authors: [pointer.pubkey], '#d': [pointer.identifier], limit: 1 }])
   // The file's own app's manifest; for a file no app here opens, the plain one, whose only action is the comment
-  // (fb6e45f8). A `30852` says its type in its `k`, and only by that type can a type nobody opens be told.
+  // (fb6e45f8). A `30852` says its type in its `k`, which picks the app and its actions (§7.3).
   const type = pointer.kind === KIND_NAMED_FILE ? root?.tags.find((t) => t[0] === 'k')?.[1] : undefined
-  const byType = type ? await resolveReading(pointer, query, undefined, type) : null
-  const resolved = byType?.unclaimed ? byType : await resolveActingManifest(pointer, undefined, query)
+  const resolved = await resolveActingManifest(pointer, undefined, query, undefined, type)
   if (!resolved) throw new BadRequest(`No app claims ${file.title}'s kind, so there is no declared way to change it.`)
-  const actionId = pick(resolved.manifest, pointer.kind)
+  let { manifest } = resolved
+  let actionId = pick(manifest, { kind: pointer.kind, namedType: type })
+  const key = pointer.kind === KIND_NAMED_FILE ? type : String(pointer.kind)
+  if (signs === KIND.COMMENT && key && FILE_KINDS.includes(pointer.kind)) {
+    // A comment is every file's (§6.4) and needs no manifest: the protocol's own is written, whether the file's app declares
+    // none (an Artifact) or one by another `id`, which interop would build without the `p` of the people it names.
+    // why: https://github.com/estiva-app/estiva-docs/blob/main/decisions/a-comment-is-the-same-object-in-every-app.md
+    manifest = { ...manifest, actions: [{ id: 'comment', label: 'Comment', appliesTo: [key], emits: { kind: KIND.COMMENT, scope: 'address' }, input: { type: 'string' } }] }
+    actionId = 'comment'
+  }
   if (!actionId && resolved.unclaimed) throw new BadRequest(`No app here opens ${file.title}, so it can be read and commented on, not changed. Nothing was published.`)
   if (!actionId) throw new BadRequest(`${file.title}'s manifest declares no action for that. Nothing was published.`)
   // An empty answer is a file that does not exist or one this key cannot read; the relay does not say which.
@@ -169,8 +177,9 @@ export async function actOnFile(
   /** The event for this value, checked: built by the manifest, the kind this command signs, the tags the caller means. */
   const build = (input: { value: string; prev?: string; createdAtMs: number }) => {
     const built = buildActionEvent({
-      manifest: resolved.manifest,
+      manifest,
       kind: pointer.kind,
+      ...(type ? { type } : {}),
       address: file.address,
       objectAuthor: pointer.pubkey,
       folder,
@@ -188,7 +197,7 @@ export async function actOnFile(
     if (built.kind !== signs) {
       throw new BadRequest(`The manifest read for ${file.title} declares "${actionId}" as a kind:${built.kind}, which this command does not write (it writes ${signs}). Nothing was published.`)
     }
-    const wrong = shape?.(built.tags.filter((tag) => tag[0] !== 'prev'), folder, input.value)
+    const wrong = shape?.(built.tags.filter((tag) => tag[0] !== 'prev'), folder, input.value, type)
     if (wrong) throw new BadRequest(`The manifest read for ${file.title} builds "${actionId}" ${wrong}. Nothing was published.`)
     return built
   }

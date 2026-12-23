@@ -233,6 +233,81 @@ const fixture = () => {
   check('…and it can be commented on', published.length === before + 1 && published.at(-1)?.kind === 1111, said || `${published.length - before} published`)
 }
 {
+  // A type an added app opens by its name (ANE-1): what Claude may change is what that app says for that type.
+  const { context, published, events } = fixture()
+  const say = (id: string, type: string, emits: Record<string, unknown>) => ({ id, label: id, description: `${id} on a ${type}, for anybody in its team.`, effect: 'writes', appliesTo: type, emits, input: { type: 'string' } })
+  const crm = {
+    name: 'CRM',
+    records: { changeKind: 1851, targetTag: 'a', fieldTag: 'field', valueTag: 'value', order: ['ts', 'created_at', 'id'] },
+    projections: { 'acme.customer': { widget: 'card', noun: 'customer', slots: { title: { fold: 'title' } } }, 'acme.deal': { widget: 'card', noun: 'deal', slots: { title: { fold: 'title' } } } },
+    actions: [say('remark', 'acme.customer', { kind: 1111, scope: 'address' }), say('summarize-customer', 'acme.customer', { kind: 1851, field: 'summary' }), { ...say('describe-customer', 'acme.customer', { kind: 1851, field: 'description' }), input: { type: 'string', format: 'estiva-blocks-1' } }, say('archive-customer', 'acme.customer', { kind: 1851, field: 'archived' })],
+  }
+  const app = '9'.repeat(64)
+  events.push(event(31990, [['d', 'crm'], ['k', 'acme.customer'], ['k', 'acme.deal']], JSON.stringify(crm), app))
+  const [customer, deal, signal, artifact] = ['acme.customer', 'acme.deal', 'osnova.highlight', 'osnova.artifact'].map((type, n) => {
+    const d = `6b1e0c2b-9a41-4c0e-8d7f-3b2a1c0d9e8${n}`
+    events.push(event(30852, [['d', d], ['k', type], ['h', FOLDER], ['set', 'title', 'Northwind']]))
+    return `30852:${SELF}:${d}`
+  })
+  const before = published.length
+  const said = await refusal(run('summarize', context, [customer], { summary: 'Buys every spring' }))
+  const sent = published.at(-1)
+  check(
+    'a file of a type an added app opens takes the change that app declares for the type, saying which type it is',
+    published.length === before + 1 && sent?.kind === 1851 && sent.tags.some((t) => t[0] === 'K' && t[1] === 'acme.customer') && sent.tags.some((t) => t[0] === 'field' && t[1] === 'summary') && sent.tags.some((t) => t[0] === 'value' && t[1] === 'Buys every spring') && sent.tags.some((t) => t[0] === 'a' && t[1] === customer),
+    said || JSON.stringify(sent?.tags),
+  )
+  const refused = await refusal(run('summarize', context, [deal], { summary: 'Signed in May' }))
+  check('…and another type of the same app does not take it', published.length === before + 1 && /declares no action for that/.test(refused), refused)
+  const asked = await refusal(run('comment', context, [deal], { body: 'Signed?' }))
+  const onDeal = published.at(-1)
+  check(
+    '…but it takes a comment, though its app declares none for it',
+    published.length === before + 2 && onDeal?.kind === 1111 && onDeal.content === 'Signed?' && onDeal.tags.some((t) => t[0] === 'A' && t[1] === deal) && onDeal.tags.some((t) => t[0] === 'h' && t[1] === FOLDER),
+    asked || JSON.stringify(onDeal?.tags),
+  )
+  const noted = await refusal(run('comment', context, [signal], { body: 'Agreed' }))
+  const comment = published.at(-1)
+  const names = (tag: string, value: string) => !!comment?.tags.some((t) => t[0] === tag && t[1] === value)
+  check(
+    'a signal can be commented on, in its own team',
+    published.length === before + 3 && comment?.kind === 1111 && comment.content === 'Agreed' && comment.pubkey === SELF && names('A', signal) && names('h', FOLDER),
+    noted || JSON.stringify(comment?.tags),
+  )
+  const shown = await refusal(run('comment', context, [artifact], { body: 'Nice' }))
+  check('…and so can an Artifact', published.length === before + 4 && published.at(-1)?.kind === 1111 && !!published.at(-1)?.tags.some((t) => t[0] === 'A' && t[1] === artifact), shown)
+  const told = await refusal(run('comment', context, [customer], { body: `nostr:${encodeNpub(QA2)} have a look`, mention: encodeNpub(QA2) }))
+  check(
+    'a person named in a comment is told, whatever the app calls its own comment action',
+    published.length === before + 5 && published.at(-1)?.kind === 1111 && !!published.at(-1)?.tags.some((t) => t[0] === 'p' && t[1] === QA2),
+    told || JSON.stringify(published.at(-1)?.tags),
+  )
+  const sets = (field: string, address: string) => {
+    const change = published.at(-1)
+    return change?.kind === 1851 && [['a', address], ['K', 'acme.customer'], ['field', field]].every(([tag, value]) => change.tags.some((t) => t[0] === tag && t[1] === value))
+  }
+  const read = await run('show', context, [customer], {})
+  const worded = await refusal(run('describe', context, [customer], { version: read.version, description: 'Orders in March.' }))
+  check('a customer takes a text its app lets be written', published.length === before + 6 && sets('description', customer), worded || JSON.stringify(published.at(-1)?.tags))
+  const archived = await refusal(run('archive', context, [customer], { resolution: 'Moved away' }))
+  check('…and is archived as its app says, with the reason', published.length === before + 7 && sets('archived', customer) && published.at(-1)?.content === 'Moved away' && !!published.at(-1)?.tags.some((t) => t[0] === 'value' && t[1] === 'true'), archived || JSON.stringify(published.at(-1)?.tags))
+}
+{
+  // A comment needs no manifest (SPEC §6.4): a page takes one, and tells who it names, though Leaf declares no comment.
+  const { context, published, events } = fixture()
+  const quiet = JSON.parse(leafManifest.content)
+  quiet.actions = quiet.actions.filter((action: { emits?: { kind?: number } }) => action.emits?.kind !== 1111)
+  events[events.indexOf(leafManifest)] = { ...leafManifest, content: JSON.stringify(quiet) }
+  const before = published.length
+  const said = await refusal(run('comment', context, [created!.address], { body: `nostr:${encodeNpub(QA2)} see this`, mention: encodeNpub(QA2) }))
+  const sent = published.at(-1)
+  check(
+    'a page takes a comment, and the person it names is told, though its app declares none',
+    published.length === before + 1 && sent?.kind === 1111 && sent.tags.some((t) => t[0] === 'A' && t[1] === created!.address) && sent.tags.some((t) => t[0] === 'p' && t[1] === QA2),
+    said || JSON.stringify(sent?.tags),
+  )
+}
+{
   // Somebody else publishing the same id: the link names neither file, as `links` reads it.
   const { context, events } = fixture()
   const d = created!.address.split(':')[2]

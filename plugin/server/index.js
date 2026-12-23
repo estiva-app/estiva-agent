@@ -26237,7 +26237,35 @@ function startsAConversation(emits, properties, kind) {
   const message = objectOf(properties.message);
   return kind === KIND_TEAM2 && emits.kind === KIND_MESSAGE2 && emits.setTag === void 0 && emits.placement === void 0 && emits.listed === void 0 && Object.keys(properties).length === 1 && message?.target === "content" && message.enum === void 0 && message.type !== "pubkey";
 }
+var BASE_TYPES = Object.values(BASE_TYPE_OF_KIND);
+var isKindNumber = (key) => /^\d+$/.test(key);
+function actionKeyOf({ kind, namedType }) {
+  if (kind !== KIND_NAMED_FILE)
+    return String(kind);
+  return namedType && !isKindNumber(namedType) && !BASE_TYPES.includes(namedType) ? namedType : void 0;
+}
+var namedBy = (action) => Array.isArray(action.appliesTo) ? action.appliesTo : [action.appliesTo];
+function actionAppliesTo(action, target) {
+  const key = actionKeyOf(target);
+  return key !== void 0 && namedBy(action).includes(key);
+}
+var appliesToANamedType = (action) => namedBy(action).some((key) => typeof key === "string" && actionKeyOf({ kind: KIND_NAMED_FILE, namedType: key }) !== void 0);
+function unknownValueOf(declared, vocabularies) {
+  const spec = objectOf(declared);
+  if (spec?.type !== void 0 && spec.type !== "string" && spec.type !== "pubkey")
+    return "kind-of-value";
+  const all = objectOf(vocabularies);
+  return typeof spec?.enum === "string" && !(all && Object.hasOwn(all, spec.enum)) ? "choices" : void 0;
+}
 function actionFormOf(declared, kind, context2) {
+  const shape = actionShapeOf(declared, kind, context2);
+  if (!shape || shape === "deletion")
+    return shape;
+  const input = objectOf(objectOf(declared)?.input);
+  const needed = shape === "creation" ? (input?.required ?? []).map((name) => objectOf(input?.properties)?.[name]) : [input];
+  return needed.some((value) => unknownValueOf(value, context2.vocabularies)) ? void 0 : shape;
+}
+function actionShapeOf(declared, kind, context2) {
   const action = objectOf(declared);
   const emits = objectOf(action?.emits);
   if (!action || !emits || typeof action.id !== "string" || typeof action.label !== "string")
@@ -26932,14 +26960,20 @@ function wordOf(value) {
   const word = typeof value === "string" ? value.trim() : "";
   return word.length <= WORD_MAX && /^[\p{L}\p{N}][\p{L}\p{N}\p{M} '’-]*$/u.test(word) ? word : void 0;
 }
-function resolveActions(manifest, kind, folded) {
-  const applies = (action) => (Array.isArray(action.appliesTo) ? action.appliesTo : [action.appliesTo]).includes(String(kind));
+function resolveActions(manifest, target, folded, shownOnly) {
+  const { kind } = target;
   const out = [];
   for (const action of manifest.actions ?? []) {
-    if (!applies(action))
+    if (!actionAppliesTo(action, target))
       continue;
-    if (!actionFormOf(action, kind, manifest))
+    if (manifest.actions.find((one2) => one2.id === action.id) !== action)
       continue;
+    if (!actionFormOf(action, kind, manifest)) {
+      const reason = shownOnly && actionShapeOf(action, kind, manifest) === "change" ? unknownValueOf(action.input, manifest.vocabularies) : void 0;
+      if (reason)
+        shownOnly.push({ field: action.emits.field, label: action.label, current: folded[action.emits.field]?.value, reason });
+      continue;
+    }
     const word = folded.word?.value?.trim().toLowerCase() ?? "";
     if (action === HIGHLIGHT_STATUS_ACTION && !HIGHLIGHT_STATUS_WORDS.has(word))
       continue;
@@ -26973,7 +27007,8 @@ function resolveActions(manifest, kind, folded) {
         ...action.description ? { description: action.description } : {},
         ...action.effect ? { effect: action.effect } : {},
         control: "form",
-        fields: Object.entries(properties).map(([name, spec]) => ({
+        // One this library does not know the value of is not needed, or the creation would not be here: it is left out.
+        fields: Object.entries(properties).filter(([, spec]) => !unknownValueOf(spec, manifest.vocabularies)).map(([name, spec]) => ({
           name,
           type: spec.type ?? "string",
           required: required2.has(name),
@@ -27055,7 +27090,6 @@ function withKnownEffect(action) {
   const { effect: _dropped, ...rest } = action;
   return rest;
 }
-var asArray = (value) => Array.isArray(value) ? value : [value];
 function webTemplate(event, entity) {
   for (const tag4 of event.tags) {
     if (tag4[0] !== "web" || !tag4[1])
@@ -27346,7 +27380,14 @@ var KIND_NAMED_FILE2 = 30852;
 var HIGHLIGHT_TYPE = "osnova.highlight";
 var HIGHLIGHT_MANIFEST_ADDRESS = "spec:6.1/osnova.highlight";
 var HIGHLIGHT_FIRST_VALUES = ["title", "word", "sources"];
-var NAMED_TYPE_FIRST_VALUES = ["title", "summary"];
+var SHARED_TYPE_FIRST_VALUES = ["title", "summary"];
+function isFirstValueOf(root, field) {
+  if (isHighlight(root))
+    return HIGHLIGHT_FIRST_VALUES.includes(field);
+  if (tagValue3(root, "k")?.startsWith("osnova."))
+    return SHARED_TYPE_FIRST_VALUES.includes(field);
+  return isAppField(field) && field !== "description" && field !== ARCHIVED_FIELD && field !== DELETED_FIELD;
+}
 var markedFromAFile = (folded) => !!folded.sources?.value && folded.sources.value !== "[]";
 var HIGHLIGHT_WORDS = ["decision", "update", "insight", "concern", "question", "blocker", "todo"];
 var HIGHLIGHT_NOUNS = { todo: "to-do" };
@@ -27355,7 +27396,7 @@ var HIGHLIGHT_STATUS_ACTION = {
   label: "Status",
   description: "Accept a signal, turn it down, or set it back to waiting. Anyone who may write in its team may answer, the person named as its decider included.",
   effect: "writes",
-  appliesTo: [String(KIND_NAMED_FILE2)],
+  appliesTo: [HIGHLIGHT_TYPE],
   emits: { kind: 1851, field: "status" },
   input: { type: "string", enum: "highlightAnswers" }
 };
@@ -27364,7 +27405,7 @@ var HIGHLIGHT_DECIDER_ACTION = {
   label: "Decided by",
   description: "Say who decided a Decision, by public key. That person becomes a member of it and hears its conversation, as an assignee does on an issue.",
   effect: "writes",
-  appliesTo: [String(KIND_NAMED_FILE2)],
+  appliesTo: [HIGHLIGHT_TYPE],
   emits: { kind: 1851, field: "decider" },
   input: { type: "pubkey" }
 };
@@ -27395,7 +27436,7 @@ var HIGHLIGHT_MANIFEST = {
       label: "Comment",
       description: "Say something about this signal. The comment lands in the team the signal is filed in, and is what every reader of it sees under it.",
       effect: "writes",
-      appliesTo: [String(KIND_NAMED_FILE2)],
+      appliesTo: [HIGHLIGHT_TYPE],
       emits: { kind: KIND_COMMENT3, scope: "address" },
       input: { type: "string" }
     },
@@ -27497,7 +27538,11 @@ function plainReading(namedType) {
   const projection = { widget: "card", ...noun ? { noun } : {}, slots: { title: { fold: "title" } } };
   return {
     ...base,
-    manifest: { ...PLAIN_FILE_MANIFEST, projections: { ...PLAIN_FILE_MANIFEST.projections, [String(KIND_NAMED_FILE2)]: projection } },
+    manifest: {
+      ...PLAIN_FILE_MANIFEST,
+      projections: { ...PLAIN_FILE_MANIFEST.projections, [String(KIND_NAMED_FILE2)]: projection },
+      actions: PLAIN_FILE_MANIFEST.actions.map((action) => ({ ...action, appliesTo: [namedType] }))
+    },
     namedType
   };
 }
@@ -27804,8 +27849,11 @@ async function resolveManifestUncached(pointer, query, cache) {
     throw new Unremembered(null);
   return plainReadingOf(pointer.kind);
 }
-async function creatorsOn(kind, query, cache) {
-  return throughCache(cache, `creators:${kind}`, async () => {
+async function creatorsOn(target, query, cache) {
+  const key = actionKeyOf(target);
+  if (key === void 0)
+    return [];
+  return throughCache(cache, `creators:${key}`, async () => {
     const { events: handlers, listed } = await handlerSweepOf(KIND_HANDLER_INFORMATION, HANDLER_SWEEP_LIMIT, query, cache);
     const creators = [];
     const claimed = /* @__PURE__ */ new Set();
@@ -27813,7 +27861,7 @@ async function creatorsOn(kind, query, cache) {
       const manifest = parseManifest(candidate);
       if (!manifest)
         continue;
-      const makes = (manifest.actions ?? []).filter((action) => isCreationAction(action) && asArray(action.appliesTo).includes(String(kind)) && actionFormOf(action, kind, manifest) === "creation" && !!manifest.projections?.[String(action.emits.kind)] && !claimed.has(action.emits.kind));
+      const makes = (manifest.actions ?? []).filter((action) => isCreationAction(action) && actionAppliesTo(action, target) && actionFormOf(action, target.kind, manifest) === "creation" && !!manifest.projections?.[String(action.emits.kind)] && !claimed.has(action.emits.kind));
       if (makes.length === 0)
         continue;
       for (const action of makes)
@@ -27832,15 +27880,16 @@ async function creatorsOn(kind, query, cache) {
     return creators;
   });
 }
-function creatorsOrNone(kind, query, cache) {
-  return creatorsOn(kind, query, cache).catch(() => []);
+function creatorsOrNone(target, query, cache) {
+  return creatorsOn(target, query, cache).catch(() => []);
 }
-function borrowedFrom(kind, owner, creators) {
+var targetOpened = (kind, namedType) => kind === KIND_NAMED_FILE2 ? { kind, namedType: namedType ?? HIGHLIGHT_TYPE } : { kind };
+function borrowedFrom(target, owner, creators) {
   if (owner.unclaimed)
     return [];
-  const builtIn = kind === KIND_CHANNEL_METADATA ? [FOLDER_CREATOR] : [];
+  const builtIn = target.kind === KIND_CHANNEL_METADATA ? [FOLDER_CREATOR] : [];
   const builtInMakes = new Set(builtIn.flatMap((creator) => (creator.manifest.actions ?? []).map((a) => a.emits.kind)));
-  const ownerMakes = new Set((owner.manifest.actions ?? []).filter((action) => isCreationAction(action) && asArray(action.appliesTo).includes(String(kind))).map((action) => action.emits.kind));
+  const ownerMakes = new Set((owner.manifest.actions ?? []).filter((action) => isCreationAction(action) && actionAppliesTo(action, target)).map((action) => action.emits.kind));
   return [
     ...builtIn,
     ...creators.flatMap((creator) => {
@@ -27851,20 +27900,21 @@ function borrowedFrom(kind, owner, creators) {
     })
   ];
 }
-function borrowedActions(kind, owner, creators) {
-  return borrowedFrom(kind, owner, creators).flatMap((creator) => resolveActions(creator.manifest, kind, {}).map((action) => ({
+function borrowedActions(target, owner, creators) {
+  return borrowedFrom(target, owner, creators).flatMap((creator) => resolveActions(creator.manifest, target, {}).map((action) => ({
     ...action,
     declaredBy: { address: creator.address, ...creator.manifest.name ? { appName: creator.manifest.name } : {} }
   })));
 }
-async function resolveActingManifest(pointer, declaredBy, query, cache) {
+async function resolveActingManifest(pointer, declaredBy, query, cache, namedType) {
   if (pointer.kind === KIND_CHANNEL_METADATA && declaredBy === FOLDER_ACTIONS_ADDRESS)
     return FOLDER_CREATOR;
-  const owner = await resolveReading(pointer, query, cache);
+  const owner = await resolveReading(pointer, query, cache, namedType);
   if (!owner || !declaredBy || declaredBy === owner.address)
     return owner;
-  const creators = await creatorsOn(pointer.kind, query, cache);
-  return borrowedFrom(pointer.kind, owner, creators).find((creator) => creator.address === declaredBy) ?? null;
+  const target = { kind: pointer.kind, namedType };
+  const creators = await creatorsOn(target, query, cache);
+  return borrowedFrom(target, owner, creators).find((creator) => creator.address === declaredBy) ?? null;
 }
 function foldRuleOf(manifest) {
   return manifest.records ?? {
@@ -28084,11 +28134,11 @@ function foldSaid(said, root, also) {
     fields[field] = held;
   }
   if (root?.kind === KIND_NAMED_FILE2) {
-    const firstValues = isHighlight(root) ? HIGHLIGHT_FIRST_VALUES : NAMED_TYPE_FIRST_VALUES;
     for (const t of root.tags) {
-      if (t[0] !== "set" || !firstValues.includes(t[1]) || typeof t[2] !== "string" || t[1] in fields)
+      if (t[0] !== "set" || !isFirstValueOf(root, t[1]) || typeof t[2] !== "string" || t[1] in fields)
         continue;
-      fields[t[1]] = { value: t[2], by: root.pubkey, at: root.created_at, format: formatOf(void 0), id: root.id };
+      const stage = t[2] !== "" ? stageTagOf(root, t[1]) : void 0;
+      fields[t[1]] = { value: t[2], by: root.pubkey, at: root.created_at, format: formatOf(void 0), id: root.id, ...stage ? { stage } : {} };
     }
   }
   return fields;
@@ -28337,6 +28387,7 @@ function buildObject(args2) {
     }
   }
   const deleted = folded[DELETED_FIELD];
+  const offered = bare ? { actions: [] } : actionsOfFile(manifest, projection, root, folded);
   const object3 = {
     // An addressable object's `ref` is its address: stable across the author
     // replacing the event, which the event id is not.
@@ -28353,7 +28404,7 @@ function buildObject(args2) {
     parentRef: parentRefOf(manifest, pointer.kind, root, folded, shape.parent),
     folder: writeFolderOf(root),
     scopedTo: tagValue3(root, "h"),
-    actions: bare ? [] : actionsOfFile(manifest, projection, root, folded),
+    actions: offered.actions,
     viaRecommendation: args2.viaRecommendation,
     changedAt: changedAt3,
     changedBy
@@ -28362,6 +28413,8 @@ function buildObject(args2) {
     object3.naddr = naddr;
     object3.openUrl = args2.webTemplate?.replace("<bech32>", naddr);
   }
+  if (offered.shownOnly)
+    object3.shownOnly = offered.shownOnly;
   const namedType = namedTypeOf(root);
   if (namedType)
     object3.namedType = namedType;
@@ -28392,14 +28445,17 @@ function buildObject(args2) {
 }
 var KIND_FILE_CHANGE2 = 1851;
 function actionsOfFile(manifest, projection, root, folded) {
-  const held = {};
+  const held = /* @__PURE__ */ Object.create(null);
   for (const spec of Object.values(withDefaultSubtitle(projection.slots, root.kind)).flat()) {
     const field = spec.fold ?? (Array.isArray(spec.tag) ? spec.tag[0] : spec.tag);
     const raw = field ? rawSlotValue(spec, root, folded, false)?.value : void 0;
     if (field && raw !== void 0)
       held[field] = raw;
   }
-  return resolveActions(manifest, root.kind, folded).map((action) => action.current === void 0 && action.field ? { ...action, current: held[action.field] } : action);
+  const shown = [];
+  const actions = resolveActions(manifest, { kind: root.kind, namedType: namedTypeOf(root) }, folded, shown).map((action) => action.current === void 0 && action.field ? { ...action, current: held[action.field] } : action);
+  const shownOnly = shown.filter(({ field }) => !actions.some((action) => action.field === field)).map((one2) => ({ ...one2, current: one2.current ?? held[one2.field] }));
+  return { actions, ...shownOnly.length ? { shownOnly } : {} };
 }
 async function resolveForeignObject(naddr, query, lookupPeople, depth = 0, cache, options = {}, forms) {
   const pointer = addressPointerOf(naddr);
@@ -28411,10 +28467,11 @@ async function resolveForeignObject(naddr, query, lookupPeople, depth = 0, cache
   const plan = planObject(naddr, pointer, resolved, depth, forms);
   if (!plan)
     return null;
+  const target = targetOpened(pointer.kind, options.namedType);
   const [read, opened, creators, files] = await Promise.all([
     query(plan.filters),
     openedEvents([plan], query, !options.withoutText),
-    creatorsOrNone(pointer.kind, query, cache),
+    creatorsOrNone(target, query, cache),
     options.folderFiles && pointer.kind === KIND_CHANNEL_METADATA ? folderFilesOf(pointer.identifier, query, lookupPeople, cache) : void 0
   ]);
   const converted = forms ? void 0 : formsOfOpened(plan.address, opened, formChangesOf(opened));
@@ -28443,7 +28500,7 @@ async function resolveForeignObject(naddr, query, lookupPeople, depth = 0, cache
     (lookupPeople ?? peopleViaRelay(query))(peopleOf(assembled)),
     withAbout([assembled.object], query)
   ]);
-  const object3 = withFiles(withBorrowed(withPeople(assembled, people), borrowedActions(pointer.kind, resolved, creators)), files);
+  const object3 = withFiles(withBorrowed(withPeople(assembled, people), borrowedActions(target, resolved, creators)), files);
   return options.withoutText && plan.opened ? textUnread([object3])[0] : object3;
 }
 function withBorrowed(object3, borrowed) {
@@ -29285,7 +29342,7 @@ function childrenFrom(args2) {
 }
 async function childOwnersOf(plan, answered, childChanges, query, cache) {
   const { childFilter, resolved } = plan;
-  if (!childFilter || resolveActions(resolved.manifest, childFilter.kind, {}).length === 0)
+  if (!childFilter || resolveActions(resolved.manifest, { kind: childFilter.kind }, {}).length === 0)
     return /* @__PURE__ */ new Set();
   const movedIn = new Set(movedInAddressesOf(answered, childFilter, resolved.manifest.records));
   const authors = /* @__PURE__ */ new Set([
@@ -29390,7 +29447,7 @@ function buildChildObject(args2) {
     // See the note above: nothing can be declared to act on a regular event, and an event read by its id
     // (`nevent`) may be an older version of its file, its changes unread, so it is offered none either.
     // A child drawn through an app that does not own its kind gets none: they are not its owner's (`childOwnersOf`).
-    actions: addressable && !nevent && ownsKind ? actionsOfFile(manifest, projection, root, folded) : [],
+    ...addressable && !nevent && ownsKind ? actionsOfFile(manifest, projection, root, folded) : { actions: [] },
     viaRecommendation,
     changedAt: changedAtOf(root, folded),
     changedBy: changedByOf(root, folded),
@@ -29485,7 +29542,7 @@ function buildCreationEvent(args2) {
   if (typeof value === "string") {
     return `"${declared.label}" takes a form: ${Object.keys(properties).join(", ")}.`;
   }
-  const allowed = Object.keys(properties);
+  const allowed = Object.keys(properties).filter((name) => !unknownValueOf(properties[name], args2.vocabularies));
   for (const name of Object.keys(value)) {
     if (!allowed.includes(name)) {
       return `"${name}" is not a field of "${declared.label}" \u2014 it takes ${allowed.join(", ")}.`;
@@ -29619,9 +29676,12 @@ function buildOneActionEvent(args2) {
   const declared = manifest.actions?.find((a) => a.id === actionId);
   if (!declared)
     return `This app does not offer "${actionId}".`;
-  const appliesTo3 = Array.isArray(declared.appliesTo) ? declared.appliesTo : [declared.appliesTo];
-  if (!appliesTo3.includes(String(kind))) {
-    return `"${declared.label}" does not apply to a kind ${kind}.`;
+  if (kind === KIND_NAMED_FILE2 && args2.type === void 0) {
+    if (!appliesToANamedType(declared) || actionShapeOf(declared, kind, manifest) !== "comment") {
+      return `"${declared.label}" was not saved: this file's type is not known.`;
+    }
+  } else if (!actionAppliesTo(declared, { kind, namedType: args2.type })) {
+    return kind === KIND_NAMED_FILE2 ? `"${declared.label}" is not an action for ${args2.type}.` : `"${declared.label}" does not apply to a kind ${kind}.`;
   }
   if (!actionFormOf(declared, kind, manifest))
     return `"${declared.label}" can\u2019t be done from here.`;
@@ -32856,10 +32916,15 @@ async function actOnFile(context2, file, pick2, value, signs, replyTo, shape, co
   const pointer = pointerOf(file.address);
   const [root] = await query([{ kinds: [pointer.kind], authors: [pointer.pubkey], "#d": [pointer.identifier], limit: 1 }]);
   const type = pointer.kind === KIND_NAMED_FILE2 ? root?.tags.find((t) => t[0] === "k")?.[1] : void 0;
-  const byType = type ? await resolveReading(pointer, query, void 0, type) : null;
-  const resolved = byType?.unclaimed ? byType : await resolveActingManifest(pointer, void 0, query);
+  const resolved = await resolveActingManifest(pointer, void 0, query, void 0, type);
   if (!resolved) throw new BadRequest(`No app claims ${file.title}'s kind, so there is no declared way to change it.`);
-  const actionId = pick2(resolved.manifest, pointer.kind);
+  let { manifest } = resolved;
+  let actionId = pick2(manifest, { kind: pointer.kind, namedType: type });
+  const key = pointer.kind === KIND_NAMED_FILE2 ? type : String(pointer.kind);
+  if (signs === KIND.COMMENT && key && FILE_KINDS.includes(pointer.kind)) {
+    manifest = { ...manifest, actions: [{ id: "comment", label: "Comment", appliesTo: [key], emits: { kind: KIND.COMMENT, scope: "address" }, input: { type: "string" } }] };
+    actionId = "comment";
+  }
   if (!actionId && resolved.unclaimed) throw new BadRequest(`No app here opens ${file.title}, so it can be read and commented on, not changed. Nothing was published.`);
   if (!actionId) throw new BadRequest(`${file.title}'s manifest declares no action for that. Nothing was published.`);
   if (!root) throw new BadRequest(`Nothing readable at ${file.address}: no such file, or one in a team this key cannot read. Nothing was published.`);
@@ -32868,8 +32933,9 @@ async function actOnFile(context2, file, pick2, value, signs, replyTo, shape, co
   const linkTags = actionId === "comment" ? await commentLinkTags(context2, value, { file: file.address, parent: replyTo?.id }) : void 0;
   const build = (input) => {
     const built2 = buildActionEvent({
-      manifest: resolved.manifest,
+      manifest,
       kind: pointer.kind,
+      ...type ? { type } : {},
       address: file.address,
       objectAuthor: pointer.pubkey,
       folder,
@@ -32887,7 +32953,7 @@ async function actOnFile(context2, file, pick2, value, signs, replyTo, shape, co
     if (built2.kind !== signs) {
       throw new BadRequest(`The manifest read for ${file.title} declares "${actionId}" as a kind:${built2.kind}, which this command does not write (it writes ${signs}). Nothing was published.`);
     }
-    const wrong = shape?.(built2.tags.filter((tag4) => tag4[0] !== "prev"), folder, input.value);
+    const wrong = shape?.(built2.tags.filter((tag4) => tag4[0] !== "prev"), folder, input.value, type);
     if (wrong) throw new BadRequest(`The manifest read for ${file.title} builds "${actionId}" ${wrong}. Nothing was published.`);
     return built2;
   };
@@ -33670,14 +33736,13 @@ function summaryText(text2) {
 function summaryWarning(value) {
   return value.length > SUMMARY_LENGTH ? `The summary is ${value.length} characters, past the ~${SUMMARY_LENGTH} it should be. It was written whole; cards and lists cut it.` : void 0;
 }
-var appliesTo = (action, kind) => (Array.isArray(action.appliesTo) ? action.appliesTo : [action.appliesTo]).includes(String(kind));
-function summaryAction(manifest, kind) {
-  return manifest?.actions?.find((action) => action.emits?.field === "summary" && appliesTo(action, kind))?.id;
+function summaryAction(manifest, target) {
+  return manifest?.actions?.find((action) => action.emits?.field === "summary" && actionAppliesTo(action, target))?.id;
 }
 function summaryRoute(manifest, createAction, kind) {
   const create = manifest?.actions?.find((action) => action.id === createAction);
   if (create?.input?.properties?.summary) return "seed";
-  return summaryAction(manifest, kind) ? "change" : void 0;
+  return summaryAction(manifest, { kind }) ? "change" : void 0;
 }
 
 // lib/agent/text-merge.ts
@@ -43946,10 +44011,9 @@ var readArtifactCommand = {
 // lib/agent/apps/file.ts
 var ADDRESS8 = /^\d+:[0-9a-f]{64}:[^\s]+$/;
 var KIND_FOLDER2 = 39e3;
-var appliesTo2 = (action, kind) => (Array.isArray(action.appliesTo) ? action.appliesTo : [action.appliesTo]).includes(String(kind));
-var describeAction = (manifest, kind) => manifest.actions?.find((action) => action.emits?.field === "description" && appliesTo2(action, kind))?.id;
-var commentAction = (manifest, kind) => manifest.actions?.find((action) => action.emits?.kind === KIND.COMMENT && appliesTo2(action, kind))?.id;
-var archiveAction = (manifest, kind) => manifest.actions?.find((action) => action.emits?.field === "archived" && appliesTo2(action, kind))?.id;
+var describeAction = (manifest, target) => manifest.actions?.find((action) => action.emits?.field === "description" && actionAppliesTo(action, target))?.id;
+var commentAction = (manifest, target) => manifest.actions?.find((action) => action.emits?.kind === KIND.COMMENT && actionAppliesTo(action, target))?.id;
+var archiveAction = (manifest, target) => manifest.actions?.find((action) => action.emits?.field === "archived" && actionAppliesTo(action, target))?.id;
 async function nameOf3(context2, address, cache) {
   if (!ADDRESS8.test(address)) return "its team";
   const above = await resolveForeignObject(addrToNaddr(address), relayQuery(context2), async () => ({}), void 0, cache).catch(() => void 0);
@@ -44003,9 +44067,9 @@ async function fileArg2(context2, args2, command2) {
   return isLink(link) ? fileOfLink(context2, link.trim()) : addressArg(args2, command2);
 }
 function changeShape(address, field, meant, extra = {}) {
-  return (tags, folder, written) => {
+  return (tags, folder, written, namedType) => {
     const value = written ?? meant;
-    const type = changeTypeOf(address);
+    const type = changeTypeOf(address, namedType);
     const expected = { a: address, O: address.split(":").slice(2).join(":"), ...type ? { K: type } : {}, field, value, h: folder, ...extra };
     const names2 = tags.map((tag4) => tag4[0]);
     for (const [name, wanted] of Object.entries(expected)) {
@@ -44169,7 +44233,7 @@ var fileApp = {
         }
         const route = summary ? summaryRoute(resolved.manifest, actionId, kind) : void 0;
         if (summary && !route) throw new BadRequest(`A ${type} takes no summary yet, so --summary has nowhere to go. Nothing was published.`);
-        if (description && !describeAction(resolved.manifest, kind)) throw new BadRequest(`A ${type} takes no text, so --description has nowhere to go. Nothing was published.`);
+        if (description && !describeAction(resolved.manifest, { kind })) throw new BadRequest(`A ${type} takes no text, so --description has nowhere to go. Nothing was published.`);
         const body = description ? await describePlacing(context2, "", void 0, description) : void 0;
         const adds = body ? await planMentionAdds(context2, { file: address, folder: folder.id, saved: fileText(body.value, body.contentFormat), editedFrom: null, asked }) : NO_MENTIONS;
         const built = buildActionEvents({
