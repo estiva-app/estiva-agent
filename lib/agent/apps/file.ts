@@ -21,6 +21,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import {
   buildActionEvents,
   createProjectionCache,
+  actionAppliesTo,
   fieldsSetBy,
   KIND_CHANNEL_METADATA,
   listFolderRecords,
@@ -30,6 +31,7 @@ import {
   resolveActingManifest,
   resolveForeignObject,
   resolveManifest,
+  type ActionTarget,
   type FolderRecord,
   type ForeignObject,
   type ProjectionCache,
@@ -73,22 +75,18 @@ const ADDRESS = /^\d+:[0-9a-f]{64}:[^\s]+$/
 const KIND_FOLDER = 39000
 
 type Manifest = ResolvedManifest['manifest']
-type Action = NonNullable<Manifest['actions']>[number]
 
-const appliesTo = (action: Action, kind: number | string) =>
-  (Array.isArray(action.appliesTo) ? action.appliesTo : [action.appliesTo]).includes(String(kind))
+/** The action that sets a file's text (`field: description`) on this file, if its manifest declares one. */
+const describeAction = (manifest: Manifest, target: ActionTarget) =>
+  manifest.actions?.find((action) => action.emits?.field === 'description' && actionAppliesTo(action, target))?.id
 
-/** The action that sets a file's text (`field: description`) on this kind, if its manifest declares one. */
-const describeAction = (manifest: Manifest, kind: number) =>
-  manifest.actions?.find((action) => action.emits?.field === 'description' && appliesTo(action, kind))?.id
+/** The action that comments on this file: the one emitting a comment on its address (§6.4). */
+const commentAction = (manifest: Manifest, target: ActionTarget) =>
+  manifest.actions?.find((action) => action.emits?.kind === KIND.COMMENT && actionAppliesTo(action, target))?.id
 
-/** The action that comments on this kind: the one emitting a comment on its address (§6.4). */
-const commentAction = (manifest: Manifest, kind: number) =>
-  manifest.actions?.find((action) => action.emits?.kind === KIND.COMMENT && appliesTo(action, kind))?.id
-
-/** The action that archives this kind, or brings it back: the one setting `archived` (FOL-46). */
-const archiveAction = (manifest: Manifest, kind: number) =>
-  manifest.actions?.find((action) => action.emits?.field === 'archived' && appliesTo(action, kind))?.id
+/** The action that archives this file, or brings it back: the one setting `archived` (FOL-46). */
+const archiveAction = (manifest: Manifest, target: ActionTarget) =>
+  manifest.actions?.find((action) => action.emits?.field === 'archived' && actionAppliesTo(action, target))?.id
 
 /** A file above another, by the title a person knows it by — or "its team" when it is a team, named by its channel. */
 async function nameOf(context: AgentContext, address: string, cache: ProjectionCache): Promise<string> {
@@ -173,11 +171,11 @@ async function fileArg(context: AgentContext, args: { positional: string[] }, co
  */
 function changeShape(address: string, field: string, meant: string, extra: Record<string, string> = {}) {
   /** `written` is the value the change was built with: the words meant, or a text's merge onto a newer save (§13.3). */
-  return (tags: string[][], folder: string, written?: string): string | undefined => {
+  return (tags: string[][], folder: string, written?: string, namedType?: string): string | undefined => {
     const value = written ?? meant
     // `O` is the file's id beside its address (SPEC §6.2), which interop writes on every change.
     // `K` is the type of the file it changes (§6.2), which interop writes after `O` on a change to a file.
-    const type = changeTypeOf(address)
+    const type = changeTypeOf(address, namedType)
     const expected: Record<string, string> = { a: address, O: address.split(':').slice(2).join(':'), ...(type ? { K: type } : {}), field, value, h: folder, ...extra }
     const names = tags.map((tag) => tag[0])
     for (const [name, wanted] of Object.entries(expected)) {
@@ -409,7 +407,7 @@ export const fileApp: AgentApp = {
         }
         const route = summary ? summaryRoute(resolved.manifest, actionId, kind) : undefined
         if (summary && !route) throw new BadRequest(`A ${type} takes no summary yet, so --summary has nowhere to go. Nothing was published.`)
-        if (description && !describeAction(resolved.manifest, kind)) throw new BadRequest(`A ${type} takes no text, so --description has nowhere to go. Nothing was published.`)
+        if (description && !describeAction(resolved.manifest, { kind })) throw new BadRequest(`A ${type} takes no text, so --description has nowhere to go. Nothing was published.`)
         const body = description ? await describePlacing(context, '', undefined, description) : undefined
         // A mention in the new text adds the person beside it (§11.8); built now, so a refusal publishes nothing.
         const adds = body ? await planMentionAdds(context, { file: address, folder: folder.id, saved: fileText(body.value, body.contentFormat), editedFrom: null, asked }) : NO_MENTIONS
