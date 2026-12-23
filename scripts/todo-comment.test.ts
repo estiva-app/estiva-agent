@@ -10,6 +10,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { type SignedEvent } from '@estiva-app/protocol'
 import { FOLDER, QA1, SELF, addressOf, check, finish, mine, relay, run, signed, tag } from './fields-relay'
+import { withAddedApps } from './added-apps'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const manifest = JSON.parse(readFileSync(join(here, '../conformance/ship-manifest.json'), 'utf8')) as { event: SignedEvent }
@@ -20,7 +21,7 @@ function workspace() {
   const issue = signed(QA1, 30851, [['d', 'beef0000-0000-4000-8000-000000000001'], ['title', 'Login is slow'], ['h', FOLDER], ['a', addressOf(project)], ['ref', 'LAU-1']])
   const team = signed(QA1, 39000, [['d', FOLDER], ['name', 'QA']])
   const members = signed(QA1, 13534, [['member', QA1, 'member'], ['member', SELF, 'member']])
-  const made = relay([manifest.event, project, issue, team, members, signed(QA1, 0, [], JSON.stringify({ name: 'QA-1' }))], { search: ['osnova.project', 'osnova.issue'] })
+  const made = relay(withAddedApps([manifest.event, project, issue, team, members, signed(QA1, 0, [], JSON.stringify({ name: 'QA-1' }))]), { search: ['osnova.project', 'osnova.issue'] })
   ;(made.context as { owner?: () => string }).owner = () => QA1
   return made
 }

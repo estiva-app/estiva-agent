@@ -17,6 +17,7 @@ import { RELAY_BUSY_MESSAGE, RelayBusyError, type SignedEvent } from '@estiva-ap
 import { failureLine, type AgentContext } from '../lib/agent/cli'
 import { shipApp } from '../lib/agent/apps/ship'
 import { loadWorkspace } from '../lib/agent/apps/ship-workspace'
+import { withAddedApps } from './added-apps'
 
 const here = dirname(fileURLToPath(import.meta.url))
 
@@ -32,7 +33,7 @@ const manifest = JSON.parse(readFileSync(join(here, '..', 'conformance', 'ship-m
 
 /** A relay answering NIP-01 filters over the fixture; `busy` makes reads throw and writes answer as a relay that stayed busy does. */
 function relay(busy: { reads?: boolean; writes?: boolean }) {
-  const events = [...structuredClone(fixture.events), manifest.event]
+  const events = withAddedApps([...structuredClone(fixture.events), manifest.event])
   const published: SignedEvent[] = []
   const values = (e: SignedEvent, name: string) => e.tags.filter((t) => t[0] === name).map((t) => t[1])
   const matches = (e: SignedEvent, filter: Record<string, unknown>) =>

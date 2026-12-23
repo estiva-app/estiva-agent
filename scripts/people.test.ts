@@ -16,6 +16,7 @@ import { schnorr } from '@noble/curves/secp256k1'
 import { sha256 } from '@noble/hashes/sha256'
 import { bytesToHex, utf8ToBytes } from '@noble/hashes/utils'
 import { QA1, SELF, FOLDER, addressOf, check, doc, fieldChange, finish, mine, relay, run, signed, tag, textChange } from './fields-relay'
+import { withAddedApps } from './added-apps'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const manifest = JSON.parse(readFileSync(join(here, '..', 'conformance', 'ship-manifest.json'), 'utf8')) as { event: SignedEvent }
@@ -40,7 +41,7 @@ function workspace(owner: string | undefined) {
     // Miky has touched nothing here: his name is read beside his agent's.
     signed(MIKY, 0, [], JSON.stringify({ name: 'Miky' })),
   ]
-  const made = relay([manifest.event, root, text, status, title, ...profiles])
+  const made = relay(withAddedApps([manifest.event, root, text, status, title, ...profiles]))
   if (owner) Object.assign(made.context, { owner: () => owner })
   return { ...made, addr }
 }

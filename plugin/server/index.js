@@ -27473,7 +27473,7 @@ async function resolveClaimedType(type, pointer, query, cache) {
       namedType: type
     };
   };
-  const [claims2, recommended] = await Promise.all([claimsFor(type, query, cache), recommendationFor(pointer, query, cache, type)]);
+  const [{ manifests: claims2, listed }, recommended] = await Promise.all([claimsFor(type, query, cache), recommendationFor(pointer, query, cache, type)]);
   const recommendedAddress = recommended[0]?.tags.find((t) => t[0] === "a")?.[1];
   const recommendedClaim = recommendedAddress && claims2.find((e) => `${e.kind}:${e.pubkey}:${tagValue3(e, "d") ?? ""}` === recommendedAddress);
   if (recommendedClaim) {
@@ -27486,6 +27486,8 @@ async function resolveClaimedType(type, pointer, query, cache) {
     if (resolved)
       return resolved;
   }
+  if (!listed)
+    throw new Unremembered(null);
   return null;
 }
 function isHighlight(root) {
@@ -27521,42 +27523,74 @@ async function withAbout(objects, query) {
 }
 var HANDLER_SWEEP_LIMIT = 100;
 var RECOMMENDATION_SWEEP_LIMIT = 100;
-var EMPTY_SWEEP = /* @__PURE__ */ Symbol("empty sweep");
-async function handlerSweepOf(kind, limit, query, cache) {
-  const read = async () => {
-    const events = await query([{ kinds: [kind], limit }]);
-    if (events.length === 0)
-      throw EMPTY_SWEEP;
-    return { sweep: true, events, complete: events.length < limit };
+var ADDED_APPS_FILTER = { kinds: [13534], limit: 1 };
+function fromAddedApps(events) {
+  const apps = addedAppsOf(events);
+  return apps && events.filter((e) => e.kind === KIND_HANDLER_INFORMATION && apps.has(e.pubkey));
+}
+function addedAppsOf(events) {
+  const list = events.filter((e) => e.kind === ADDED_APPS_FILTER.kinds[0]).sort((a, b) => b.created_at - a.created_at)[0];
+  return list ? new Set(list.tags.filter((t) => t[0] === "member" && t[2] === "app").map((t) => t[1])) : null;
+}
+async function askManifests(filters, query) {
+  const heard = (answered) => {
+    const counted = fromAddedApps(answered);
+    return { manifests: counted ?? [], listed: counted !== null, answered };
   };
-  try {
-    return await throughCache(cache, `sweep:${kind}`, read);
-  } catch (error2) {
-    if (error2 === EMPTY_SWEEP)
-      return { sweep: true, events: [], complete: false };
-    throw error2;
+  const first = heard(await query([...filters, ADDED_APPS_FILTER]));
+  const apps = [...addedAppsOf(first.answered) ?? []];
+  const held = first.answered.filter((e) => e.kind === KIND_HANDLER_INFORMATION).length;
+  const byAnyone = (f) => f.kinds.includes(KIND_HANDLER_INFORMATION) && !f.authors;
+  const crowded = held > first.manifests.length && filters.some((f) => byAnyone(f) && held >= f.limit);
+  if (!crowded || apps.length === 0)
+    return first;
+  return heard(await query([...filters.map((f) => byAnyone(f) ? { ...f, authors: apps } : f), ADDED_APPS_FILTER]));
+}
+var Unremembered = class {
+  value;
+  constructor(value) {
+    this.value = value;
   }
+};
+var EMPTY_SWEEP = { sweep: true, events: [], complete: false, listed: false };
+async function handlerSweepOf(kind, limit, query, cache) {
+  return throughCache(cache, `sweep:${kind}`, async () => {
+    if (kind !== KIND_HANDLER_INFORMATION) {
+      const events = await query([{ kinds: [kind], limit }]);
+      if (events.length === 0)
+        throw new Unremembered(EMPTY_SWEEP);
+      return { sweep: true, events, complete: events.length < limit, listed: true };
+    }
+    const { manifests, listed, answered } = await askManifests([{ kinds: [kind], limit }], query);
+    const held = answered.filter((e) => e.kind === kind).length;
+    if (held === 0 || !listed)
+      throw new Unremembered({ ...EMPTY_SWEEP, listed });
+    return { sweep: true, events: manifests, complete: held < limit, listed };
+  });
 }
 async function readAllManifests(query, cache) {
   return (await handlerSweepOf(KIND_HANDLER_INFORMATION, HANDLER_SWEEP_LIMIT, query, cache)).events;
 }
 var newestFirst2 = (a, b) => b.created_at - a.created_at || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 async function claimsFor(kind, query, cache) {
+  const ask = () => askManifests([{ kinds: [KIND_HANDLER_INFORMATION], "#k": [kind], limit: 20 }], query);
   if (cache) {
     const all = await handlerSweepOf(KIND_HANDLER_INFORMATION, HANDLER_SWEEP_LIMIT, query, cache);
     if (all.complete) {
       const claims2 = all.events.filter((e) => e.tags.some((t) => t[0] === "k" && t[1] === kind)).sort(newestFirst2).slice(0, 20);
       if (claims2.length > 0)
-        return claims2;
-      const asked = await throughCache(cache, `claims:${kind}`, async () => ({
-        sweep: true,
-        events: await query([{ kinds: [KIND_HANDLER_INFORMATION], "#k": [kind], limit: 20 }]),
-        complete: true
-      }));
-      return [...asked.events];
+        return { manifests: claims2, listed: true };
+      const asked = await throughCache(cache, `claims:${kind}`, async () => {
+        const { manifests, listed } = await ask();
+        const answer2 = { sweep: true, events: manifests, complete: true, listed };
+        if (!listed)
+          throw new Unremembered(answer2);
+        return answer2;
+      });
+      return { manifests: [...asked.events], listed: asked.listed };
     }
   }
-  return query([{ kinds: [KIND_HANDLER_INFORMATION], "#k": [kind], limit: 20 }]);
+  return ask();
 }
 async function recommendationFor(pointer, query, cache, kind = String(pointer.kind)) {
   if (cache) {
@@ -27568,7 +27602,7 @@ async function recommendationFor(pointer, query, cache, kind = String(pointer.ki
 }
 async function resolveAspectApp(aspect, query, cache, entity = "naddr") {
   return throughCache(cache, `aspect:${aspect}:${entity}`, async () => {
-    const handlers = await readAllManifests(query, cache);
+    const { events: handlers, listed } = await handlerSweepOf(KIND_HANDLER_INFORMATION, HANDLER_SWEEP_LIMIT, query, cache);
     for (const candidate of [...handlers].sort((a, b) => b.created_at - a.created_at)) {
       const manifest = parseManifest(candidate);
       if (manifest?.aspect !== aspect)
@@ -27583,10 +27617,21 @@ async function resolveAspectApp(aspect, query, cache, entity = "naddr") {
         webTemplate: template
       };
     }
+    if (!listed)
+      throw new Unremembered(null);
     return null;
   });
 }
 async function throughCache(cache, key, read) {
+  try {
+    return await rememberedOr(cache, key, read);
+  } catch (error2) {
+    if (error2 instanceof Unremembered)
+      return error2.value;
+    throw error2;
+  }
+}
+async function rememberedOr(cache, key, read) {
   const now = Date.now();
   const memo2 = cache?.lookup(key, now);
   if (memo2)
@@ -27675,10 +27720,10 @@ async function resolveManifestUncached(pointer, query, cache) {
   });
   const recommended = await recommendationFor(pointer, query, cache);
   const manifestAddr = recommended[0]?.tags.find((t) => t[0] === "a")?.[1];
-  if (manifestAddr) {
-    const [kind, pubkey, ...rest] = manifestAddr.split(":");
-    const claimedCopy = (await claim2.catch(() => [])).filter((event) => addressOf4(event) === `${Number(kind)}:${pubkey}:${rest.join(":")}`).sort((a, b) => b.created_at - a.created_at);
-    const found = claimedCopy.length ? claimedCopy : await query([{ kinds: [Number(kind)], authors: [pubkey], "#d": [rest.join(":")], limit: 1 }]);
+  if (manifestAddr?.startsWith(`${KIND_HANDLER_INFORMATION}:`)) {
+    const [, pubkey, ...rest] = manifestAddr.split(":");
+    const claimedCopy = (await claim2.then((c) => c.manifests, () => [])).filter((event) => addressOf4(event) === manifestAddr).sort((a, b) => b.created_at - a.created_at);
+    const found = claimedCopy.length ? claimedCopy : (await askManifests([{ kinds: [KIND_HANDLER_INFORMATION], authors: [pubkey], "#d": [rest.join(":")], limit: 1 }], query)).manifests;
     const manifest = found[0] ? parse4(found[0]) : null;
     if (manifest) {
       return {
@@ -27689,7 +27734,7 @@ async function resolveManifestUncached(pointer, query, cache) {
       };
     }
   }
-  const claimed = await claim2;
+  const { manifests: claimed, listed } = await claim2;
   const newest = [...claimed].sort((a, b) => b.created_at - a.created_at);
   for (const candidate of newest) {
     const manifest = parse4(candidate);
@@ -27702,11 +27747,13 @@ async function resolveManifestUncached(pointer, query, cache) {
       };
     }
   }
+  if (!listed)
+    throw new Unremembered(null);
   return null;
 }
 async function creatorsOn(kind, query, cache) {
   return throughCache(cache, `creators:${kind}`, async () => {
-    const handlers = await readAllManifests(query, cache);
+    const { events: handlers, listed } = await handlerSweepOf(KIND_HANDLER_INFORMATION, HANDLER_SWEEP_LIMIT, query, cache);
     const creators = [];
     const claimed = /* @__PURE__ */ new Set();
     for (const candidate of [...handlers].sort((a, b) => b.created_at - a.created_at)) {
@@ -27727,6 +27774,8 @@ async function creatorsOn(kind, query, cache) {
         webTemplate: webTemplate(candidate, "naddr")
       });
     }
+    if (!listed)
+      throw new Unremembered(creators);
     return creators;
   });
 }
@@ -32194,7 +32243,7 @@ function linkReader(options) {
   const shapesOf = () => {
     if (shapes)
       return shapes;
-    const read = (options.manifests ?? (() => query([{ kinds: [KIND_APP_HANDLER], limit: 500 }])))().then((manifests) => {
+    const read = (options.manifests ?? (async () => (await askManifests([{ kinds: [KIND_APP_HANDLER], limit: 500 }], query)).manifests))().then((manifests) => {
       const found = manifests.flatMap((manifest) => urlPatternsOf(manifest));
       for (const shape of found) {
         try {
@@ -32427,7 +32476,6 @@ function originOf(url) {
 }
 
 // lib/agent/links.ts
-var KIND_APP_HANDLER2 = 31990;
 var byRelay = /* @__PURE__ */ new WeakMap();
 function manifestsOf2(context2) {
   const held = byRelay.get(context2.relay);
@@ -32435,7 +32483,7 @@ function manifestsOf2(context2) {
   let read = null;
   const manifests = () => {
     if (read) return read;
-    const asked = context2.relay.queryAll([{ kinds: [KIND_APP_HANDLER2], limit: 500 }]);
+    const asked = readAllManifests((filters) => context2.relay.queryAll(filters));
     read = asked;
     asked.then(
       (found) => {

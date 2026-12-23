@@ -22,6 +22,7 @@ import { fileURLToPath } from 'node:url'
 import { fieldsSetBy } from '@estiva-app/interop'
 import type { SignedEvent } from '@estiva-app/protocol'
 import { FOLDER, QA1, addressOf, check, fieldChange, finish, mine, relay, run, signed, tag } from './fields-relay'
+import { withAddedApps } from './added-apps'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const manifest = JSON.parse(readFileSync(join(here, '..', 'conformance', 'ship-manifest.json'), 'utf8')) as { event: SignedEvent }
@@ -45,7 +46,7 @@ const milestoneOn = (project: SignedEvent, id: string, name: string) =>
  * milestone, Polish; "Flat plan" with none and one issue.
  */
 function workspace() {
-  const events: SignedEvent[] = [manifest.event]
+  const events: SignedEvent[] = withAddedApps([manifest.event])
   const project = signed(QA1, 30850, [['d', 'c0ffee00-0000-4000-8000-000000000001'], ['name', 'Launch plan'], ['buzz-channel', FOLDER]])
   const other = signed(QA1, 30850, [['d', 'c0ffee00-0000-4000-8000-000000000002'], ['name', 'Other plan'], ['buzz-channel', FOLDER]])
   const flat = signed(QA1, 30850, [['d', 'c0ffee00-0000-4000-8000-000000000003'], ['name', 'Flat plan'], ['buzz-channel', FOLDER]])

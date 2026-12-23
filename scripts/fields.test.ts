@@ -23,6 +23,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { SignedEvent } from '@estiva-app/protocol'
 import { QA1, SELF, FOLDER, addressOf, check, doc, fieldChange, finish, mine, relay, run, signed, tag, textChange } from './fields-relay'
+import { withAddedApps } from './added-apps'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const manifest = JSON.parse(readFileSync(join(here, '..', 'conformance', 'ship-manifest.json'), 'utf8')) as { event: SignedEvent }
@@ -36,7 +37,7 @@ function workspace(options: Parameters<typeof relay>[1] & { fieldDelete?: boolea
   const read = textChange(QA1, addr, doc(['b1', 'One, with the rollout in it.'], ['b2', 'Two.']), first.id)
   const status = fieldChange(QA1, addr, 'status', 'planned', root.id)
   const profile = signed(QA1, 0, [], JSON.stringify({ name: 'QA-1' }))
-  return { ...relay([shipManifest, root, first, read, status, profile], options), root, addr, first, read, status }
+  return { ...relay(withAddedApps([shipManifest, root, first, read, status, profile]), options), root, addr, first, read, status }
 }
 
 /** Ship's manifest as ALO-6 redeclares it: `delete-project` is the `deleted` change, `true` or empty. */

@@ -10,6 +10,7 @@
  * manifests Ship and Leaf published. Asserted on the signed events that reach
  * it and the refusals.
  */
+import { withAddedApps } from './added-apps'
 import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -30,7 +31,7 @@ function workspace() {
   const page = signed(QA1, 30842, [['d', PAGE_ID], ['title', 'A Leaf page'], ['h', FOLDER]])
   const members = signed(QA1, 13534, [['member', QA1, 'member'], ['member', SELF, 'member']])
   const team = signed(QA1, 39000, [['d', FOLDER], ['name', 'QA']])
-  const made = relay([manifestOf('ship'), manifestOf('leaf'), project, root, status, page, members, team], { search: ['osnova.project', 'osnova.issue'] })
+  const made = relay(withAddedApps([manifestOf('ship'), manifestOf('leaf'), project, root, status, page, members, team]), { search: ['osnova.project', 'osnova.issue'] })
   ;(made.context as { owner?: () => string | undefined }).owner = () => QA1
   return { ...made, issue: addressOf(root), project: addressOf(project) }
 }

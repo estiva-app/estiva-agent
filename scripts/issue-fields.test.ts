@@ -24,6 +24,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { SignedEvent } from '@estiva-app/protocol'
 import { FOLDER, QA1, SELF, addressOf, check, doc, fieldChange, finish, mine, relay, run, signed, tag, textChange, wordsOfDoc, type RelayOptions } from './fields-relay'
+import { withAddedApps } from './added-apps'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const manifest = JSON.parse(readFileSync(join(here, '..', 'conformance', 'ship-manifest.json'), 'utf8')) as { event: SignedEvent }
@@ -38,7 +39,7 @@ function workspace(options: RelayOptions = {}) {
   const read = textChange(QA1, addr, doc(['b1', 'One, with the rollout in it.'], ['b2', 'Two.']), first.id)
   const status = fieldChange(QA1, addr, 'status', 'todo', root.id)
   const profile = signed(QA1, 0, [], JSON.stringify({ name: 'QA-1' }))
-  return { ...relay([manifest.event, project, root, first, read, status, profile], { search: ISSUES, ...options }), project, root, addr, first, read, status }
+  return { ...relay(withAddedApps([manifest.event, project, root, first, read, status, profile]), { search: ISSUES, ...options }), project, root, addr, first, read, status }
 }
 
 // — Opening an issue prints its text's version —

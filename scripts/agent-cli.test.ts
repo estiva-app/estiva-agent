@@ -31,6 +31,7 @@ import { KIND_EDIT, foldEdits } from '@estiva-app/conversation'
 import type { SignedEvent } from '@estiva-app/protocol'
 import type { Directory } from '../lib/agent/profiles'
 import { withListRead } from './list-read'
+import { withAddedApps } from './added-apps'
 
 /*
   The vocabularies Ship's manifest declares (`issueStatuses`, `statuses`). Since
@@ -1297,7 +1298,7 @@ console.log('— move-project: what the relay is sent, and what the agent says (
   const relayEvent = (kind: number, tags: string[][]): SignedEvent => ({ id: (n++).toString(16).padStart(64, '0'), pubkey: RELAY, kind, created_at: 1_000, content: '', sig: '', tags })
   const team = (id: string, name: string, lists: string[]) => [relayEvent(39000, [['d', id], ['name', name]]), relayEvent(30890, [['d', id], ...lists.map((a) => ['a', a])])]
   const run = async (folders: SignedEvent[], ...answers: (true | string)[]) => {
-    const events = [...fixture.events, manifest.event, ...folders]
+    const events = withAddedApps([...fixture.events, manifest.event, ...folders])
     const sent: SignedEvent[] = []
     const values = (e: SignedEvent, name: string) => e.tags.filter((t) => t[0] === name).map((t) => t[1])
     const matches = (e: SignedEvent, filter: Record<string, unknown>) =>
@@ -1437,7 +1438,7 @@ console.log('— move-project: what the relay is sent, and what the agent says (
       relayEvent(30890, [['d', id]]),
     ]
     const archive = async (folders: SignedEvent[], owner: string | undefined, profile = profileOf(true)) => {
-      const events = [...fixture.events, manifest.event, ...folders, profile]
+      const events = withAddedApps([...fixture.events, manifest.event, ...folders, profile])
       const sent: SignedEvent[] = []
       const values = (e: SignedEvent, name: string) => e.tags.filter((t) => t[0] === name).map((t) => t[1])
       const matches = (e: SignedEvent, filter: Record<string, unknown>) =>

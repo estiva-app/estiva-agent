@@ -38,6 +38,7 @@ import type { SignedEvent } from '@estiva-app/protocol'
 import type { AgentContext } from '../lib/agent/cli'
 import { loadWorkspace } from '../lib/agent/apps/ship-workspace'
 import { shipApp } from '../lib/agent/apps/ship'
+import { withAddedApps } from './added-apps'
 
 const here = dirname(fileURLToPath(import.meta.url))
 
@@ -108,7 +109,8 @@ const strangers = [
 ]
 
 /** A relay over the fixture, the manifest and the stranger, answering NIP-01 filters. */
-const events = [...fixture.events, manifest.event, ...strangers]
+// Both apps are ones the workspace added: who may define a type is settled between them, not by the list.
+const events = withAddedApps([...fixture.events, manifest.event, ...strangers])
 const tagValues = (event: SignedEvent, name: string) => event.tags.filter((tag) => tag[0] === name).map((tag) => tag[1])
 function matches(event: SignedEvent, filter: Record<string, unknown>): boolean {
   if (Array.isArray(filter.ids) && !filter.ids.includes(event.id)) return false
@@ -190,6 +192,19 @@ check(
   "the stranger's own project is read with the manifest they recommend",
   workspace.manifestFor(`30850:${STRANGER}:their-project`)?.manifest.records?.changeKind === 9851,
 )
+
+// The same relay once the workspace has removed the stranger's app: its manifest is still stored, and no longer read (SPEC §2.1).
+{
+  const list = events.find((e) => e.kind === 13534)!
+  const held = events.map((e) => (e === list ? { ...list, tags: list.tags.filter((t) => t[1] !== STRANGER) } : e))
+  const without = async (filters: Record<string, unknown>[]) => held.filter((e) => filters.some((filter) => matches(e, filter)))
+  const after = await loadWorkspace({ relay: { queryAll: without }, signer: { pubkey: STRANGER } } as unknown as AgentContext)
+  check(
+    "a removed app's manifest, still stored, defines nothing, and Ship's still does",
+    after.manifestFor(`30850:${STRANGER}:their-project`)?.manifest.records?.changeKind !== 9851 &&
+      after.manifestFor(`30850:${fixture.events.find((e) => e.kind === 30850)!.pubkey}:${tagValues(fixture.events.find((e) => e.kind === 30850)!, 'd')[0]}`)?.manifest.records?.changeKind === 1851,
+  )
+}
 
 // A comment is a comment, whatever kind the manifest gives it.
 const published: SignedEvent[] = []

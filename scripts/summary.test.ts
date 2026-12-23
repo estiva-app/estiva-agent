@@ -19,6 +19,7 @@ import { timesRead, withListRead } from './list-read'
 import { shipApp } from '../lib/agent/apps/ship'
 import { peekApp } from '../lib/agent/apps/peek'
 import { fileApp } from '../lib/agent/apps/file'
+import { withAddedApps } from './added-apps'
 
 const here = dirname(fileURLToPath(import.meta.url))
 
@@ -76,7 +77,7 @@ withoutWriters.actions = withoutWriters.actions.filter((action: Action) => actio
 for (const action of withoutWriters.actions as Action[]) delete action.input?.properties?.summary
 
 function ship(manifest: unknown, extra: SignedEvent[] = []) {
-  return relay([
+  return relay(withAddedApps([
     ...extra,
     event(31990, [['d', 'ship'], ['k', '30850'], ['k', '30851']], JSON.stringify(manifest)),
     event(31989, [['d', '30850'], ['a', `31990:${SELF}:ship`]]),
@@ -89,7 +90,7 @@ function ship(manifest: unknown, extra: SignedEvent[] = []) {
     event(1851, [['h', FOLDER], ['a', `30851:${SELF}:i2`], ['field', 'summary'], ['value', 'The new line.']]),
     // …and one with none.
     event(30851, [['d', 'i3'], ['title', 'Bare'], ['a', PROJECT], ['h', FOLDER]]),
-  ])
+  ]))
 }
 
 console.log('— Ship: reading —')
@@ -199,12 +200,12 @@ const stalePeekClaim = {
   projections: { 39000: { widget: 'card', slots: { title: { tag: 'name' } } } },
 }
 function peek(claimed = false) {
-  return relay([
+  return relay(withAddedApps([
     ...(claimed ? [event(31990, [['d', 'peek'], ['k', '39000']], JSON.stringify(stalePeekClaim), PEEK_KEY)] : []),
     event(39000, [['d', FOLDER], ['name', 'HQ']], '', RELAY_KEY),
     event(30890, [['d', FOLDER], ['a', `30840:${SELF}:t1`]], '', RELAY_KEY),
     event(30840, [['d', 't1'], ['title', 'Launch'], ['h', FOLDER], ['summary', 'What we call the launch.']]),
-  ])
+  ]))
 }
 
 console.log('\n— Peek —')
@@ -301,11 +302,11 @@ function leaf(withSummarize = true, summarizeKind = 1851, extra: SignedEvent[] =
       ...(withSummarize ? [{ id: 'summarize', label: 'Edit summary', effect: 'writes', appliesTo: ['30842'], emits: { kind: summarizeKind, field: 'summary' }, input: { type: 'string' } }] : []),
     ],
   }
-  return relay([
+  return relay(withAddedApps([
     event(31990, [['d', 'estiva-leaf'], ['k', '30842']], JSON.stringify(manifest), LEAF_KEY),
     ...extra,
     ...(withDoc ? [event(30842, [['d', 'doc1'], ['title', 'Plan'], ['h', FOLDER], ['summary', 'The old line.']])] : []),
-  ])
+  ]))
 }
 
 console.log('\n— Any file, by its address —')

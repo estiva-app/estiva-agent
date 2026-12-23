@@ -6,6 +6,7 @@
 import type { SignedEvent } from '@estiva-app/protocol'
 import { planArtifactSaveFromHtml } from '@estiva-app/protocol/artifact-save'
 import { after, leftOut, priorSignal, saveNew, saveVersion, textChange, withoutHints } from '../lib/agent/apps/artifact'
+import { withAddedApps } from './added-apps'
 
 let failures = 0
 function check(label: string, condition: boolean, detail = '') {
@@ -100,7 +101,7 @@ const LEAF = {
 } as SignedEvent
 /** The relay's answer to a filter: kinds, authors and tag filters, over what was sent and Leaf's listing. */
 function answering(held: SignedEvent[], filters: Record<string, unknown>[]): SignedEvent[] {
-  return held.filter((e) => filters.some((f) => {
+  return withAddedApps(held).filter((e) => filters.some((f) => {
     if (Array.isArray(f.kinds) && !f.kinds.includes(e.kind)) return false
     if (Array.isArray(f.authors) && !f.authors.includes(e.pubkey)) return false
     if (Array.isArray(f.ids) && !f.ids.includes(e.id)) return false

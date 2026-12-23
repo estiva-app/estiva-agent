@@ -10,6 +10,7 @@
  * a relay whose search answers a full page, which only the walk can settle.
  * Asserted on the printed answer and on what the relay was asked.
  */
+import { withAddedApps } from './added-apps'
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -85,7 +86,7 @@ const EVENTS = [
  * `fullSearch` answers every search with a full page. `asked` records every filter.
  */
 function relay({ fullSearch = false, extra = [] as SignedEvent[] } = {}) {
-  const events = [...EVENTS, ...extra]
+  const events = withAddedApps([...EVENTS, ...extra])
   /** The list read (§6.13): each matching first record, and the newest change of each of its fields. */
   const listed = (filter: Record<string, unknown>) =>
     events
