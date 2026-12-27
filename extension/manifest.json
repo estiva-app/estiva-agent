@@ -165,6 +165,10 @@
       "description": "Read any file, a Leaf page included, by its address or link"
     },
     {
+      "name": "file_act",
+      "description": "See what can be changed on any file, whichever app made it, and change it"
+    },
+    {
       "name": "file_blocks",
       "description": "Read a page's blocks by id and the signals already marked from it"
     },

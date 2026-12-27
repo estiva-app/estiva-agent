@@ -33,6 +33,7 @@ import {
   linkReader,
   linksIn,
   matchObjectUrl,
+  MANIFEST_TTL_MS,
   MAX_LINKS_ASKED,
   readAllManifests,
   urlPatternsOf,
@@ -65,8 +66,11 @@ type Manifests = () => Promise<readonly LinkManifest[]>
 const byRelay = new WeakMap<object, Manifests>()
 
 /**
- * The manifests of the apps the workspace added (SPEC §2.1), read once per relay
- * connection and shared by every reader and `addressesOfUrl`. A failed read is
+ * The manifests of the apps the workspace added (SPEC §2.1), shared by every
+ * reader and `addressesOfUrl` on one relay connection, and read again on the
+ * first use after five minutes, as Leaf and Ship do: the MCP server lives for
+ * days, and an app added or removed meanwhile counts from then on (ANE-3).
+ * Never on a timer. A failed read is
  * forgotten, and so is an empty one (a relay still starting, a read before
  * sign-in, one without the workspace's list), as interop's reader forgets its own:
  * kept, every link would name nothing for the MCP server's life.
@@ -77,8 +81,10 @@ function manifestsOf(context: Pick<AgentContext, 'relay'>): Manifests {
   const held = byRelay.get(context.relay)
   if (held) return held
   let read: Promise<readonly LinkManifest[]> | null = null
+  let readAt = 0
   const manifests = () => {
-    if (read) return read
+    if (read && Date.now() - readAt < MANIFEST_TTL_MS) return read
+    readAt = Date.now()
     const asked = readAllManifests((filters) => context.relay.queryAll(filters as never))
     read = asked
     asked.then(

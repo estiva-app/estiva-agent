@@ -40,6 +40,15 @@ export async function relayMembers(context: AgentContext): Promise<string[]> {
 }
 const KIND_RELAY_MEMBERS = 13534
 
+/**
+ * The keys the workspace's list marks a service: an app's or the server's own, never a person to pick (TEA-7).
+ * why: https://github.com/estiva-app/estiva-docs/blob/main/decisions/a-service-key-is-let-in-but-is-not-in-the-company.md
+ */
+export async function serviceKeys(context: AgentContext): Promise<Set<string>> {
+  const [list] = await context.relay.queryAll([{ kinds: [KIND_RELAY_MEMBERS], limit: 1 }] as never)
+  return new Set(list ? list.tags.filter((tag) => tag[0] === 'member' && tag[1] && tag[3] === 'service').map((tag) => tag[1]) : [])
+}
+
 const HEX_KEY = /^[0-9a-f]{64}$/i
 /** NIP-05's local part: `a-z0-9-_.`, case-insensitive. */
 const HANDLE = /^[a-z0-9._-]+$/i
