@@ -247,6 +247,12 @@ function opener(held: { words: FileLinkWords; origins: Map<string, string> }): s
   return word ? held.origins.get(`${KIND_BARE_FILE}/${word}`) : undefined
 }
 
+/** Every host an added app opens a file at by its `naddr`, `/o/<bech32>` (§7.2), a new type's app included: `file show` prints such a link, so it reads one back. */
+function opensFilesAt(manifests: readonly LinkManifest[]): Set<string> {
+  const templates = manifests.flatMap((manifest) => manifest.tags.filter((tag) => tag[0] === 'web' && tag[2] === 'naddr' && tag[1]?.endsWith('/o/<bech32>')))
+  return new Set([...originsByShape(manifests).values(), ...templates.flatMap((tag) => originOf(tag[1]) ?? [])])
+}
+
 /** What a manifest's content declares that ownership turns on: its aspect (§7.8) and the kinds it projects (§6.11). */
 function contentOf(manifest: LinkManifest): { aspect?: unknown; projections?: Record<string, unknown> } | undefined {
   try {
@@ -315,13 +321,12 @@ export async function addressesOfUrl(context: Pick<AgentContext, 'relay'>, url: 
   if (!hit || hit.by === 'id') return []
   // A path on another app's host can read as several kinds (§7.7, LTX-6): ask under each — only
   // addressable ones, where a `d` is one file per author; a manifest anyone can publish names them.
-  const kinds = (hit.kinds ?? (hit.kind === undefined ? undefined : [hit.kind]))?.filter((kind) => kind >= 30000 && kind < 40000)
-  if (kinds?.length === 0) return []
+  // A shape that names no kind asks those its manifest handles (`asks`): the relay refuses a read naming none.
+  const kinds = (hit.kinds ?? (hit.kind === undefined ? (hit.asks ?? []) : [hit.kind])).filter((kind) => kind >= 30000 && kind < 40000)
+  if (kinds.length === 0) return []
   const limit = 10
-  const found = await context.relay.queryAll([{ '#d': [hit.identifier], limit, ...(kinds ? { kinds } : {}) }])
-  // A shape that names no kind asks every one; only an addressable answer is a file, as the reader counts it.
-  const files = found.filter((event) => event.kind >= 30000 && event.kind < 40000)
-  const names = [...new Set(files.map((event) => `${event.kind}:${event.pubkey}:${hit.identifier}`))]
+  const found = await context.relay.queryAll([{ '#d': [hit.identifier], limit, kinds }])
+  const names = [...new Set(found.map((event) => `${event.kind}:${event.pubkey}:${hit.identifier}`))]
   // A full page can hide another holder behind newer events of one author: then it names none.
   return found.length >= limit && names.length === 1 ? [] : names
 }
@@ -332,7 +337,7 @@ export async function addressesOfUrl(context: Pick<AgentContext, 'relay'>, url: 
  */
 export async function fileOfLink(context: Pick<AgentContext, 'relay'>, link: string): Promise<string> {
   // An `/o/<naddr>` link (LIN-6) names one author's file exactly; the command reads it and refuses it if unreadable.
-  // Only the whole path, on a host an app that owns a kind declares (§7.7): never an naddr in a query, a fragment or on another host.
+  // Only the whole path, on a host an added app opens files at (§7.7): never an naddr in a query, a fragment or on another host.
   let url: URL | undefined
   try {
     url = new URL(link)
@@ -340,7 +345,7 @@ export async function fileOfLink(context: Pick<AgentContext, 'relay'>, link: str
     url = undefined
   }
   const naddr = url ? /^\/o\/(naddr1[02-9ac-hj-np-z]+)\/?$/.exec(url.pathname)?.[1] : undefined
-  if (naddr && url && new Set(originsByShape(await manifestsOf(context)()).values()).has(url.origin)) {
+  if (naddr && url && opensFilesAt(await manifestsOf(context)()).has(url.origin)) {
     let address: string | undefined
     try {
       address = naddrToAddr(naddr)

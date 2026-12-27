@@ -32219,8 +32219,10 @@ function eventIdFromRef(ref) {
   const match = TRAILING_EVENT_ID_RE.exec(ref);
   return match ? match[1].toLowerCase() : null;
 }
+var KIND_NAMED_FILE3 = 30852;
 function urlPatternsOf(event) {
   const own2 = new Set(event.tags.filter((tag4) => tag4[0] === "web" && tag4[1]).map((tag4) => originOfUrl(tag4[1])));
+  const handles = [...new Set(event.tags.filter((tag4) => tag4[0] === "k" && tag4[1]).map((tag4) => /^\d+$/.test(tag4[1]) ? Number(tag4[1]) : KIND_NAMED_FILE3))];
   const out = [];
   for (const tag4 of event.tags) {
     if (tag4[0] !== "urls" || !tag4[1])
@@ -32229,7 +32231,7 @@ function urlPatternsOf(event) {
     if (origin === null || !own2.has(origin))
       continue;
     const kind = tag4[2] ? Number(tag4[2]) : void 0;
-    out.push({ pattern: tag4[1], ...Number.isInteger(kind) ? { kind } : {} });
+    out.push({ pattern: tag4[1], ...Number.isInteger(kind) ? { kind } : { handles } });
   }
   return out;
 }
@@ -32239,15 +32241,15 @@ function matchObjectUrl(url, patterns) {
   if (!target)
     return null;
   const origin = `${target.scheme}://${target.host}`;
-  const shapes = patterns.flatMap(({ pattern, kind }) => {
+  const shapes = patterns.flatMap(({ pattern, kind, handles }) => {
     const shape = splitUrl(pattern);
-    return shape ? [{ shape, kind, own: `${shape.scheme}://${shape.host}` === origin }] : [];
+    return shape ? [{ shape, kind, handles, own: `${shape.scheme}://${shape.host}` === origin }] : [];
   });
   if (!shapes.some(({ own: own2 }) => own2))
     return null;
   const onOwn = [];
   const elsewhere = [];
-  for (const { shape, kind, own: own2 } of shapes) {
+  for (const { shape, kind, handles, own: own2 } of shapes) {
     if (shape.fragmented !== target.fragmented)
       continue;
     if (!own2 && (shape.fragmented || kind === void 0))
@@ -32278,7 +32280,7 @@ function matchObjectUrl(url, patterns) {
     const block = readBlock(shape.hash, target.hash);
     const match = {
       ...query ? { ...query, within: path } : path,
-      ...kind === void 0 ? {} : { kind },
+      ...kind !== void 0 ? { kind } : handles ? { asks: handles } : {},
       ...block === void 0 ? {} : { block }
     };
     const specificity = declared.length * 2 + (block === void 0 ? 0 : 1);
@@ -32296,8 +32298,12 @@ function chosen(candidates) {
   const same = candidates.map((c) => c.match).filter((match) => identityOf(match) === identityOf(first));
   const named = { ...first };
   delete named.kind;
-  if (same.some((match) => match.kind === void 0))
-    return named;
+  delete named.asks;
+  if (same.some((match) => match.kind === void 0)) {
+    if (same.some((match) => match.kind === void 0 && match.asks === void 0))
+      return named;
+    return { ...named, asks: [...new Set(same.flatMap((match) => match.asks ?? [match.kind]))].sort((a, b) => a - b) };
+  }
   const kinds = [...new Set(same.map((match) => match.kind))].sort((a, b) => a - b);
   return kinds.length === 1 ? { ...named, kind: kinds[0] } : { ...named, kinds };
 }
@@ -32487,10 +32493,10 @@ function linkReader(options) {
       return { value: null, unread: true };
     if (hit.by === "id")
       return { value: EVENT_ID4.test(hit.identifier) ? hit.identifier.toLowerCase() : null };
-    const kinds = (hit.kinds ?? (hit.kind === void 0 ? void 0 : [hit.kind]))?.filter((kind) => kind >= 3e4 && kind < 4e4);
-    if (kinds?.length === 0)
+    const kinds = (hit.kinds ?? (hit.kind === void 0 ? hit.asks ?? [] : [hit.kind])).filter((kind) => kind >= 3e4 && kind < 4e4);
+    if (kinds.length === 0)
       return { value: null };
-    const found = (await query([{ "#d": [hit.identifier], limit: 2, ...kinds ? { kinds } : {} }])).filter((event) => event.kind >= 3e4 && event.kind < 4e4);
+    const found = await query([{ "#d": [hit.identifier], limit: 2, kinds }]);
     const authors = new Set(found.map((event) => `${event.kind}:${event.pubkey.toLowerCase()}`));
     if (authors.size !== 1)
       return { value: null };
@@ -32617,7 +32623,7 @@ function writtenOpenerOf(url, opens, origin, declared) {
 // node_modules/@estiva-app/interop/dist/fileLink.js
 var KIND_HANDLER_INFORMATION2 = 31990;
 var KIND_BARE_FILE2 = 30840;
-var KIND_NAMED_FILE3 = 30852;
+var KIND_NAMED_FILE4 = 30852;
 var WORD = /^[a-z][a-z0-9-]*$/;
 var RESERVED_WORDS = ["o", "app"];
 var ADDRESS6 = /^(\d+):([0-9a-f]{64}):([^]*)$/;
@@ -32628,7 +32634,7 @@ function fileLinkWordsOf(manifests) {
   const origins = [...new Set(patterns.map((p) => originOf(p.pattern)).filter((o) => o !== null))];
   const byKind2 = {};
   for (const kind of FILE_KINDS) {
-    if (kind === KIND_NAMED_FILE3)
+    if (kind === KIND_NAMED_FILE4)
       continue;
     const owner = published3.find((m) => kind === KIND_BARE_FILE2 ? opensConversations(m) : claims(m, kind));
     const word = owner && ownersWord(owner, kind);
@@ -32672,7 +32678,7 @@ function readsBackEverywhere(word, kind, patterns, origins) {
     const match = matchObjectUrl(`${origin}/${word}/${d}`, patterns);
     if (match === null || match.by !== "d" || match.identifier !== d || match.within)
       return false;
-    return match.kind === kind || match.kind === void 0 && match.kinds === void 0;
+    return match.kind === kind || match.kind === void 0 && match.kinds === void 0 && (match.asks?.includes(kind) ?? true);
   });
 }
 function originOf(url) {
@@ -32788,6 +32794,10 @@ function opener(held) {
   const word = held.words.byKind[KIND_BARE_FILE];
   return word ? held.origins.get(`${KIND_BARE_FILE}/${word}`) : void 0;
 }
+function opensFilesAt(manifests) {
+  const templates = manifests.flatMap((manifest) => manifest.tags.filter((tag4) => tag4[0] === "web" && tag4[2] === "naddr" && tag4[1]?.endsWith("/o/<bech32>")));
+  return /* @__PURE__ */ new Set([...originsByShape(manifests).values(), ...templates.flatMap((tag4) => originOf2(tag4[1]) ?? [])]);
+}
 function contentOf(manifest) {
   try {
     const parsed = JSON.parse(manifest.content);
@@ -32818,12 +32828,11 @@ async function commentLinkTags(context2, body, own2, options = {}) {
 async function addressesOfUrl(context2, url) {
   const hit = matchObjectUrl(url, (await manifestsOf2(context2)()).flatMap((manifest) => urlPatternsOf(manifest)));
   if (!hit || hit.by === "id") return [];
-  const kinds = (hit.kinds ?? (hit.kind === void 0 ? void 0 : [hit.kind]))?.filter((kind) => kind >= 3e4 && kind < 4e4);
-  if (kinds?.length === 0) return [];
+  const kinds = (hit.kinds ?? (hit.kind === void 0 ? hit.asks ?? [] : [hit.kind])).filter((kind) => kind >= 3e4 && kind < 4e4);
+  if (kinds.length === 0) return [];
   const limit = 10;
-  const found = await context2.relay.queryAll([{ "#d": [hit.identifier], limit, ...kinds ? { kinds } : {} }]);
-  const files = found.filter((event) => event.kind >= 3e4 && event.kind < 4e4);
-  const names2 = [...new Set(files.map((event) => `${event.kind}:${event.pubkey}:${hit.identifier}`))];
+  const found = await context2.relay.queryAll([{ "#d": [hit.identifier], limit, kinds }]);
+  const names2 = [...new Set(found.map((event) => `${event.kind}:${event.pubkey}:${hit.identifier}`))];
   return found.length >= limit && names2.length === 1 ? [] : names2;
 }
 async function fileOfLink(context2, link) {
@@ -32834,7 +32843,7 @@ async function fileOfLink(context2, link) {
     url = void 0;
   }
   const naddr = url ? /^\/o\/(naddr1[02-9ac-hj-np-z]+)\/?$/.exec(url.pathname)?.[1] : void 0;
-  if (naddr && url && new Set(originsByShape(await manifestsOf2(context2)()).values()).has(url.origin)) {
+  if (naddr && url && opensFilesAt(await manifestsOf2(context2)()).has(url.origin)) {
     let address;
     try {
       address = naddrToAddr(naddr);
@@ -43985,7 +43994,7 @@ function planArtifactSaveFromHtml(html, prior = {}, options = {}) {
 }
 
 // lib/agent/apps/artifact.ts
-var KIND_NAMED_FILE4 = 30852;
+var KIND_NAMED_FILE5 = 30852;
 var KIND_FOLDER_COMMAND2 = 1852;
 var HIGHLIGHT2 = "osnova.highlight";
 async function htmlOf(args2) {
@@ -44010,7 +44019,7 @@ function teamOf(folders, reference) {
 }
 async function readArtifact(context2, address) {
   const pointer = pointerOf(address);
-  if (pointer.kind !== KIND_NAMED_FILE4) throw new BadRequest(`${address} is not an Artifact (a kind:30852). Nothing was published.`);
+  if (pointer.kind !== KIND_NAMED_FILE5) throw new BadRequest(`${address} is not an Artifact (a kind:30852). Nothing was published.`);
   const query = relayQuery(context2);
   const [opened, team] = await Promise.all([openFile(query, { kind: pointer.kind, pubkey: pointer.pubkey, d: pointer.identifier }, { text: true }), folderOfFile(context2, address)]);
   if (!opened || !team) throw new BadRequest(`Nothing readable at ${address}: no such Artifact, or one in a team this key cannot read.`);
@@ -44019,10 +44028,10 @@ async function readArtifact(context2, address) {
   if (field && field.format !== HTML_FORMAT) throw new BadRequest(`${address} holds text that is not a page (${field.format ?? "marker text"}). Nothing was published.`);
   const inTeam = (e) => tag3(e, "h") === team;
   const [highlights, comments] = await Promise.all([
-    query([{ kinds: [KIND_NAMED_FILE4], "#k": [HIGHLIGHT2], "#o": [pointer.identifier], "#h": [team] }]).then((all) => all.filter(inTeam)),
+    query([{ kinds: [KIND_NAMED_FILE5], "#k": [HIGHLIGHT2], "#o": [pointer.identifier], "#h": [team] }]).then((all) => all.filter(inTeam)),
     query([{ kinds: [KIND_COMMENT], "#A": [address], "#h": [team] }]).then((all) => all.filter(inTeam))
   ]);
-  const sourceChanges = highlights.length ? await query([{ kinds: [KIND_CHANGE], "#a": highlights.map((h) => `${KIND_NAMED_FILE4}:${h.pubkey}:${tag3(h, "d")}`) }]) : [];
+  const sourceChanges = highlights.length ? await query([{ kinds: [KIND_CHANGE], "#a": highlights.map((h) => `${KIND_NAMED_FILE5}:${h.pubkey}:${tag3(h, "d")}`) }]) : [];
   return {
     address,
     d: pointer.identifier,
@@ -44041,7 +44050,7 @@ async function readArtifact(context2, address) {
 var tag3 = (event, name) => event.tags.find((t) => t[0] === name)?.[1];
 var withoutHints = (html) => html.replace(/\s+data-(?:signal|comment)\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "");
 function priorSignal(root, changes) {
-  const address = `${KIND_NAMED_FILE4}:${root.pubkey}:${tag3(root, "d")}`;
+  const address = `${KIND_NAMED_FILE5}:${root.pubkey}:${tag3(root, "d")}`;
   const first = (field) => root.tags.find((t) => t[0] === "set" && t[1] === field)?.[2];
   const sources = [first("sources"), ...changes.filter((c) => tag3(c, "a") === address && tag3(c, "field") === "sources").map((c) => tag3(c, "value"))];
   const blocks = /* @__PURE__ */ new Set();
@@ -44102,12 +44111,12 @@ function passageComment(stored, text2, place, at) {
     content: text2,
     tags: [
       ["A", stored.address],
-      ["K", String(KIND_NAMED_FILE4)],
+      ["K", String(KIND_NAMED_FILE5)],
       ["P", stored.maker],
       ["O", stored.d],
       ["K", ARTIFACT_TYPE],
       ["a", stored.address],
-      ["k", String(KIND_NAMED_FILE4)],
+      ["k", String(KIND_NAMED_FILE5)],
       ["o", stored.d],
       ["k", ARTIFACT_TYPE],
       ["p", stored.maker],
@@ -44126,7 +44135,7 @@ async function tellFor(context2, maker) {
 }
 var saveArtifactCommand = {
   name: "save-artifact",
-  signs: [KIND_NAMED_FILE4, KIND_FOLDER_COMMAND2, KIND_CHANGE, KIND_COMMENT],
+  signs: [KIND_NAMED_FILE5, KIND_FOLDER_COMMAND2, KIND_CHANGE, KIND_COMMENT],
   summary: "save an HTML page to a Leaf team as an Artifact, or a new version of one: scripts and outside pictures go, marks become signals",
   usage: 'save-artifact (--folder <team name|id> | --to <30852:pubkey:d> --version <pin from `file artifact`>) --html <path|-> [--title "..."] [--summary "..."] [--why "..."]',
   async run(context2, args2) {
@@ -44159,7 +44168,7 @@ async function saveNew(context2, team, html, given, now) {
   if (!title) throw new BadRequest("The page has no <title> or <h1>: give it one with --title. Nothing was published.");
   const summary = given.summary?.trim();
   const d = randomUUID2();
-  const address = `${KIND_NAMED_FILE4}:${me}:${d}`;
+  const address = `${KIND_NAMED_FILE5}:${me}:${d}`;
   const stored = { address, d, maker: me, team: team.id };
   const [root] = await signAll(context2, [artifactRootEvent({ d, team: team.id, title, ...summary ? { summary } : {} }, now)]);
   const [add, change2] = await signAll(context2, [

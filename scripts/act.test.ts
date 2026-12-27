@@ -11,7 +11,7 @@ import { createHash } from 'node:crypto'
 import type { SignedEvent } from '@estiva-app/protocol'
 import type { AgentContext } from '../lib/agent/cli'
 import { fileApp } from '../lib/agent/apps/file'
-import { fileOfLink } from '../lib/agent/links'
+import { commentLinkTags, fileOfLink, printedLinks } from '../lib/agent/links'
 import { withAddedApps } from './added-apps'
 import { timesRead, withListRead } from './list-read'
 
@@ -247,6 +247,18 @@ await refuses('a comment’s link does not stand for their word', { ...accept, b
 {
   const replaced = [...entry('decision'), event(1851, [['a', ENTRY], ['O', E], ['K', 'osnova.highlight'], ['field', 'status'], ['value', 'superseded'], ['h', TEAM]], '', SELF)]
   await refuses('a replaced Decision is brought back in Ship', { ...accept, by: OWNER }, /brought back in Ship/, replaced, ENTRY)
+}
+
+// A new type's links: the path its app declares, naming no kind, and the /o/ link `file show` prints (§7.7).
+{
+  const { context } = relay(withAddedApps([...people, customer(), manifest()], OWNER, OTHER))
+  const own = `${HOST}/customer/test-customer-${D}`
+  const shown = (await fileApp.commands.find((one) => one.name === 'show')!.run(context, { positional: [CUSTOMER], flags: {} } as never)) as { url?: string }
+  check('the link shown for a customer reads back as that customer', !!shown.url?.startsWith(`${HOST}/o/naddr1`) && (await fileOfLink(context, shown.url).catch((e: Error) => e.message)) === CUSTOMER, String(shown.url))
+  const [printed] = await printedLinks(context, `See ${own} today.`, 'marker').catch((e: Error) => [{ to: e.message, draws: 'link' as const }])
+  check("the app's own link in a text draws as the customer", printed?.to === CUSTOMER && printed.draws === 'chip', JSON.stringify(printed))
+  const tags = await commentLinkTags(context, `See ${own} today.`, { file: `30851:${OTHER}:${'9'.repeat(8)}-1111-4111-8111-111111111111` }).catch((e: Error) => [[e.message]])
+  check('a comment holding it names the customer', tags.some((t) => t[0] === 'a' && t[1] === CUSTOMER), JSON.stringify(tags))
 }
 
 // An open session: the apps are read again after five minutes, on use.

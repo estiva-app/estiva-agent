@@ -324,10 +324,10 @@ const fixture = () => {
   check('…and a full page of one author’s events never opens theirs', out.address === undefined && String(out.error).includes('not a link to a file'), out.error ?? out.address)
 }
 {
-  // A manifest whose link shape names no kind asks every kind: an event that is no file, carrying the same id, is not a second holder.
+  // A link shape that names no kind asks the kinds its manifest handles (SPEC §7.7): an event of another kind, carrying the same id, is not a second holder.
   const { context, events } = fixture()
   const d = created!.address.split(':')[2]
-  events.push(event(31990, [['d', 'wiki'], ['web', 'https://wiki.example'], ['urls', 'https://wiki.example/page/<d>']], '', QA2))
+  events.push(event(31990, [['d', 'wiki'], ['k', '30842'], ['web', 'https://wiki.example'], ['urls', 'https://wiki.example/page/<d>']], '', QA2))
   events.push(event(1, [['d', d]], 'not a file', QA2))
   const out = await run('show', context, [`https://wiki.example/page/${d}`], {}).catch((error: Error) => ({ error: error.message }) as Record<string, any>)
   check('…and a link whose shape names no kind opens the one file holding its id, never counting an event that is not a file', out.address === created!.address, out.error ?? out.address)
