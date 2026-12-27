@@ -62,6 +62,7 @@ import { fileLinkOf, fileOfLink, isLink, printedLinks } from '../links'
 import { askedToMentionInText, fileText, mentionedKeys, NO_MENTIONS, planMentionAdds, publishMentionAdds, relayMembers, withMentions } from '../mentions'
 import { profilesOf } from '../profiles'
 import { resolveOne } from '../resolve'
+import { actCommand } from './act'
 import { addToInitiativeCommand, initiativesCommand, printedInitiatives } from './initiatives'
 import { blocksCommand, markCommand } from './marks'
 import { readArtifactCommand, saveArtifactCommand } from './artifact'
@@ -157,7 +158,7 @@ export async function commentOnFile(context: AgentContext, address: string, args
  * A command's file: its address, or an app link to it (ANA-2), read as `links` reads one — the host
  * and type against the published manifests' `urls` (§7.7), so no app's route is known here.
  */
-async function fileArg(context: AgentContext, args: { positional: string[] }, command: string): Promise<string> {
+export async function fileArg(context: AgentContext, args: { positional: string[] }, command: string): Promise<string> {
   const link = args.positional[0]
   return isLink(link) ? fileOfLink(context, link.trim()) : addressArg(args, command)
 }
@@ -167,9 +168,9 @@ async function fileArg(context: AgentContext, args: { positional: string[] }, co
  * asked for, the file's own Folder as `h`, an optional `ts`, and `extra` (a content format). A manifest
  * is found by the newest claim on the kind until the workspace's list of apps exists, so any member can
  * publish one; pinning the tags means such a manifest can make this refuse, never make the agent sign
- * something else.
+ * something else. `stage` is what a chosen option means (§6.2): the one `stage` tag the change then carries.
  */
-function changeShape(address: string, field: string, meant: string, extra: Record<string, string> = {}) {
+export function changeShape(address: string, field: string, meant: string, extra: Record<string, string> = {}, stage?: string) {
   /** `written` is the value the change was built with: the words meant, or a text's merge onto a newer save (§13.3). */
   return (tags: string[][], folder: string, written?: string, namedType?: string): string | undefined => {
     const value = written ?? meant
@@ -185,7 +186,9 @@ function changeShape(address: string, field: string, meant: string, extra: Recor
     // A block document names each file it places in `imeta`, as the relay requires (§13.3) — those, and no others.
     const files = JSON.stringify(attachmentsInDocument(value, extra[CONTENT_FORMAT_TAG]).map(imetaTag))
     if (JSON.stringify(tags.filter((tag) => tag[0] === 'imeta')) !== files) return `with imeta tags that are not the files its text places`
-    const stray = names.find((name) => !(name in expected) && name !== 'ts' && name !== 'imeta')
+    const stages = JSON.stringify(tags.filter((tag) => tag[0] === 'stage'))
+    if (stages !== JSON.stringify(stage ? [['stage', field, stage]] : [])) return `with a stage that is not the one its value means`
+    const stray = names.find((name) => !(name in expected) && name !== 'ts' && name !== 'imeta' && name !== 'stage')
     return stray ? `with a "${stray}" tag a ${field} change does not carry` : undefined
   }
 }
@@ -366,6 +369,19 @@ async function printedComments(context: AgentContext, address: string, cache: Pr
   }))
 }
 
+/** A file's status and its other values, as its app names them: a customer's stage, its owner (ANE-3). */
+async function shownValues(context: AgentContext, file: ForeignObject) {
+  const status = file.slots.status?.value
+  const held = file.meta.filter((slot) => slot.value)
+  const people = await profilesOf(relayQuery(context), held.filter((slot) => slot.isPubkey).map((slot) => slot.value))
+  const properties = held.map((slot) => ({
+    // An app may leave a slot unnamed: its field says what it is.
+    label: slot.label ?? slot.field,
+    value: slot.isPubkey ? (people.get(slot.value)?.name ?? `${slot.value.slice(0, 8)}…`) : slot.value,
+  }))
+  return { ...(status ? { status } : {}), ...(properties.length ? { properties } : {}) }
+}
+
 export const fileApp: AgentApp = {
   name: 'file',
   summary: 'any file by its address, through its own app’s manifest',
@@ -506,6 +522,7 @@ export const fileApp: AgentApp = {
           // A file no app the workspace added opens (fb6e45f8): what it is, and that nothing here opens or changes it.
           ...(file.unclaimed ? { type: file.noun, note: 'No app here opens this file. It can be read and commented on, not changed.' } : {}),
           summary: file.slots.subtitle?.value,
+          ...(await shownValues(context, file)),
           folder: folder?.name ?? folderId,
           // `file create --folder` takes it, where two Folders can share a name.
           folderId,
@@ -528,6 +545,7 @@ export const fileApp: AgentApp = {
         }
       },
     },
+    actCommand,
     blocksCommand,
     markCommand,
     saveArtifactCommand,

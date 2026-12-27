@@ -279,6 +279,28 @@ as its note — how a Leaf page or a Peek topic is archived, which `ship archive
 does not reach. `--unarchive` brings it back; one hidden only with a file above
 it is said so, with nothing published.
 
+**What can be done to any file, and doing it** (ANE-3; `lib/agent/apps/act.ts`):
+`file act <kind:pubkey:d | link>` (MCP `file_act`) lists what the file's app
+lets every app change on it, from its manifest alone: each action, what it
+takes, its choices and the value now, and under `shownOnly` the values that are
+only shown, with why. `--action <id> --value "…" --note "<why>"` makes one
+change, the `kind:1851` a card in Peek writes, with the note as its why
+(record an-agents-change-says-why-in-its-note). A choice is given by its value
+or its label, a person by key, npub or handle, `--value ""` clears a person.
+Refused with the reason and nothing published: a value outside the choices
+(they are listed), a kind of value this version does not know, an archived
+file, one no app here opens, and the title, summary, text, archive, delete and
+the file it belongs to, which have their own commands or their own app. Unlike
+a card it also changes a shared field no card draws.
+A Decision or an Update is accepted or turned down only on the word of the
+person you work for, said in the session: `--by` them, and the note says so;
+nobody else's word is taken (Miky, 27 Dec). A To-do is answered in Ship.
+`file show` prints any file's `status` and `properties` in words.
+
+**An open MCP server learns a new app within five minutes** (ANE-3): the
+manifests behind `fileOfLink` are read again on the next use once they are five
+minutes old, interop's `MANIFEST_TTL_MS`.
+
 **Resolving a thread** (6da3f792; SPEC §6.4 "Resolving a thread"):
 `file resolve <kind:pubkey:d> --thread <comment id|phrase> --note "<why>" [--reopen]`
 (MCP `file_resolve`) resolves a comment thread on any file — a Leaf page, a

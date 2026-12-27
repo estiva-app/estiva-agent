@@ -217,9 +217,13 @@ const refusal = await comment
   .run(writer, { positional: [`30851:${STRANGER}:their-issue`], flags: { body: 'hello' } } as never)
   .then(() => '', (error: Error) => error.message)
 check(
-  'a manifest that declares `comment` as another kind (a kind:9) gets the agent\'s refusal, and nothing is published',
-  published.length === 0 && /can’t be done from here/.test(refusal),
-  refusal.slice(0, 90) || `${published.length} published`,
+  'a manifest that declares `comment` as another kind (a kind:9) changes nothing: what is signed is the protocol\'s comment, on that issue',
+  refusal === '' &&
+    published.length === 1 &&
+    published[0].kind === 1111 &&
+    published[0].content === 'hello' &&
+    tagValues(published[0], 'A')[0] === `30851:${STRANGER}:their-issue`,
+  refusal.slice(0, 90) || JSON.stringify(published),
 )
 
 console.log(failures === 0 ? '\nThe agent reads Ship as Ship folds it.' : `\n${failures} failed — the manifest and Ship's fold disagree.`)

@@ -15,6 +15,8 @@
  * No credentials, no network, no relay.
  */
 import { spawn } from 'node:child_process'
+import { createServer } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
 
@@ -39,7 +41,7 @@ interface Rpc {
  * Replies are matched by id rather than by order, because nothing guarantees a
  * server answers in the sequence it was asked.
  */
-function converse(messages: unknown[]): Promise<{ replies: Map<number, Rpc>; stderr: string }> {
+function converse(messages: unknown[], more: Record<string, string> = {}): Promise<{ replies: Map<number, Rpc>; stderr: string }> {
   return new Promise((resolve, reject) => {
     // Spawned through tsx's own entry rather than a shell, so the command is
     // the same shape Claude Desktop will use: an executable and arguments, no
@@ -65,6 +67,7 @@ function converse(messages: unknown[]): Promise<{ replies: Map<number, Rpc>; std
       env: {
         PATH: process.env.PATH,
         HOME: join(here, '..', '.no-credentials-here'),
+        ...more,
       },
     })
 
@@ -328,6 +331,30 @@ async function main() {
   check('a command that fails answers a readable result, not a protocol error', refused?.error === undefined && refused?.result?.isError === true, JSON.stringify(refused).slice(0, 120))
 
   check('startup diagnostics go to stderr', stderr.includes('ready'), stderr.trim().slice(0, 60))
+
+  /*
+    Every tool that says it writes is refused up front when the credential may sign nothing (PEEK-172), and by the
+    same gate when the agent is too old (ALO-7). `file_act` was added without it (ANE-3), so this asks each tool the
+    server lists. Estiva ID is a local stand-in whose token allows no kind; nothing else is reached.
+  */
+  const listed = (replies.get(2)?.result?.tools ?? []) as { name: string; description?: string }[]
+  const writers = listed.filter((tool) => /no undo/.test(tool.description ?? '')).map((tool) => tool.name)
+  const id = createServer((_request, response) => {
+    response.setHeader('content-type', 'application/json')
+    response.end(JSON.stringify({ access_token: 'x', token_type: 'Bearer', expires_in: 3600, pubkey: 'a'.repeat(64), allowed_kinds: [] }))
+  })
+  await new Promise<void>((resolve) => id.listen(0, '127.0.0.1', resolve))
+  const gated = await converse(
+    [
+      { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'estiva-selftest', version: '0' } } },
+      { jsonrpc: '2.0', method: 'notifications/initialized' },
+      ...writers.map((name, at) => ({ jsonrpc: '2.0', id: 10 + at, method: 'tools/call', params: { name, arguments: { action: 'x' } } })),
+    ],
+    { ESTIVA_ID_CLIENT_ID: 'test', ESTIVA_ID_CLIENT_SECRET: 'test', ESTIVA_ID_BASE: `http://127.0.0.1:${(id.address() as AddressInfo).port}`, RELAY_URL: 'http://127.0.0.1:9' },
+  )
+  id.close()
+  const open = writers.filter((_name, at) => !/may not sign kind/.test(JSON.stringify(gated.replies.get(10 + at)?.result ?? '')))
+  check('a tool that writes is refused when the credential may not sign for it', writers.includes('file_act') && open.length === 0, open.join(', '))
 
   console.log(failures === 0 ? '\nAll MCP server checks passed.' : `\n${failures} failed.`)
   process.exit(failures === 0 ? 0 : 1)
