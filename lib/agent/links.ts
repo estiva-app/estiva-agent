@@ -70,7 +70,8 @@ const byRelay = new WeakMap<object, Manifests>()
  * reader and `addressesOfUrl` on one relay connection, and read again on the
  * first use after five minutes, as Leaf and Ship do: the MCP server lives for
  * days, and an app added or removed meanwhile counts from then on (ANE-3).
- * Never on a timer. A failed read is
+ * Never on a timer. When that re-read fails or finds nothing, the last list
+ * answers and the next use asks again. With no list yet, a failed read is
  * forgotten, and so is an empty one (a relay still starting, a read before
  * sign-in, one without the workspace's list), as interop's reader forgets its own:
  * kept, every link would name nothing for the MCP server's life.
@@ -82,19 +83,26 @@ function manifestsOf(context: Pick<AgentContext, 'relay'>): Manifests {
   if (held) return held
   let read: Promise<readonly LinkManifest[]> | null = null
   let readAt = 0
+  let last: readonly LinkManifest[] = []
   const manifests = () => {
     if (read && Date.now() - readAt < MANIFEST_TTL_MS) return read
     readAt = Date.now()
-    const asked = readAllManifests((filters) => context.relay.queryAll(filters as never))
-    read = asked
-    asked.then(
+    const forget = () => {
+      if (read === asked) read = null
+    }
+    const asked: Promise<readonly LinkManifest[]> = readAllManifests((filters) => context.relay.queryAll(filters as never)).then(
       (found) => {
-        if (found.length === 0 && read === asked) read = null
+        if (found.length > 0) return (last = found)
+        forget()
+        return last
       },
-      () => {
-        if (read === asked) read = null
+      (error: unknown) => {
+        forget()
+        if (last.length > 0) return last
+        throw error
       },
     )
+    read = asked
     return asked
   }
   byRelay.set(context.relay, manifests)

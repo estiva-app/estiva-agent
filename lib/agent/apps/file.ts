@@ -375,7 +375,8 @@ async function shownValues(context: AgentContext, file: ForeignObject) {
   const held = file.meta.filter((slot) => slot.value)
   const people = await profilesOf(relayQuery(context), held.filter((slot) => slot.isPubkey).map((slot) => slot.value))
   const properties = held.map((slot) => ({
-    label: slot.label,
+    // An app may leave a slot unnamed: its field says what it is.
+    label: slot.label ?? slot.field,
     value: slot.isPubkey ? (people.get(slot.value)?.name ?? `${slot.value.slice(0, 8)}…`) : slot.value,
   }))
   return { ...(status ? { status } : {}), ...(properties.length ? { properties } : {}) }

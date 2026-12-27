@@ -182,7 +182,7 @@ check('the manifest advertises no tool the server lacks', phantom.length === 0, 
   rather than the source: bundling is a transform, and a transform that dropped
   these strings would remove the only instruction the primary client ever reads.
 */
-for (const name of ['ship_comment', 'ship_set_status', 'ship_assign', 'ship_create_issue']) {
+for (const name of ['ship_comment', 'ship_set_status', 'ship_assign', 'ship_create_issue', 'file_act']) {
   const description = tools.find((tool) => tool.name === name)?.description ?? ''
   check(
     `${name} still carries the write constraint after bundling`,

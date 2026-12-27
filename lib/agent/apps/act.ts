@@ -54,6 +54,10 @@ const line = (text: string | undefined, max = 160) => {
 
 const choicesOf = (action: ResolvedAction) => (action.options ?? []).map((option) => ({ value: option.value, label: line(option.label, 60) }))
 
+/** A value in the app's own words: a choice's label, "In Progress" for `in_progress`; else the value. */
+const worded = (action: ResolvedAction, value: string | undefined) =>
+  line((value && action.control === 'select' && action.options?.find((option) => option.value === value)?.label) || value)
+
 /** The option a value names, by its value first and else by its label; two of one label name none. */
 function choiceOf(action: ResolvedAction, asked: string) {
   const options = action.options ?? []
@@ -120,6 +124,8 @@ export const actCommand: AgentCommand = {
         ? 'No app here opens this file. It can be read and commented on, not changed.'
         : await archivedRefusal(context, address, file.archived, cache)
     const offered = file.actions.filter((action) => !notOffered(file, action))
+    // Nothing to list is said with why, so the person hears where it is done instead.
+    const empty = offered.length > 0 ? undefined : signal && file.noun === 'to-do' ? 'A To-do is answered in Ship, not here.' : 'Its app shares nothing on it that can be changed here.'
     const shownOnly = (file.shownOnly ?? []).map((field) => ({
       label: line(field.label, 60),
       current: line(field.current),
@@ -136,15 +142,15 @@ export const actCommand: AgentCommand = {
         type: file.noun,
         address,
         url,
-        ...(closed ? { note: closed } : {}),
+        ...(closed || empty ? { note: closed ?? empty } : {}),
         actions: closed
           ? []
           : offered.map((action) => ({
               action: action.id,
               label: line(action.label, 60),
-              does: line(action.description),
+              does: line(action.description, 400),
               takes: action.control === 'select' ? 'a choice' : action.control === 'pubkey' ? 'a person: key, npub or handle; empty clears it' : 'text',
-              current: action.control === 'pubkey' ? (people.get(action.current ?? '')?.name ?? (action.current || undefined)) : line(action.current),
+              current: action.control === 'pubkey' ? (people.get(action.current ?? '')?.name ?? (action.current || undefined)) : worded(action, action.current),
               ...(action.control === 'select' ? { choices: choicesOf(action) } : {}),
               ...(signal ? { needs: '--by: only the person you work for answers a signal, in this conversation' } : {}),
             })),
@@ -157,15 +163,26 @@ export const actCommand: AgentCommand = {
     if (!action) {
       const known = offered.map((one) => one.id).join(', ')
       const unknown = shownOnly.length ? ` Shown but not changed here: ${shownOnly.map((one) => `${one.label} (${one.why})`).join('; ')}.` : ''
-      throw new BadRequest(`${title} has no action "${actionId}". ${known ? `It has: ${known}.` : 'Nothing on it can be changed here.'}${unknown} ${NOTHING}`)
+      throw new BadRequest(`${title} has no action "${actionId}". ${known ? `It has: ${known}.` : empty}${unknown} ${NOTHING}`)
     }
     const elsewhere = notOffered(file, action)
     if (elsewhere) throw new BadRequest(`act does not do "${actionId}": ${elsewhere}. ${NOTHING}`)
     if (asked === undefined) throw new BadRequest(`act needs --value. ${NOTHING}`)
-    if (!note) throw new BadRequest(`act needs --note: why, in words a person can check, such as "Miky asked for it in the session". ${NOTHING}`)
+    if (!note) {
+      throw new BadRequest(`act needs --note: ${signal ? 'where the person you work for said so, such as "in a Claude session, <date>"' : 'why, in words a person can check, such as "Miky asked for it in the session"'}. ${NOTHING}`)
+    }
+    // Their word in this session, never a comment: nothing here reads who signed one (`ship convert`'s rule).
+    if (signal && /https?:\/\/|nostr:/i.test(note)) {
+      throw new BadRequest(`--note on a signal is where the person you work for said so in this session, not a link: a comment cannot stand for their word. ${NOTHING}`)
+    }
     if (!signal && byFlag !== undefined) throw new BadRequest(`--by is for a signal; say who asked in --note. ${NOTHING}`)
     const by = signal ? await answeredBy(context, byFlag) : undefined
     const field = action.field!
+
+    // Superseded names what replaced it, and leaving it clears that in the same change: Ship's to write.
+    if (signal && field === 'status' && action.current === 'superseded') {
+      throw new BadRequest(`${title} was replaced by another entry; it is brought back in Ship. ${NOTHING}`)
+    }
 
     let value = asked
     let choice: ReturnType<typeof choiceOf>
@@ -180,17 +197,13 @@ export const actCommand: AgentCommand = {
       value = asked.trim() ? await personOf(context, asked) : ''
     }
 
-    // Superseded names what replaced it, and leaving it clears that in the same change: Ship's to write.
-    if (signal && field === 'status' && file.fields?.replacement?.value) {
-      throw new BadRequest(`${title} was replaced by another entry; bring it back in Ship: ${url}. ${NOTHING}`)
-    }
     if ((action.current ?? '') === value) return { unchanged: { file: title, address, url }, note: `${line(action.label, 60)} is that already. ${NOTHING}` }
 
     const person = action.control === 'pubkey'
     const names = await profilesOf(relayQuery(context), [by, ...(person ? [value || undefined, action.current || undefined] : [])])
     const name = (key: string) => names.get(key)?.name ?? `${key.slice(0, 8)}…`
     const why = by ? `${name(by)} said so: ${note}` : note
-    const write = async (one: { id: string; field: string; person: boolean; stage?: string }, to: string) =>
+    const write = async (one: { id: string; field: string; person: boolean; label: string; stage?: string }, to: string) =>
       published(
         await actOnFile(
           context,
@@ -210,7 +223,7 @@ export const actCommand: AgentCommand = {
           why,
           one.field,
         ),
-        `${line(action.label, 60)} on ${title}`,
+        `${line(one.label, 60)} on ${title}`,
       )
 
     /*
@@ -220,11 +233,19 @@ export const actCommand: AgentCommand = {
     */
     const decider = by && field === 'status' && value === 'accepted' ? file.actions.find((one) => one.field === 'decider') : undefined
     const nowDecides = by && decider && (!decider.current || decider.current === context.signer.pubkey) ? decider : undefined
-    if (nowDecides) await write({ id: nowDecides.id, field: 'decider', person: true }, by!)
-    await write({ id: action.id, field, person, ...(choice?.stage ? { stage: choice.stage } : {}) }, value)
+    if (nowDecides) await write({ id: nowDecides.id, field: 'decider', person: true, label: nowDecides.label }, by!)
+    try {
+      await write({ id: action.id, field, person, label: action.label, ...(choice?.stage ? { stage: choice.stage } : {}) }, value)
+    } catch (error) {
+      if (!nowDecides) throw error
+      // Half done is said: the person is named on it, and it is not accepted.
+      const said = error instanceof Error ? error.message.replace(` ${NOTHING}`, '') : String(error)
+      const whole = `${said} Before that, ${line(nowDecides.label, 60)} was changed to ${name(by!)}, and that stands; ${title} is not accepted.`
+      throw error instanceof BadRequest ? new BadRequest(whole) : new Error(whole)
+    }
 
     const shown = (raw: string | undefined) =>
-      !raw ? '' : action.control === 'select' ? line(action.options?.find((option) => option.value === raw)?.label ?? raw, 60) : person ? name(raw) : line(raw)
+      !raw ? '' : person ? name(raw) : worded(action, raw)
     return {
       changed: { file: title, address, url },
       field: line(action.label, 60),

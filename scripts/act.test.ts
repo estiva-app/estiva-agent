@@ -59,7 +59,7 @@ const manifest = () =>
           slots: {
             title: { fold: 'title' },
             status: { fold: 'stage', map: 'stages', default: 'lead' },
-            meta: [{ label: 'Owner', fold: 'owner', as: 'pubkey' }, { label: 'Met', fold: 'met' }],
+            meta: [{ label: 'Owner', fold: 'owner', as: 'pubkey' }, { label: 'Met', fold: 'met' }, { fold: 'code' }],
           },
         },
       },
@@ -108,7 +108,7 @@ function relay(start: SignedEvent[], owner: string | undefined = OWNER) {
 }
 
 const people = [event(0, [], JSON.stringify({ name: 'Miky' }), OWNER), event(0, [], JSON.stringify({ name: 'Kat' }), OTHER)]
-const customer = () => event(30852, [['d', D], ['k', TYPE], ['h', TEAM], ['set', 'title', 'Test customer'], ['set', 'owner', OTHER], ['set', 'met', '2026-12-01']])
+const customer = () => event(30852, [['d', D], ['k', TYPE], ['h', TEAM], ['set', 'title', 'Test customer'], ['set', 'owner', OTHER], ['set', 'met', '2026-12-01'], ['set', 'code', 'C-7'], ['set', 'stage', 'lead']])
 const world = (...more: SignedEvent[]) => withAddedApps([...people, manifest(), customer(), ...more], OWNER, OTHER)
 
 const command = fileApp.commands.find((one) => one.name === 'act')
@@ -124,11 +124,12 @@ const why = { note: 'Miky asked for it' }
   check('lists what the app shares, without the title, summary, archive and delete', ids === 'set-stage,set-size,set-owner,set-city', ids)
   const stage = out.actions?.[0]
   check('a choice says what it takes', JSON.stringify(stage?.choices) === JSON.stringify([{ value: 'lead', label: 'Lead' }, { value: 'won', label: 'Won' }]), JSON.stringify(stage))
+  check('the choice it is at is said by its name', stage?.current === 'Lead', JSON.stringify(stage))
   check('a person is named', out.actions?.[2]?.current === 'Kat', JSON.stringify(out.actions?.[2]))
   check('a value of an unknown kind is shown with why it cannot be changed', out.shownOnly?.[0]?.current === '2026-12-01' && /does not know/.test(out.shownOnly[0].why), JSON.stringify(out.shownOnly))
   check('listing publishes nothing', published.length === 0)
   const shown = (await fileApp.commands.find((one) => one.name === 'show')!.run(context, { positional: [CUSTOMER], flags: {} } as never)) as Record<string, any>
-  check('show says its stage, its owner and its other values', shown.status === 'Lead' && JSON.stringify(shown.properties) === JSON.stringify([{ label: 'Owner', value: 'Kat' }, { label: 'Met', value: '2026-12-01' }]), JSON.stringify([shown.status, shown.properties]))
+  check('show says its stage, its owner and its other values', shown.status === 'Lead' && JSON.stringify(shown.properties) === JSON.stringify([{ label: 'Owner', value: 'Kat' }, { label: 'Met', value: '2026-12-01' }, { label: 'code', value: 'C-7' }]), JSON.stringify([shown.status, shown.properties]))
 }
 {
   const { context, published, events } = relay(world())
@@ -142,7 +143,7 @@ const why = { note: 'Miky asked for it' }
       tag(one, 'prev')?.[1] === root?.id && one.content === why.note,
     JSON.stringify(published),
   )
-  check('and the answer says from what to what', out.from === 'Lead' || out.from === '' ? out.to === 'Won' : false, JSON.stringify(out))
+  check('and the answer says from what to what', out.from === 'Lead' && out.to === 'Won', JSON.stringify(out))
   await act(context, { action: 'set-stage', value: 'won', ...why })
   check('the same value again publishes nothing', published.length === 1)
 }
@@ -198,7 +199,8 @@ const entry = (word: string, decider = SELF) =>
     OWNER,
     OTHER,
   )
-const accept = { action: 'set-highlight-status', value: 'accepted', ...why }
+const said = { note: 'in a Claude session, 27 Dec' }
+const accept = { action: 'set-highlight-status', value: 'accepted', ...said }
 await refuses('a signal is not answered on the agent’s own call', accept, /--by/, entry('decision'), ENTRY)
 await refuses('nor on the word of someone it does not work for', { ...accept, by: OTHER }, /only the person you work for/, entry('decision'), ENTRY)
 {
@@ -214,8 +216,20 @@ await refuses('nor on the word of someone it does not work for', { ...accept, by
   check(
     'on their word it is accepted, theirs, and the history says so',
     published.length === 2 && tag(published[0], 'field')?.[1] === 'decider' && tag(published[0], 'value')?.[1] === OWNER && tag(published[1], 'field')?.[1] === 'status' &&
-      tag(published[1], 'value')?.[1] === 'accepted' && tag(published[1], 'stage')?.join() === 'stage,status,accepted' && published.every((e) => e.content === 'Miky said so: Miky asked for it'),
+      tag(published[1], 'value')?.[1] === 'accepted' && tag(published[1], 'stage')?.join() === 'stage,status,accepted' && published.every((e) => e.content === 'Miky said so: in a Claude session, 27 Dec'),
     JSON.stringify(published),
+  )
+}
+{
+  const { context, published } = relay(entry('decision'))
+  const relayOf = context.relay as unknown as { publish: (e: SignedEvent) => Promise<{ ok: boolean; reason?: string }> }
+  const takes = relayOf.publish
+  relayOf.publish = async (e) => (tag(e, 'field')?.[1] === 'status' ? { ok: false, reason: 'restricted: no' } : takes(e))
+  const said = await refusal(act(context, { ...accept, by: OWNER }, ENTRY))
+  check(
+    'accepted by half, it says who is named on it and that it is not accepted',
+    published.length === 1 && /refused .*restricted: no/.test(said) && /was changed to Miky, and that stands; We ship on Friday is not accepted/.test(said),
+    said,
   )
 }
 {
@@ -223,7 +237,17 @@ await refuses('nor on the word of someone it does not work for', { ...accept, by
   await act(context, { ...accept, by: OWNER }, ENTRY)
   check('another person already named as its decider stays', published.length === 1 && tag(published[0], 'field')?.[1] === 'status', JSON.stringify(published))
 }
-await refuses('a To-do has no answer here', { ...accept, by: OWNER }, /no action/, entry('todo'), ENTRY)
+await refuses('a To-do has no answer here', { ...accept, by: OWNER }, /no action .*A To-do is answered in Ship/, entry('todo'), ENTRY)
+await refuses('a comment’s link does not stand for their word', { ...accept, by: OWNER, note: 'approved in https://ship.estiva.app/o/x' }, /cannot stand for their word/, entry('decision'), ENTRY)
+{
+  const { context } = relay(entry('todo'))
+  const out = await act(context, {}, ENTRY)
+  check('a To-do lists nothing, and says where it is answered', out.actions?.length === 0 && /answered in Ship/.test(out.note), JSON.stringify(out))
+}
+{
+  const replaced = [...entry('decision'), event(1851, [['a', ENTRY], ['O', E], ['K', 'osnova.highlight'], ['field', 'status'], ['value', 'superseded'], ['h', TEAM]], '', SELF)]
+  await refuses('a replaced Decision is brought back in Ship', { ...accept, by: OWNER }, /brought back in Ship/, replaced, ENTRY)
+}
 
 // An open session: the apps are read again after five minutes, on use.
 {
@@ -242,8 +266,22 @@ await refuses('a To-do has no answer here', { ...accept, by: OWNER }, /no action
     check('a link of an app not added names no file', /not a link to a file/.test(await refusal(fileOfLink(context, link))))
     events.push(manifest())
     roster.tags.push(['member', APP, 'app', 'service'])
-    now += 5 * 60_000
+    // Used in between, as a busy session is: a use does not put the re-read off.
+    now += 3 * 60_000
+    check('inside the five minutes the list it read still answers', /not a link to a file/.test(await refusal(fileOfLink(context, link))))
+    now += 2 * 60_000
     check('five minutes after it is added, the open session reads its link', (await fileOfLink(context, link).catch((e: Error) => e.message)) === CUSTOMER)
+    // The next read of the apps fails once: the link still reads, and the app is not forgotten.
+    now += 5 * 60_000
+    const relayOf = context.relay as { queryAll: (filters: Record<string, unknown>[]) => Promise<SignedEvent[]> }
+    const answers = relayOf.queryAll
+    let failed = 0
+    relayOf.queryAll = async (filters) => {
+      if (filters.some((f) => (f.kinds as number[] | undefined)?.includes(31990)) && (failed += 1)) throw new Error('the relay is busy')
+      return answers(filters)
+    }
+    const during = await fileOfLink(context, link).catch((e: Error) => e.message)
+    check('a failed re-read keeps the apps it knew', during === CUSTOMER && failed > 0, `${during} · ${failed} failed`)
   } finally {
     Date.now = real
   }
