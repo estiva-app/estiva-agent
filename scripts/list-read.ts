@@ -74,6 +74,8 @@ export function withListRead(
   return async (filters) => {
     const listed = filters.filter((f) => 'fields' in f)
     const plain = filters.filter((f) => !('fields' in f))
+    // As the live relay answers a filter that names neither kinds nor ids (ANE-3).
+    if (plain.some((f) => !f.kinds && !f.ids)) throw new Error('query failed: restricted: p-gated kinds require #p tag matching your pubkey')
     const out = new Map<string, SignedEvent>()
     for (const e of plain.length ? await nip01(plain) : []) out.set(e.id, e)
     for (const f of listed) for (const e of listRead(events(), f)) out.set(e.id, e)

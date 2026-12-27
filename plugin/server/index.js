@@ -32816,14 +32816,17 @@ async function commentLinkTags(context2, body, own2, options = {}) {
   return tags;
 }
 async function addressesOfUrl(context2, url) {
-  const hit = matchObjectUrl(url, (await manifestsOf2(context2)()).flatMap((manifest) => urlPatternsOf(manifest)));
+  const manifests = await manifestsOf2(context2)();
+  const hit = matchObjectUrl(url, manifests.flatMap((manifest) => urlPatternsOf(manifest)));
   if (!hit || hit.by === "id") return [];
-  const kinds = (hit.kinds ?? (hit.kind === void 0 ? void 0 : [hit.kind]))?.filter((kind) => kind >= 3e4 && kind < 4e4);
-  if (kinds?.length === 0) return [];
+  const isAddressable = (kind) => kind >= 3e4 && kind < 4e4;
+  const named = hit.kinds ?? (hit.kind === void 0 ? void 0 : [hit.kind]);
+  const handled = () => manifests.filter((manifest) => matchObjectUrl(url, urlPatternsOf(manifest))).flatMap((manifest) => manifest.tags.filter((tag4) => tag4[0] === "k" && tag4[1]).map((tag4) => /^\d+$/.test(tag4[1]) ? Number(tag4[1]) : KIND_NAMED_FILE2));
+  const kinds = [...new Set(named ?? handled())].filter(isAddressable);
+  if (kinds.length === 0) return [];
   const limit = 10;
-  const found = await context2.relay.queryAll([{ "#d": [hit.identifier], limit, ...kinds ? { kinds } : {} }]);
-  const files = found.filter((event) => event.kind >= 3e4 && event.kind < 4e4);
-  const names2 = [...new Set(files.map((event) => `${event.kind}:${event.pubkey}:${hit.identifier}`))];
+  const found = await context2.relay.queryAll([{ "#d": [hit.identifier], limit, kinds }]);
+  const names2 = [...new Set(found.map((event) => `${event.kind}:${event.pubkey}:${hit.identifier}`))];
   return found.length >= limit && names2.length === 1 ? [] : names2;
 }
 async function fileOfLink(context2, link) {

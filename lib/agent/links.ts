@@ -30,6 +30,7 @@ import {
   fileLinkWordsOf,
   filePathOf,
   KIND_BARE_FILE,
+  KIND_NAMED_FILE,
   linkReader,
   linksIn,
   matchObjectUrl,
@@ -311,17 +312,24 @@ export type LinkNames = (url: string) => string | undefined
  * (`linkReader`); this asks a different question, for `file show <link>`.
  */
 export async function addressesOfUrl(context: Pick<AgentContext, 'relay'>, url: string): Promise<string[]> {
-  const hit = matchObjectUrl(url, (await manifestsOf(context)()).flatMap((manifest) => urlPatternsOf(manifest)))
+  const manifests = await manifestsOf(context)()
+  const hit = matchObjectUrl(url, manifests.flatMap((manifest) => urlPatternsOf(manifest)))
   if (!hit || hit.by === 'id') return []
   // A path on another app's host can read as several kinds (§7.7, LTX-6): ask under each — only
   // addressable ones, where a `d` is one file per author; a manifest anyone can publish names them.
-  const kinds = (hit.kinds ?? (hit.kind === undefined ? undefined : [hit.kind]))?.filter((kind) => kind >= 30000 && kind < 40000)
-  if (kinds?.length === 0) return []
+  const isAddressable = (kind: number) => kind >= 30000 && kind < 40000
+  const named = hit.kinds ?? (hit.kind === undefined ? undefined : [hit.kind])
+  // A shape that names no kind asks the kinds its own manifest handles (§7.7), a named type's being the
+  // named file's: the relay refuses a read that names no kind, and the link then named nobody's file.
+  const handled = () =>
+    manifests
+      .filter((manifest) => matchObjectUrl(url, urlPatternsOf(manifest)))
+      .flatMap((manifest) => manifest.tags.filter((tag) => tag[0] === 'k' && tag[1]).map((tag) => (/^\d+$/.test(tag[1]!) ? Number(tag[1]) : KIND_NAMED_FILE)))
+  const kinds = [...new Set(named ?? handled())].filter(isAddressable)
+  if (kinds.length === 0) return []
   const limit = 10
-  const found = await context.relay.queryAll([{ '#d': [hit.identifier], limit, ...(kinds ? { kinds } : {}) }])
-  // A shape that names no kind asks every one; only an addressable answer is a file, as the reader counts it.
-  const files = found.filter((event) => event.kind >= 30000 && event.kind < 40000)
-  const names = [...new Set(files.map((event) => `${event.kind}:${event.pubkey}:${hit.identifier}`))]
+  const found = await context.relay.queryAll([{ '#d': [hit.identifier], limit, kinds }])
+  const names = [...new Set(found.map((event) => `${event.kind}:${event.pubkey}:${hit.identifier}`))]
   // A full page can hide another holder behind newer events of one author: then it names none.
   return found.length >= limit && names.length === 1 ? [] : names
 }

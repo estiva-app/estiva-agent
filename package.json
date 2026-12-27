@@ -40,6 +40,6 @@
     "tsx": "^4.19.0",
     "typescript": "~5.9.3"
   },
-  "version": "0.66.0",
+  "version": "0.66.1",
   "license": "Apache-2.0"
 }
