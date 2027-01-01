@@ -25,11 +25,11 @@
     "plugin:validate": "node scripts/build-extension.mjs && tsx scripts/plugin.test.ts"
   },
   "dependencies": {
-    "@estiva-app/conversation": "^0.65.0",
-    "@estiva-app/identity": "^0.3.0",
+    "@estiva-app/conversation": "^0.68.0",
+    "@estiva-app/identity": "^0.15.0",
     "@estiva-app/interop": "^0.153.0",
-    "@estiva-app/protocol": "^0.84.0",
-    "@modelcontextprotocol/sdk": "^1.30.0",
+    "@estiva-app/protocol": "^0.85.0",
+    "@modelcontextprotocol/sdk": "^1.32.3",
     "@noble/curves": "1.9.2",
     "@noble/hashes": "1.8.0"
   },
@@ -37,7 +37,7 @@
     "@types/node": "^24.13.3",
     "esbuild": "^0.28.2",
     "fast-check": "4.11.0",
-    "tsx": "^4.19.0",
+    "tsx": "^4.23.16",
     "typescript": "~5.9.3"
   },
   "version": "0.66.1",
